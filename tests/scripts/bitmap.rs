@@ -1977,3 +1977,103 @@ fn webfont_linked_css_without_scripts() {
         ["/index.html", "/css/typography.css", "/css/used.woff2"]
     );
 }
+
+#[test]
+fn webfont_import_chain_redirect_cycle_and_media() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| {
+        let css = |text: &str| {
+            (
+                "200 OK".to_string(),
+                "text/css".to_string(),
+                text.as_bytes().to_vec(),
+            )
+        };
+        match path {
+            "/index.html" => (
+                "200 OK".into(),
+                "text/html".into(),
+                br#"<!doctype html>
+            <link rel=stylesheet href="/base.css">
+            <script>
+              const names=Array.from(document.fonts, f=>f.family).join(",");
+              document.title=names;
+              document.fonts.onloadingdone=()=>{
+                const c=new OffscreenCanvas(1,1).getContext("2d");c.font="30px Square";
+                document.title=names+" "+c.measureText("AA").width;
+              };
+            </script><div>AA</div>"#
+                    .to_vec(),
+            ),
+            "/base.css" => (
+                "302 Found\r\nLocation: /css/base.css".into(),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/css/base.css" => css(r#"@import "theme/layout.css" screen;
+            @font-face {font-family:Base;src:url(skip.woff2) format(woff2)}
+            div {font:30px Square}"#),
+            "/css/theme/layout.css" => css(r#"@import url(../fonts.css);
+            @font-face {font-family:Layout;src:url(skip.woff2) format(woff2)}"#),
+            "/css/fonts.css" => {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                css(r#"@import "base.css#again";
+                @media print { @font-face {font-family:Print;src:url(skip.woff2) format(woff2)} }
+                @media screen and (min-width:100px) {
+                   @font-face {font-family:Square;src:url(../fonts/a.woff2) format(woff2)}
+                }"#)
+            }
+            "/fonts/a.woff2" => (
+                "200 OK".into(),
+                "font/woff2".into(),
+                include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec(),
+            ),
+            _ => panic!("unexpected request {path}"),
+        }
+    });
+    assert_eq!(title, "Square,Layout,Base 60", "{requests:?}");
+    assert_eq!(
+        requests,
+        [
+            "/index.html",
+            "/base.css",
+            "/css/base.css",
+            "/css/theme/layout.css",
+            "/css/fonts.css",
+            "/fonts/a.woff2"
+        ]
+    );
+}
+
+#[test]
+fn webfont_import_inline_order_and_failure() {
+    let (title, requests) = serve_raw("/page.html", |path, _, _, _| match path {
+        "/page.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+            <style>
+              @import "missing.css"; @import url(first.css) screen;
+              @font-face{font-family:Second;src:url(two.woff2) format(woff2)}
+            </style>
+            <script>
+              const a=Array.from(document.fonts);
+              const names=a.map(f=>f.family).join(",");
+              document.querySelector('style').remove();
+              document.title=names+" "+document.fonts.size;
+            </script>"#
+                .to_vec(),
+        ),
+        "/missing.css" => ("404 Not Found".into(), "text/css".into(), vec![]),
+        "/first.css" => {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            (
+                "200 OK".into(),
+                "text/css".into(),
+                b"@font-face{font-family:First;src:url(one.woff2) format(woff2)}".to_vec(),
+            )
+        }
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "First,Second 0", "{requests:?}");
+    assert_eq!(requests.len(), 3);
+}

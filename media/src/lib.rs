@@ -1,6 +1,7 @@
 // Rust port of SizesAttributeParser and SizesMathFunctionParser.
 // See upstream/NOTICES. cssparser supplies CSS tokens and block boundaries.
 mod query;
+pub mod sheets;
 use cssparser::{Delimiter, ParseError, Parser, Token};
 
 type Result<T> = std::result::Result<T, ParseError<()>>;

@@ -362,6 +362,38 @@ mod tests {
         assert_eq!(measure(&mut first), before);
     }
     #[test]
+    fn media_change_removes_and_reconnects_grouped_face() {
+        let mut p = page(
+            &fonts(),
+            &format!(
+                r#"
+            @media screen and (min-width: 160px) {{
+                @layer digits {{ @font-face {{font-family: Square;src:url({}) format(woff2)}} }}
+            }}
+        "#,
+                url()
+            ),
+        );
+        p.resolve();
+        pump(&mut p, 0).unwrap();
+        let wide = measure(&mut p);
+        assert_eq!(wide.0, 48);
+        let narrow = p.render(140, 90, 1.);
+        assert!(p.fonts.files.is_empty());
+        assert_eq!(
+            narrow
+                .as_chunks::<560>()
+                .0
+                .iter()
+                .position(|row| row[..3] == [255, 0, 0]),
+            Some(24)
+        );
+        p.render(180, 90, 1.);
+        pump(&mut p, 0).unwrap();
+        assert_eq!(measure(&mut p), wide);
+    }
+
+    #[test]
     fn computed_text_loads_only_matching_faces() {
         let mut p = page(
             &fonts(),

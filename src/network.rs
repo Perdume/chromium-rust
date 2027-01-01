@@ -228,7 +228,7 @@ impl Client {
             std::thread::spawn(move || {
                 loop {
                     let job = rx.lock().unwrap().recv();
-                    let (request, handler, tracker, image, sheets) = match job {
+                    let (request, handler, tracker, image, mut sheets) = match job {
                         Err(_) => break,
                         Ok(Job::Render(req, handler, tracker, image, sheets)) => {
                             (req, handler, tracker, image, sheets)
@@ -259,8 +259,12 @@ impl Client {
                                 if let Some(clean) = image {
                                     clean.store(allowed, Ordering::Release);
                                 }
-                                if allowed {
-                                    capture = sheets;
+                                if allowed
+                                    && sheets
+                                        .as_ref()
+                                        .is_some_and(|load| load.accepts(&request.url))
+                                {
+                                    capture = sheets.as_mut();
                                 }
                             }
                             let charset = response.body().charset().map(str::to_owned);
@@ -271,21 +275,24 @@ impl Client {
                                 .read_to_vec()
                                 .map(|bytes| {
                                     if let Some(sheets) = capture {
-                                        sheets.store(
-                                            &request.url,
-                                            &dest,
-                                            &bytes,
-                                            charset.as_deref(),
-                                        );
+                                        sheets.store(&dest, &bytes, charset.as_deref());
                                     }
                                     (dest, bytes)
                                 })
                                 .map_err(|e| e.to_string())
                         });
                     match result {
-                        Ok((dest, bytes)) => handler.bytes(dest, bytes.into()),
+                        Ok((dest, bytes)) => {
+                            let deliver = || handler.bytes(dest, bytes.into());
+                            if let Some(load) = sheets.as_mut() {
+                                load.deliver(deliver)
+                            } else {
+                                deliver()
+                            }
+                        }
                         Err(e) => handler.error(uri, e),
                     }
+                    drop(sheets);
                     tracker.complete();
                 }
             });
@@ -329,7 +336,7 @@ enum Job {
         Box<dyn NetHandler>,
         Arc<Tracker>,
         Option<Arc<AtomicBool>>,
-        Option<Arc<Sheets>>,
+        Option<Box<sheets::Load>>,
     ),
     Script(
         Url,
@@ -400,7 +407,7 @@ impl Resources {
     pub fn fetch_resource(
         &self,
         doc: usize,
-        req: Request,
+        mut req: Request,
         handler: Box<dyn NetHandler>,
         image: Option<Arc<AtomicBool>>,
     ) {
@@ -409,11 +416,15 @@ impl Resources {
             self.tracker.revision.fetch_add(1, Ordering::SeqCst);
             return;
         }
-        let sheets = self
-            .sheets
-            .as_ref()
-            .filter(|s| sheets::is_sheet(&req) && s.accepts(&req.url))
-            .cloned();
+        let sheets = if let Some(owner) = self.sheets.as_ref().filter(|_| sheets::is_sheet(&req)) {
+            let Some(load) = sheets::Load::begin(owner, &mut req.url) else {
+                handler.error(req.url.to_string(), "cyclic stylesheet import".into());
+                return;
+            };
+            Some(load)
+        } else {
+            None
+        };
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);
         if let Err(error) = self.tx.try_send(Job::Render(
             req,

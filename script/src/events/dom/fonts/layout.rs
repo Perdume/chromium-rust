@@ -14,9 +14,9 @@ impl Layout {
     pub(crate) fn request(&mut self, input: &Value, cx: &mut Context) -> JsResult<()> {
         self.enabled |= input["layoutFonts"] == true;
         if self.enabled
-            && let Some(sheets) = input["fontSheets"].as_object()
+            && let Some(sheets) = input.get("fontSheets")
         {
-            set::external(sheets, cx);
+            set::external(sheets, cx)?;
         }
         if self.enabled
             && let Some(usage) = input["fontUsage"].as_array()

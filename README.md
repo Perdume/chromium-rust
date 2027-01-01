@@ -1,4 +1,4 @@
-# Chromium Rust 0.56.0
+# Chromium Rust 0.57.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -168,9 +168,11 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.56.0부터는 같은 출처의 `<link rel="stylesheet">`에 선언된 글꼴도 본문과 Canvas에 적용됩니다. CSS가 다른 경로로 리디렉션되면 최종 CSS 주소를 기준으로 글꼴을 찾습니다. 문서 상단에서 렌더링을 막는 CSS를 받는 동안 뒤따르는 일반 스크립트는 기다립니다.
 
-[남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 HTML, CSS, WOFF2 세 파일로 작동합니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
+0.57.0에서는 같은 출처의 CSS가 `@import`로 가져오는 글꼴과 `@media` 안의 글꼴도 사용합니다. 여러 단계로 불러오는 CSS는 안쪽 파일의 규칙부터 적용합니다. 순환 참조를 만나면 해당 경로의 요청을 중단합니다.
 
-이 기능은 브라우저 설정에서 스크립트 실행을 허용했을 때 작동합니다. 문서당 최대 64개, 압축 해제 후 합계 16,000,000바이트의 글꼴을 전달합니다. `@import`와 중첩 규칙의 글꼴 전달, 여러 글꼴이 든 WOFF2 컬렉션, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
+[남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`에서 `digits.css`를 가져오고, 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
+
+이 기능은 브라우저 설정에서 스크립트 실행을 허용했을 때 작동합니다. 문서당 최대 64개, 압축 해제 후 합계 16,000,000바이트의 글꼴을 전달합니다. `supports()` 조건이 붙은 가져오기 규칙의 글꼴 전달, 여러 글꼴이 든 WOFF2 컬렉션, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
 
 ## 실행 패키지
 

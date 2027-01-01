@@ -201,14 +201,12 @@ impl Page {
                     title_changed = true;
                 }
             }
-            let batch = self.queue.drain_ready(
-                !self.images.pending(),
-                !self.doc.has_pending_critical_resources(),
-            );
+            let styles_ready = !self.doc.has_pending_critical_resources()
+                && !self.queue.sheets().is_some_and(|s| s.blocking(&self.doc));
+            let batch = self.queue.drain_ready(!self.images.pending(), styles_ready);
             if !batch.is_empty()
                 || parsed && self.worker.is_some()
-                || self.queue.sheets().is_some_and(|s| s.changed())
-                    && !self.doc.has_pending_critical_resources()
+                || self.queue.sheets().is_some_and(|s| s.changed()) && styles_ready
             {
                 if parsed {
                     crate::script::parsed(self, batch, title_changed, order);

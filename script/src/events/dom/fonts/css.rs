@@ -326,16 +326,6 @@ fn rule(p: &mut Parser, base: Option<&url::Url>) -> Option<Face> {
     }
     Some(Face::new(name?, descriptors, urls?))
 }
-pub(super) fn rules(input: &str, base: Option<&url::Url>) -> Vec<Face> {
-    let mut out = vec![];
-    let mut p = Parser::new(input);
-    while let Ok(token) = p.next() {
-        if matches!(token,Token::AtKeyword(s) if s.eq_ignore_ascii_case("font-face"))
-            && p.try_parse(|p| p.expect_curly_bracket_block()).is_ok()
-            && let Ok(Some(face)) = p.parse_nested_block::<_, _, ()>(|p| Ok(rule(p, base)))
-        {
-            out.push(face);
-        }
-    }
-    out
+pub(super) fn face_rule(input: &str, base: &url::Url) -> Option<Face> {
+    rule(&mut Parser::new(input), Some(base))
 }

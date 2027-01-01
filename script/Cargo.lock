@@ -91,6 +91,8 @@ name = "blink-media"
 version = "0.37.0"
 dependencies = [
  "cssparser",
+ "serde",
+ "url",
 ]
 
 [[package]]
@@ -294,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.56.0"
+version = "0.57.0"
 dependencies = [
  "base64",
  "blink-media",

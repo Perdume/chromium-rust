@@ -2,19 +2,21 @@
 // A pending ready promise belongs to the whole loading cycle.
 use super::*;
 use crate::pair_iterable::PairIterable;
+use blink_media::sheets::{Item, Library, Walk};
 
 #[derive(PartialEq)]
 struct Source {
     node: JsObject,
-    base: Option<url::Url>,
-    text: JsString,
+    path: Vec<usize>,
+    base: url::Url,
+    text: String,
 }
 
 pub(super) struct Registry {
     pub doc: JsObject,
     set: JsObject,
-    sheets: Vec<(Source, Vec<JsObject>)>,
-    external: std::collections::HashMap<String, (url::Url, JsString)>,
+    sheets: Vec<(Source, Option<JsObject>)>,
+    external: Library,
 }
 pub(super) fn registry(cx: &Context) -> &Registry {
     cx.get_data::<Registry>().unwrap()
@@ -88,23 +90,20 @@ pub(crate) fn install(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
 }
 // Only the host supplies these entries. The CSS URL after redirects
 // resolves relative font sources, independently of the HTML base element.
-pub(super) fn external(sheets: &serde_json::Map<String, serde_json::Value>, cx: &mut Context) {
+pub(super) fn external(sheets: &serde_json::Value, cx: &mut Context) -> JsResult<()> {
     let reg = cx.host_defined_mut().get_mut::<Registry>().unwrap();
-    reg.external = sheets
-        .iter()
-        .filter_map(|(key, value)| {
-            let base = url::Url::parse(value[0].as_str()?).ok()?;
-            Some((key.clone(), (base, JsString::from(value[1].as_str()?))))
-        })
-        .collect();
+    reg.external = serde_json::from_value(sheets.clone())
+        .map_err(|_| invalid("Malformed stylesheet snapshot"))?;
+    Ok(())
 }
 
 fn stylesheet(
     node: JsObject,
-    reg: &Registry,
-    base: Option<&url::Url>,
+    walk: &mut Walk<'_>,
+    base: &url::Url,
     screen: blink_media::Media,
-) -> Option<Source> {
+    sources: &mut Vec<Source>,
+) -> Option<()> {
     let link = get(&node, |n| match n.kind {
         1 if n.name == "STYLE" => Some(false),
         1 if n.name == "LINK" => Some(true),
@@ -119,12 +118,22 @@ fn stylesheet(
     {
         return None;
     }
+    let mut collect = |item: Item<'_>| {
+        if let Item::Face(path, url, text) = item
+            && sources.len() < 1024
+        {
+            sources.push(Source {
+                node: node.clone(),
+                path: path.to_owned(),
+                base: url.clone(),
+                text: text.to_owned(),
+            });
+        }
+    };
     if !link {
-        return Some(Source {
-            text: scripts::text(&node),
-            node,
-            base: base.cloned(),
-        });
+        let rules = blink_media::sheets::parse(&scripts::text(&node).to_std_string_lossy());
+        walk.rules(base, &rules, &mut collect);
+        return Some(());
     }
     let relation = attr(&node, "rel")?.to_std_string_lossy();
     let has = |token: &str| {
@@ -136,24 +145,25 @@ fn stylesheet(
         return None;
     }
     let href = attr(&node, "href")?.to_std_string_lossy();
-    let request = base?.join(&href).ok()?;
-    let (resolved, text) = reg.external.get(request.as_str())?;
-    Some(Source {
-        node,
-        text: text.clone(),
-        base: Some(resolved.clone()),
-    })
+    walk.linked(base.join(&href).ok()?, &mut collect);
+    Some(())
 }
 
 pub(super) fn refresh(cx: &mut Context) -> JsResult<JsObject> {
     let reg = registry(cx);
     let doc = reg.doc.clone();
     let set = reg.set.clone();
-    let base = url::Url::parse(&scripts::base_uri(&doc, cx)).ok();
+    let base = url::Url::parse(&scripts::base_uri(&doc, cx))
+        .map_err(|_| invalid("Invalid document URL"))?;
     let screen = crate::media::screen(cx);
-    let styles: Vec<_> = descendants(&doc)
-        .filter_map(|o| stylesheet(o, reg, base.as_ref(), screen))
-        .collect();
+    let mut walk = Walk::new(&reg.external, screen);
+    let mut styles = vec![];
+    for node in descendants(&doc) {
+        stylesheet(node, &mut walk, &base, screen, &mut styles);
+        if styles.len() >= 1024 {
+            break;
+        }
+    }
     if styles
         .iter()
         .eq(reg.sheets.iter().map(|(source, _)| source))
@@ -165,17 +175,16 @@ pub(super) fn refresh(cx: &mut Context) -> JsResult<JsObject> {
     let mut sheets = vec![];
     let mut linked = vec![];
     for source in styles {
-        let faces =
-            if let Some((_, faces)) = registry(cx).sheets.iter().find(|(old, _)| *old == source) {
-                faces.clone()
+        let face =
+            if let Some((_, face)) = registry(cx).sheets.iter().find(|(old, _)| *old == source) {
+                face.clone()
             } else {
-                css::rules(&source.text.to_std_string_lossy(), source.base.as_ref())
-                    .into_iter()
+                css::face_rule(&source.text, &source.base)
                     .map(|f| Face::from_data(f, cx))
-                    .collect::<JsResult<Vec<_>>>()?
+                    .transpose()?
             };
-        linked.extend(faces.iter().cloned());
-        sheets.push((source, faces));
+        linked.extend(face.iter().cloned());
+        sheets.push((source, face));
     }
     cx.host_defined_mut().get_mut::<Registry>().unwrap().sheets = sheets;
     {

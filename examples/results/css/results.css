@@ -1,9 +1,4 @@
-/* Platform 52 is an original seven-segment font shared by the browser examples. */
-@font-face {
-  font-family: Finish;
-  src: url("../fonts/platform.woff2") format("woff2");
-  unicode-range: U+0030-003A;
-}
+@import "digits.css" screen;
 *{box-sizing:border-box}
 body{background:#f4f2e9;color:#123e37;margin:0;font:16px sans-serif}
 main{max-width:900px;padding:28px 6vw;margin:auto}
