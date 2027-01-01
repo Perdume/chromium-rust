@@ -1,6 +1,7 @@
 // Blink core/streams/readable_stream.cc and readable_stream_default_controller.cc.
 // Never keep a state borrow while calling author code or resolving a promise.
 mod bytes;
+mod codec;
 mod deferred;
 mod iteration;
 mod pipe;
@@ -677,6 +678,7 @@ impl<const B: bool> Class for Controller<B> {
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     writable::install(cx)?;
     transform::install(cx)?;
+    codec::install(cx)?;
     cx.register_global_class::<Stream>()?;
     cx.register_global_class::<Controller<false>>()?;
     cx.register_global_class::<Controller<true>>()?;

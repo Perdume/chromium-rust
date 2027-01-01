@@ -4,7 +4,7 @@ use super::*;
 use encoding_rs::{DecoderResult, Encoding, UTF_8};
 
 #[derive(JsData, Trace, Finalize)]
-struct TextDecoder {
+pub(super) struct TextDecoder {
     #[unsafe_ignore_trace]
     encoding: &'static Encoding,
     #[unsafe_ignore_trace]
@@ -25,7 +25,15 @@ fn option(bag: &JsValue, key: &'static str, cx: &mut Context) -> JsResult<bool> 
 }
 
 impl TextDecoder {
-    fn decode(&mut self, bytes: &[u8], stream: bool) -> JsResult<JsValue> {
+    pub(super) fn attribute(&self, key: &str) -> JsValue {
+        match key {
+            "encoding" => JsString::from(self.encoding.name().to_ascii_lowercase()).into(),
+            "fatal" => self.fatal.into(),
+            _ => self.ignore_bom.into(),
+        }
+    }
+
+    pub(super) fn decode(&mut self, bytes: &[u8], stream: bool) -> JsResult<JsValue> {
         let mut codec = self.codec.take().unwrap_or_else(|| {
             if self.ignore_bom {
                 self.encoding.new_decoder_without_bom_handling()
@@ -133,11 +141,7 @@ impl Class for TextDecoder {
                 NativeFunction::from_copy_closure(move |this, _, _| {
                     let obj = this.as_object().ok_or_else(invalid)?;
                     let d = obj.downcast_ref::<TextDecoder>().ok_or_else(invalid)?;
-                    Ok(match key {
-                        "encoding" => JsString::from(d.encoding.name().to_ascii_lowercase()).into(),
-                        "fatal" => d.fatal.into(),
-                        _ => d.ignore_bom.into(),
-                    })
+                    Ok(d.attribute(key))
                 }),
             )
             .build();

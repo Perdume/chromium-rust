@@ -302,3 +302,78 @@ fn rain_example_uses_only_latest_filter() {
     );
     assert!(!text.contains("10:00 7 mm"), "{text}");
 }
+
+#[test]
+fn encoding_streams() {
+    passing(
+        &[
+            ("encoding/streams/backpressure.any.js", 4),
+            ("encoding/streams/decode-attributes.any.js", 28),
+            ("encoding/streams/decode-bad-chunks.any.js", 5),
+            ("encoding/streams/decode-ignore-bom.any.js", 12),
+            ("encoding/streams/decode-incomplete-input.any.js", 2),
+            ("encoding/streams/decode-non-utf8.any.js", 13),
+            ("encoding/streams/decode-split-character.any.js", 11),
+            ("encoding/streams/encode-bad-chunks.any.js", 6),
+            ("encoding/streams/encode-utf8.any.js", 19),
+            ("encoding/streams/readable-writable-properties.any.js", 2),
+        ],
+        102,
+    );
+    // common/sab.js needs WebAssembly.Memory. Registration stops after
+    // the five ArrayBuffer cases, before SAB and the two detached cases.
+    assert_eq!(
+        fixture("encoding/streams/decode-utf8.any.js", ""),
+        json!({"status":1,"count":5,"failures":[]})
+    );
+}
+
+#[test]
+fn encoding_stream_boundaries() {
+    let source = r#"
+    async function collect(input, ...transforms) {
+        let stream = new ReadableStream({start(c) {
+            for (const chunk of input) c.enqueue(chunk);
+            c.close();
+        }});
+        for (const transform of transforms) stream = stream.pipeThrough(transform);
+        const out=[];
+        for await(const value of stream) out.push(value);
+        return out;
+    }
+    promise_test(async () => {
+        const encoder = new TextEncoderStream();
+        const high = {toString() {gc(); assert_equals(encoder.encoding,"utf-8"); return "\ud83c";}};
+        const results = await collect([high,"","\udf08한","\ud800","\ud800"],encoder,new TextDecoderStream());
+        assert_array_equals(results,["🌈한","\ufffd","\ufffd"]);
+    },"ToString reentry and empty chunks preserve a pending surrogate across GC");
+    promise_test(async () => {
+        const buffer = new ArrayBuffer(2);
+        const view = new Uint8Array(buffer,1);
+        view[0] = 65;
+        new MessageChannel().port1.postMessage(buffer,[buffer]);
+        const part = new DataView(new Uint8Array([1,66,2]).buffer,1,1);
+        const results = await collect([buffer,view,part],new TextDecoderStream());
+        assert_array_equals(results,["B"]);
+    },"Ignore detached inputs and respect the DataView range");
+    promise_test(async () => {
+        const original = TransformStreamDefaultController.prototype.enqueue;
+        try {
+            TransformStreamDefaultController.prototype.enqueue = () => {throw Error("overridden")};
+            const result = await collect(["abc"], new TextEncoderStream(),new TextDecoderStream());
+            assert_array_equals(result,["abc"]);
+        } finally { TransformStreamDefaultController.prototype.enqueue = original; }
+    },"Native encoders and decoders enqueue internally");
+    promise_test(async () => {
+        const text = "x".repeat(65535)+"한🌈";
+        const input = new Blob([text]).stream().pipeThrough(new TextDecoderStream("utf8",{fatal:true}));
+        let out = "";
+        for await(const chunk of input) out+=chunk;
+        assert_equals(out,text);
+    },"Decode across the Blob byte source boundary");
+    "#;
+    assert_eq!(
+        run(vec![source.into()]),
+        json!({"status":0,"count":4,"failures":[]})
+    );
+}

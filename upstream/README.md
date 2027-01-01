@@ -42,6 +42,7 @@
 | Blink platform/network/form_data_encoder.cc, core/html/forms/form_data.cc | script/src/web_url/{form,params}.rs | 문자열과 파일 항목, 파일명 지정에 따른 복제, UTF-8 쿼리 해석, 개행을 보존하는 폼 인코딩 |
 | Blink core/fileapi/blob.cc의 stream과 textStream, core/fetch/body_stream_buffer.cc, blob_bytes_consumer.cc, core/streams/text_decoder_transformer.cc | script/src/blob/streams/mod.rs | 메모리의 Blob을 읽기 요청에 따라 비동기로 분할하고 UTF-8 디코더 상태를 유지. 저장소와 작업 스케줄링은 자체 구현 |
 | Blink core/streams/pipe_to_engine.cc, pipe_options.cc, readable_stream.cc, stream_pipe_options.idl | script/src/blob/streams/pipe.rs, reader.rs, script/src/events/abort.rs | pipeTo와 pipeThrough의 초기 상태 검사, 신호 등록과 제거, 쓰기 용량에 맞춘 읽기, 닫기·에러·취소 전파 및 잠금 해제 |
+| Blink modules/encoding/text_encoder_stream.cc와 text_decoder_stream.cc, core/streams/text_decoder_transformer.cc | script/src/blob/streams/codec.rs, script/src/blob/decoder.rs | UTF-16 서로게이트 쌍의 분할, 미완성 입력과 종료 처리, encoding_rs를 통한 증분 디코딩, BOM 및 오류 처리 |
 | Blink core/streams/transform_stream.cc, transform_stream_default_controller.cc | script/src/blob/streams/transform.rs | 시작 Promise 공유, 읽기 대기열이 가득 찼을 때 쓰기 대기, transform과 flush, 오류 및 종료 전파. transformer.cancel은 WPT에 맞게 추가 |
 | Blink core/streams/writable_stream.cc, writable_stream_default_controller.cc, writable_stream_default_writer.cc | script/src/blob/streams/{writable,deferred}.rs, script/src/events/abort.rs | 쓰기 순서와 잠금, 대기열 크기 및 ready 교체, 비동기 시작과 종료, 처리 중인 요청 및 취소 신호와 오류 전파 |
 | Blink core/streams/readable_stream.cc, readable_stream_default_controller.cc, readable_stream_default_reader.cc, readable_stream_generic_reader.cc, queue_with_sizes.cc, 두 queuing_strategy 구현 | script/src/blob/streams/{mod,reader,strategy}.rs | 잠금과 해제, 시작 및 읽기 순서, 대기열 크기와 추가 읽기 조건, 종료와 취소, 오류 전파 |
@@ -144,6 +145,7 @@ done
 ./upstream/compare-form.sh ../reference
 ./upstream/compare-blob.sh ../reference
 ./upstream/compare-streams.sh ../reference
+./upstream/compare-encoder.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -162,6 +164,8 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- `compare-encoder.sh`는 Blink의 `Encode16BitString`을 추출해 UTF-16 코드 단위 65,536개 각각에 대해 직전 상위 서로게이트가 없는 경우와 두 경계값인 경우를 검사합니다. 난수로 만든 연속 입력 20,000개를 더해 총 216,608회 출력 바이트와 보류 상태를 대조합니다. 비교 도구의 문자 인코딩에는 C.UTF-8 로캘의 libc를 사용하므로 Blink의 전체 코덱을 검사하지는 않습니다.
+- `tests/scripts/streams.rs`에서 인코딩 스트림 WPT 10개 파일의 102개 항목이 통과합니다. 열한 번째 `decode-utf8.any.js`는 일반 버퍼 5개 통과 후 WebAssembly.Memory가 없어 테스트 등록이 중단됩니다. 공유 버퍼 5개와 분리된 버퍼 2개는 원본 테스트에서 실행하지 못했습니다. 분리된 버퍼와 뷰는 별도 회귀 검사에서도 다룹니다. Chromium 기대 파일에는 공유 버퍼 5개 실패가 기록돼 있습니다.
 - `compare-streams.sh`는 Blink의 GetDesiredSize, CanCloseOrEnqueue, ShouldCallPull 함수를 추출해 1,764개 상태에서 추가 읽기 여부를 대조합니다. FillPullIntoDescriptorFromQueue의 크기 계산 부분은 100,000개 입력으로 복사할 바이트 수와 최소 길이 충족 여부를 대조합니다. 쓰기 컨트롤러와 writer의 남은 용량, PipeToEngine의 CheckInitialState와 ShouldWriteQueuedChunks도 882개 조합으로 검사합니다. 총 102,646건이 일치했습니다. 이 검사는 JavaScript 콜백 순서나 복사 후 바이트 내용을 검증하지 않습니다.
 - `compare-blob.sh`는 Blink의 ClampSliceOffsets, IsValidBlobType, NormalizeType 함수를 원본에서 추출합니다. 빈 파일, 음수 인덱스, 64비트 양끝값을 포함한 100,000개 범위의 시작과 끝을 대조합니다. 65,536개 UTF-16 코드 단위 각각의 MIME 유형 처리와 65,535자 및 65,536자 경계도 검사합니다. 문자열 저장과 ASCII 소문자 변환에는 독립 비교 프로그램의 어댑터를 사용합니다.
 - `tests/scripts/streams.rs`에서 실행하는 Streams 원본 WPT 62개 파일의 Window 검사 1,111개 중 1,106개가 통과합니다. 비동기 반복 41개, 일반 스트림과 바이트 스트림의 tee 66개, 최소 읽기 길이 24개와 쓰기 스트림 190개가 포함됩니다. 파이프 230개와 변환 스트림 133개는 모두 통과합니다. 5개 실패 중 잘못된 type에 대한 RangeError 1개는 고정된 Blink 기대 파일과 일치합니다. 나머지 4개는 WebAssembly.Memory가 필요합니다.

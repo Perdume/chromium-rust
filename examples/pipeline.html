@@ -88,7 +88,7 @@ async function render(limit) {
       el("total").textContent="합계 "+total+" mm";
     }
   });
-  try { await file.textStream().pipeThrough(parse).pipeTo(sink,{signal}); }
+  try { await file.stream().pipeThrough(new TextDecoderStream()).pipeThrough(parse).pipeTo(sink,{signal}); }
   catch(e) { if(!signal.aborted) el("count").textContent=e.message; }
 }
 for (const n of [0,5,10]) el("n"+n).addEventListener("click",()=>render(n));

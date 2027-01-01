@@ -1,4 +1,4 @@
-# Chromium Rust 0.23.0
+# Chromium Rust 0.24.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -44,7 +44,9 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.22.1에서는 JavaScript 콜백이 중첩 함수에서 던진 예외를 처리한 뒤 바깥 호출의 인수를 보존하도록 Boa의 Rust 실행기를 수정했습니다.
 
-0.23.0에서는 `pipeThrough()`와 `pipeTo()`로 스트림을 연결합니다. [시간별 강수량](examples/pipeline.html)은 메모리의 CSV 파일을 `textStream()`으로 읽고 `TransformStream`에서 기준에 맞는 행을 고릅니다. `WritableStream`이 막대그래프와 합계를 갱신합니다. 필터를 바꾸면 `AbortController`로 이전 작업을 취소합니다.
+0.23.0에서는 `pipeThrough()`와 `pipeTo()`로 스트림을 연결합니다. [시간별 강수량](examples/pipeline.html)은 메모리의 CSV 파일을 읽고 `TransformStream`에서 기준에 맞는 행을 고릅니다. `WritableStream`이 막대그래프와 합계를 갱신합니다. 필터를 바꾸면 `AbortController`로 이전 작업을 취소합니다.
+
+0.24.0에서는 `TextEncoderStream`과 `TextDecoderStream`을 지원합니다. 강수량 예제는 `file.stream().pipeThrough(new TextDecoderStream())`으로 바이트를 문자열로 바꿉니다. 한글이나 이모지가 두 입력에 나뉘어 들어오면 다음 입력을 기다려 한 글자로 복원합니다.
 
 ## 실행 패키지
 

@@ -18,3 +18,4 @@ script/tests/upstream/streams/readable-streams/async-iterator.any-expected.txt w
 script/tests/upstream/streams/transform-streams/errors.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/streams/transform-streams/general.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/streams/transform-streams/reentrant-strategies.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/encoding/streams/decode-utf8.any-expected.txt whitespace=-blank-at-eof

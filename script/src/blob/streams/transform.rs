@@ -42,9 +42,9 @@ impl Bridge {
     }
 }
 #[derive(Trace, Finalize, JsData)]
-struct Transform {
-    readable: JsValue,
-    writable: JsValue,
+pub(super) struct Transform {
+    pub(super) readable: JsValue,
+    pub(super) writable: JsValue,
 }
 #[derive(Trace, Finalize, JsData)]
 struct Control(Link);
@@ -260,6 +260,34 @@ fn strategy((size, hwm): (JsValue, JsValue), default: f64, cx: &mut Context) -> 
     obj.create_data_property_or_throw(js_string!("size"), size, cx)?;
     obj.create_data_property_or_throw(js_string!("highWaterMark"), high, cx)?;
     Ok(obj.into())
+}
+
+// Native transforms use private algorithms and default queue sizes. Author
+// overrides on the JS prototypes must not intercept these operations.
+pub(super) fn native(
+    transform: NativeFunction,
+    flush: NativeFunction,
+    cx: &mut Context,
+) -> JsResult<Transform> {
+    let obj = JsObject::with_null_proto();
+    for (name, algorithm) in [("transform", transform), ("flush", flush)] {
+        let f = FunctionObjectBuilder::new(cx.realm(), algorithm).build();
+        obj.create_data_property_or_throw(JsString::from(name), f, cx)?;
+    }
+    let defaults = JsObject::with_null_proto();
+    Transform::data_constructor(
+        &undefined(),
+        &[obj.into(), defaults.clone().into(), defaults.into()],
+        cx,
+    )
+}
+
+pub(super) fn enqueue_native(
+    controller: &JsValue,
+    value: JsValue,
+    cx: &mut Context,
+) -> JsResult<()> {
+    push(&link(controller)?, value, cx)
 }
 
 impl Class for Transform {
