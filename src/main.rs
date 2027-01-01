@@ -9,6 +9,7 @@ mod script;
 mod skia;
 mod toolbar;
 mod window;
+use blitz_traits::shell::Viewport;
 use clap::Parser;
 use engine::Page;
 use network::{Client, Resources};
@@ -45,8 +46,18 @@ struct Options {
     width: u32,
     #[arg(long,default_value_t=800,value_parser=clap::value_parser!(u32).range(240..=4096))]
     height: u32,
+    /// 페이지의 CSS 픽셀당 물리 픽셀 수 (0.5~4).
+    #[arg(long,default_value_t=1.0,value_parser=parse_scale)]
+    device_scale_factor: f32,
     #[arg(value_parser=web_url)]
     urls: Vec<Url>,
+}
+fn parse_scale(value: &str) -> Result<f32, String> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|v| (0.5..=4.).contains(v))
+        .ok_or_else(|| "배율은 0.5~4 사이여야 합니다.".into())
 }
 fn web_url(s: &str) -> Result<Url, String> {
     let url = Url::parse(s).map_err(|e| e.to_string())?;
@@ -59,38 +70,55 @@ fn web_url(s: &str) -> Result<Url, String> {
     Ok(url)
 }
 struct Engine {
+    viewport: Viewport,
     fonts: FontContext,
     client: Client,
     resources: Arc<Resources>,
     scripts: bool,
 }
 impl Engine {
-    fn new(scripts: bool) -> Self {
+    fn new(opts: &Options) -> Self {
         let client = Client::new();
         let resources = client.resources();
         Self {
             fonts: engine::fonts(),
             client,
             resources,
-            scripts,
+            scripts: !opts.no_script,
+            viewport: Viewport::new(
+                opts.width,
+                opts.height,
+                opts.device_scale_factor,
+                Default::default(),
+            ),
         }
     }
     fn internal(&self, markup: &str) -> Page {
-        Page::parse(markup, "about:blank", &self.fonts, None, false)
+        Page::parse(
+            markup,
+            "about:blank",
+            &self.fonts,
+            None,
+            false,
+            Viewport::new(1200, 720, 1., Default::default()),
+        )
     }
-    fn web(&self, url: &str, source: &str) -> Page {
+    fn web(&self, url: &str, source: &str, zoom: f32) -> Page {
+        let mut viewport = self.viewport.clone();
+        viewport.zoom = zoom;
         Page::parse(
             source,
             url,
             &self.fonts,
             Some(self.resources.clone()),
             self.scripts,
+            viewport,
         )
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = Options::parse();
-    let engine = Engine::new(!opts.no_script);
+    let engine = Engine::new(&opts);
     if opts.headless || opts.screenshot.is_some() {
         headless(&engine, opts)
     } else {
@@ -103,16 +131,16 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         return Err("한 번에 한 페이지만 렌더링할 수 있습니다.".into());
     }
     let mut page = if let Some(path) = opts.file {
-        engine.web("about:blank", &blink::decoder::file(path)?)
+        engine.web("about:blank", &blink::decoder::file(path)?, 1.)
     } else if let Some(url) = opts.urls.first() {
         let (dest, source) = engine.client.page(url)?;
-        engine.web(&dest, &source)
+        engine.web(&dest, &source, 1.)
     } else {
         engine.internal(&home::home(None, false, 0, &[]))
     };
     let start = Instant::now();
     for _ in 0..10 {
-        page.doc.resolve_at_frame_time();
+        page.resolve();
         while engine.resources.tracker.pending.load(Ordering::SeqCst) != 0
             && start.elapsed() < Duration::from_secs(15)
         {
@@ -121,7 +149,10 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         }
         page.poll_scripts();
         let revision = engine.resources.tracker.revision.load(Ordering::SeqCst);
-        page.doc.resolve_at_frame_time();
+        page.resolve();
+        if page.poll_scripts() {
+            continue;
+        }
         if engine.resources.tracker.pending.load(Ordering::SeqCst) == 0
             && revision == engine.resources.tracker.revision.load(Ordering::SeqCst)
         {

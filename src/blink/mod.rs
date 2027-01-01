@@ -1,7 +1,13 @@
 //! Rust ports from Chromium 156.0.8078.159. See upstream/ for revisions and notices.
 pub mod decoder;
+pub mod images;
+mod layout_unit;
 pub mod loader;
 mod meta;
+mod natural_sizing;
+mod sizes;
+mod srcset;
+pub mod tree;
 
 // Document::UpdateTitle and CanonicalizedTitle in core/dom/document.cc.
 // Blink preserves vertical tab and non-ASCII spaces, unlike split_whitespace.

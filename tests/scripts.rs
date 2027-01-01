@@ -149,3 +149,6 @@ fn disabled_scripts_skip_fetch() {
     assert_eq!(paths, ["/index.html"]);
     assert_eq!(out.trim(), "HTML 문서\npending");
 }
+
+#[path = "scripts/images.rs"]
+mod images;

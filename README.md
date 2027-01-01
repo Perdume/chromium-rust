@@ -1,10 +1,12 @@
-# Chromium Rust 0.4.0
+# Chromium Rust 0.5.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
 **신뢰할 수 있는 테스트 문서와 사이트에만 사용하세요.** 브라우저 수준의 샌드박스, 사이트 격리, 권한 관리가 완성되지 않았습니다. 로그인이나 결제에 사용하지 마세요. 스크립트 실행을 꺼도 외부 스타일과 이미지 요청은 발생할 수 있습니다.
 
 0.4.0부터 Chromium 156.0.8078.159의 Blink, V8, Skia 원본에서 일부 함수를 Rust로 옮겨 실제 실행 경로에 연결했습니다. [소스 대응표 및 비교 방법](upstream/README.md)에서 이식한 범위와 검증 방법을 확인할 수 있습니다.
+
+0.5.0에서는 Blink의 반응형 이미지 선택과 크기 계산 일부를 옮겼습니다. 창 크기와 페이지 확대율이 바뀌면 `<picture>`의 `<source>`, `srcset`, `sizes`를 다시 평가합니다. `examples/responsive.html`은 네트워크 연결 없이 CSS 너비 600픽셀을 기준으로 서로 다른 SVG를 보여 줍니다.
 
 ## 실행 패키지
 
@@ -22,10 +24,13 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ./chromium-rust --headless --file examples/sample.html
 ./chromium-rust --file examples/sample.html --screenshot page.png --width 1280 --height 800
 ./chromium-rust --no-script --headless --file examples/sample.html
+./chromium-rust --file examples/responsive.html --width 960 --height 640 --screenshot wide.png
+./chromium-rust --file examples/responsive.html --width 960 --height 1040 --device-scale-factor 2 --screenshot narrow.png
 ```
 
 - 주소를 인수로 지정할 때는 `http://` 또는 `https://`를 포함하세요. 창에서는 여러 주소를 탭으로 열 수 있습니다.
 - `--headless`는 창 없이 문서 제목과 본문 텍스트를 출력합니다. `--screenshot`은 현재 문서 영역을 PNG로 저장합니다. 두 모드 모두 디스플레이 연결 없이 동작합니다.
+- `--device-scale-factor`는 웹 페이지의 기본 픽셀 배율을 0.5부터 4까지 지정합니다. 기본값은 1입니다. 너비 960픽셀에 배율 2를 지정하면 문서의 CSS 너비는 480픽셀입니다. 창의 도구 모음은 별도로 그립니다.
 - `--file`은 지정한 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
 - 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
 - `./install.sh`를 실행하면 사용자 앱 메뉴에 등록하고 두 실행 파일을 `~/.local/bin`에 설치합니다. 같은 이름의 이전 버전을 덮어씁니다. 기본 브라우저 설정은 변경하지 않습니다.
@@ -74,5 +79,6 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM, 이벤트 전파, 타이머, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 
+스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
 
 문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 리디렉션과 비어 있지 않은 integrity 속성이 있는 외부 스크립트는 건너뜁니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.

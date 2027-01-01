@@ -95,7 +95,17 @@ impl Worker {
                 break;
             };
             remaining = left;
-            elements.push(json!({"id":key,"textContent":text,"innerText":text,"style":{}}));
+            let mut item = json!({"id":key,"textContent":text,"innerText":text,"style":{}});
+            if el.is_html_img() {
+                for name in ["srcset", "sizes"] {
+                    let value = el.attr(web_atoms::LocalName::from(name)).unwrap_or("");
+                    if let Some(rest) = remaining.checked_sub(value.len()) {
+                        remaining = rest;
+                        item[name] = json!(value);
+                    }
+                }
+            }
+            elements.push(item);
             ids.push(id);
         }
         let worker = std::env::current_exe()?.with_file_name("chromium-rust-js");
@@ -119,7 +129,24 @@ impl Worker {
         ))
     }
 
-    fn run(&mut self, page: &mut Page, request: Value) -> Result<()> {
+    fn run(&mut self, page: &mut Page, mut request: Value) -> Result<()> {
+        let viewport = page.doc.viewport();
+        let (width, height) = viewport.logical_size();
+        request["viewport"] = json!([width.round(), height.round(), viewport.scale()]);
+        let mut images = Vec::new();
+        let mut remaining = 1_000_000usize;
+        for (index, id) in self.ids.iter().enumerate() {
+            if let Some(selected) = page.images.current.get(id) {
+                let Some(rest) = remaining.checked_sub(selected.url.len() + selected.src.len())
+                else {
+                    break;
+                };
+                remaining = rest;
+                let (w, h) = selected.natural_size(&page.doc, *id);
+                images.push(json!([index, selected.url, selected.src, w, h]));
+            }
+        }
+        request["images"] = Value::Array(images);
         let stdin = self.child.stdin.as_mut().unwrap();
         stdin.write_all(&serde_json::to_vec(&request)?)?;
         stdin.write_all(b"\n")?;

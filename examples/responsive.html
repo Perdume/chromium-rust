@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>화면에 맞춰 고르는 풍경</title>
+<style>
+body {margin:0; padding:5vw; color:#1a3140; background:#f5f3ec; font-family:sans-serif}
+main {max-width:900px;margin:auto}
+h1 {font-size:30px;margin:8px 0 20px}
+p {font-size:16px;line-height:1.5}
+small {font-size:13px;letter-spacing:1px;color:#346d65}
+img {display:block;width:100%;height:auto;border-radius:12px}
+#details {font-weight:bold;color:#346d65}
+</style>
+<main>
+<small>CHROMIUM RUST  /  PICTURE</small>
+<h1>화면에 맞춰 고르는 풍경</h1>
+<picture>
+<source media="(max-width: 600px)" type="image/svg+xml"
+srcset="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='480'%20height='320'%20viewBox='0%200%20480%20320'%3E%3Crect%20width='480'%20height='320'%20fill='%23ffce9e'/%3E%3Ccircle%20cx='316'%20cy='104'%20r='61'%20fill='%23fff7dd'/%3E%3Cpath%20fill='%23d57050'%20d='M0,180L120,60L340,230L480,108V320H0Z'/%3E%3Cpath%20fill='%23703647'%20d='M0,134L158,239L374,143L480,199V320H0Z'/%3E%3Cpath%20fill='%23322343'%20d='M0,208L248,283L480,214V320H0Z'/%3E%3C/svg%3E">
+<img id="landscape" alt="산 너머의 해"
+src="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='900'%20height='360'%20viewBox='0%200%20900%20360'%3E%3Crect%20width='900'%20height='360'%20fill='%23bfe4e4'/%3E%3Ccircle%20cx='665'%20cy='118'%20r='68'%20fill='%23fff8db'/%3E%3Cpath%20fill='%2379b2b7'%20d='M0,195L196,68L375,197L546,116L700,218L900,106V360H0Z'/%3E%3Cpath%20fill='%23388186'%20d='M0,121L244,268L450,172L651,250L900,136V360H0Z'/%3E%3Cpath%20fill='%23174552'%20d='M0,206L240,315L396,245L590,310L900,202V360H0Z'/%3E%3C/svg%3E">
+</picture>
+<p id="details">CSS 너비가 600픽셀 이하면 노을이 보입니다.</p>
+<p>창을 좁히거나 페이지를 확대하면 푸른 산이 노을로 바뀝니다.</p>
+</main>
+<script>
+window.onload = () => {
+  const image = document.getElementById('landscape');
+  document.getElementById('details').textContent =
+    '처음 열었을 때  ·  화면 ' + innerWidth + ' CSS px  ·  이미지 ' +
+    image.naturalWidth + ' × ' + image.naturalHeight;
+};
+</script>
+</html>

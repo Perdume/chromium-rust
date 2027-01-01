@@ -1,7 +1,7 @@
 // Parser-inserted classic scripts. Rust port of ScriptLoader's preparation
 // and scheduling decisions and AllowedByNosniff. See upstream/NOTICES.
 use crate::network::Resources;
-use blitz_html::HtmlDocument;
+use blitz_dom::BaseDocument;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -108,7 +108,7 @@ pub struct Queue {
 }
 
 impl Queue {
-    pub fn prepare(doc: &HtmlDocument, url: &str, resources: &Resources) -> Self {
+    pub fn prepare(doc: &BaseDocument, url: &str, resources: &Resources) -> Self {
         let mut queue = Self::default();
         let mut deferred = VecDeque::new();
         let Ok(origin) = Url::parse(url) else {
@@ -179,7 +179,7 @@ impl Queue {
         }
         queue
     }
-    pub fn drain_ready(&mut self) -> Vec<Value> {
+    pub fn drain_ready(&mut self, resources_ready: bool) -> Vec<Value> {
         let mut batch = Vec::new();
         while self.ordered.front_mut().is_some_and(Script::ready) {
             match self.ordered.pop_front() {
@@ -199,7 +199,11 @@ impl Queue {
             }
             false
         });
-        if self.loading && self.asynchronous.is_empty() && self.ordered.is_empty() {
+        if self.loading
+            && resources_ready
+            && self.asynchronous.is_empty()
+            && self.ordered.is_empty()
+        {
             batch.push(json!({"phase":"complete"}));
             self.loading = false;
         }
@@ -265,9 +269,9 @@ mod tests {
             ordered: VecDeque::from([Script::Pending(rx), Script::Ready("second".into())]),
             asynchronous: vec![Script::Ready("async".into())],
         };
-        assert_eq!(q.drain_ready(), ["async"]);
+        assert_eq!(q.drain_ready(true), ["async"]);
         tx.send(Some("first".into())).unwrap();
-        assert_eq!(q.drain_ready(), ["first", "second"]);
-        assert!(q.drain_ready().is_empty());
+        assert_eq!(q.drain_ready(true), ["first", "second"]);
+        assert!(q.drain_ready(true).is_empty());
     }
 }

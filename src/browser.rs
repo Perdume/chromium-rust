@@ -101,7 +101,8 @@ fn destination(text: &str, provider: usize) -> Option<String> {
     Some(Url::parse_with_params(base, [(key, s)]).ok()?.into())
 }
 impl Browser {
-    pub fn new(engine: Engine, opts: Options) -> io::Result<Self> {
+    pub fn new(mut engine: Engine, opts: Options) -> io::Result<Self> {
+        engine.viewport.window_size.1 = opts.height.saturating_sub(BAR).max(1);
         let isolated = opts.temporary
             || opts.file.is_some()
             || (!opts.urls.is_empty() && opts.profile.is_none());
@@ -179,10 +180,11 @@ impl Browser {
         match url.as_str() {
             HOME => self.show_home(),
             "rust:local" => {
-                self.tabs[self.active].page = Some(
-                    self.engine
-                        .web("about:blank", self.local.as_deref().unwrap_or("")),
-                )
+                self.tabs[self.active].page = Some(self.engine.web(
+                    "about:blank",
+                    self.local.as_deref().unwrap_or(""),
+                    self.current().zoom,
+                ))
             }
             "rust:bookmarks" | "rust:history" => {
                 let (name, items) = if url == "rust:bookmarks" {
@@ -233,7 +235,7 @@ impl Browser {
                 tab.fetch = None;
                 tab.page = Some(match result {
                     Ok((dest, source)) => {
-                        let page = self.engine.web(&dest, &source);
+                        let page = self.engine.web(&dest, &source, tab.zoom);
                         tab.items[tab.index] = dest.clone();
                         let history = &mut self.profile.data.history;
                         history.retain(|(_, url)| url != &dest);
@@ -546,6 +548,7 @@ impl Browser {
         self.toolbar = Some(bar);
         let tab = &mut self.tabs[self.active];
         let height = h.saturating_sub(BAR).max(1);
+        self.engine.viewport.window_size = (w, height);
         if let Some(page) = &mut tab.page {
             frame.extend(page.render(w, height, tab.zoom));
         } else {
@@ -576,7 +579,7 @@ mod tests {
     #[test]
     fn tabs_restore_and_address_input() {
         let options = <Options as clap::Parser>::parse_from(["app", "--temporary"]);
-        let mut app = Browser::new(Engine::new(false), options).unwrap();
+        let mut app = Browser::new(Engine::new(&options), options).unwrap();
         app.action("new");
         assert_eq!(app.active, 1);
         app.input("rust");

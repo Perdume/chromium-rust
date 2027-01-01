@@ -185,6 +185,45 @@ impl Realm {
         })
     }
     fn execute(&mut self, data: &Value) -> JsResult<()> {
+        // Refresh the host's viewport and current image candidates before
+        // dispatching callbacks so a zoom/resize preserves element identity.
+        let cx = &mut self.cx;
+        if let Some(view) = data["viewport"].as_array() {
+            for (name, n) in ["innerWidth", "innerHeight", "devicePixelRatio"]
+                .into_iter()
+                .zip(view)
+            {
+                if let Some(v) = n.as_f64() {
+                    cx.global_object().set(JsString::from(name), v, false, cx)?;
+                }
+            }
+        }
+        for pair in data["images"].as_array().into_iter().flatten() {
+            if let Some(index) = pair[0].as_u64()
+                && let Some(node) = self.nodes.get(index as usize)
+                && let Some(src) = pair[1].as_str()
+            {
+                node.set(js_string!("currentSrc"), JsString::from(src), false, cx)?;
+                node.set(
+                    js_string!("src"),
+                    JsString::from(pair[2].as_str().unwrap_or_default()),
+                    false,
+                    cx,
+                )?;
+                node.set(
+                    js_string!("naturalWidth"),
+                    pair[3].as_f64().unwrap_or_default(),
+                    false,
+                    cx,
+                )?;
+                node.set(
+                    js_string!("naturalHeight"),
+                    pair[4].as_f64().unwrap_or_default(),
+                    false,
+                    cx,
+                )?;
+            }
+        }
         for item in data["scripts"].as_array().into_iter().flatten() {
             if let Some(phase) = item["phase"].as_str() {
                 let cx = &mut self.cx;

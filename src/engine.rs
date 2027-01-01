@@ -1,8 +1,10 @@
+use crate::blink::{images::Images, tree};
 use crate::network::Resources;
 use anyrender::ImageRenderer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
+use blitz_dom::BaseDocument;
 use blitz_dom::{DocumentConfig, NodeId};
-use blitz_html::{HtmlDocument, HtmlProvider};
+use blitz_html::HtmlProvider;
 use blitz_traits::shell::Viewport;
 use parley::{
     FontContext,
@@ -63,7 +65,8 @@ pub fn fonts() -> FontContext {
 }
 
 pub struct Page {
-    pub doc: HtmlDocument,
+    pub doc: BaseDocument,
+    pub images: Images,
     pub title: String,
     pub internal: bool,
     pub scripts: bool,
@@ -77,10 +80,11 @@ impl Page {
         fonts: &FontContext,
         net: Option<Arc<Resources>>,
         scripts: bool,
+        viewport: Viewport,
     ) -> Self {
         let internal = net.is_none();
         let cfg = DocumentConfig {
-            viewport: Some(Viewport::new(1200, 720, 1., Default::default())),
+            viewport: Some(viewport),
             base_url: Some(url.into()),
             font_ctx: Some(fonts.clone()),
             net_provider: net
@@ -89,7 +93,14 @@ impl Page {
             html_parser_provider: Some(Arc::new(HtmlProvider)),
             ..Default::default()
         };
-        let doc = HtmlDocument::from_html(source, cfg);
+        let mut doc = BaseDocument::new(cfg);
+        if internal {
+            blitz_html::DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), source);
+        } else {
+            tree::parse(&mut doc, source, scripts);
+        }
+        let mut images = Images::new(net.clone());
+        images.update(&mut doc);
         let title = doc
             .find_title_node()
             .map(|n| crate::blink::title(&n.text_content()))
@@ -97,6 +108,7 @@ impl Page {
             .unwrap_or_else(|| url.to_string());
         let mut page = Self {
             doc,
+            images,
             title,
             internal,
             scripts,
@@ -110,20 +122,27 @@ impl Page {
         page
     }
     pub fn poll_scripts(&mut self) -> bool {
-        let batch = self.queue.drain_ready();
+        self.images.apply(&mut self.doc);
+        let batch = self
+            .queue
+            .drain_ready(!self.images.pending() && !self.doc.has_pending_critical_resources());
         if batch.is_empty() {
             return false;
         }
         crate::script::evaluate(self, batch, None);
         true
     }
+    pub fn resolve(&mut self) {
+        self.images.resolve(&mut self.doc);
+    }
     pub fn render(&mut self, w: u32, h: u32, zoom: f32) -> Vec<u8> {
-        let mut viewport = Viewport::new(w, h, 1., Default::default());
+        let mut viewport = Viewport::new(w, h, self.doc.viewport().hidpi_scale, Default::default());
         viewport.zoom = zoom;
         if self.doc.viewport() != &viewport {
             self.doc.set_viewport(viewport);
+            self.images.update(&mut self.doc);
         }
-        self.doc.resolve_at_frame_time();
+        self.resolve();
         let mut buffer = Vec::new();
         VelloCpuImageRenderer::new(w, h).render_to_vec(
             |scene| {
@@ -273,5 +292,115 @@ impl Page {
             }
             id = node.parent?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picture_reselects_on_resize_and_zoom() {
+        fn tile(color: &str) -> String {
+            format!(
+                "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='32'%20height='32'%3E%3Crect%20width='32'%20height='32'%20fill='{color}'/%3E%3C/svg%3E"
+            )
+        }
+        let wide = tile("blue");
+        let narrow = tile("red");
+        let html = format!(
+            r#"<!doctype html><style>body{{margin:0}}img{{display:block}}</style>
+            <picture><source media="(min-width: 600px)" srcset="{wide}">
+            <img src="{narrow}"></picture>"#
+        );
+        let mut page = Page::parse(
+            &html,
+            "about:blank",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            false,
+            Viewport::new(480, 320, 1., Default::default()),
+        );
+        let id = page.doc.query_selector("img").unwrap().unwrap();
+        for (w, zoom, url, color) in [
+            (480, 1., &narrow, [255, 0, 0]),
+            (800, 1., &wide, [0, 0, 255]),
+            (800, 2., &narrow, [255, 0, 0]),
+            (800, 1., &wide, [0, 0, 255]),
+        ] {
+            let pixels = page.render(w, 320, zoom);
+            assert_eq!(&page.images.current[&id].url, url);
+            assert_eq!(
+                page.doc
+                    .get_node(id)
+                    .unwrap()
+                    .attr(web_atoms::LocalName::from("src")),
+                Some(narrow.as_str())
+            );
+            let offset = 4 * (w as usize * 12 + 12);
+            assert_eq!(&pixels[offset..offset + 3], color, "width {w} zoom {zoom}");
+        }
+    }
+
+    #[test]
+    fn zoom_out_reuses_a_loaded_high_density_candidate() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            time::{Duration, Instant},
+        };
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let base = format!("http://{}/", server.local_addr().unwrap());
+        let mut page = Page::parse(
+            r#"<img src="low.svg" srcset="high.svg 2x">"#,
+            &base,
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            false,
+            Viewport::new(640, 320, 2., Default::default()),
+        );
+        let begin = Instant::now();
+        let mut stream = loop {
+            if let Ok((stream, _)) = server.accept() {
+                break stream;
+            }
+            assert!(begin.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut headers = BufReader::new(&stream).lines();
+        assert!(
+            headers
+                .next()
+                .unwrap()
+                .unwrap()
+                .starts_with("GET /high.svg ")
+        );
+        for line in headers {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="blue"/></svg>"#;
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",svg.len(),svg).unwrap();
+        drop(stream);
+        while page.images.pending() {
+            page.poll_scripts();
+            assert!(begin.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let pixels = page.render(640, 320, 0.5);
+        let id = page.doc.query_selector("img").unwrap().unwrap();
+        assert_eq!(page.images.current[&id].url, format!("{base}high.svg"));
+        assert!(!page.images.pending());
+        assert_eq!(
+            page.images.current[&id].natural_size(&page.doc, id),
+            (20, 20)
+        );
+        let offset = 4 * (640 * 15 + 15);
+        assert_eq!(&pixels[offset..offset + 3], [0, 0, 255]);
     }
 }
