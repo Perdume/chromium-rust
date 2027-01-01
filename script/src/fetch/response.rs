@@ -91,7 +91,7 @@ pub(super) struct Response {
 }
 
 pub(super) struct Received {
-    pub cors: bool,
+    pub kind: &'static str,
     pub url: String,
     pub redirected: bool,
     pub status: u16,
@@ -115,14 +115,6 @@ impl Received {
             _ => stream.unwrap_or_else(JsValue::null),
         };
         let headers = Headers::from_data(Headers::received(self.fields)?, cx)?;
-        let kind = if self.status == 0 {
-            "opaqueredirect"
-        } else if self.cors {
-            "cors"
-        } else {
-            "basic"
-        }
-        .into();
         Ok(Response::from_data(
             Response {
                 url: self.url,
@@ -131,7 +123,7 @@ impl Received {
                 text: self.text,
                 headers,
                 body,
-                kind,
+                kind: self.kind.into(),
             },
             cx,
         )?

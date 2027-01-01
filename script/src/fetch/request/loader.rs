@@ -129,7 +129,7 @@ fn data_response(url: &str, head: bool) -> Option<Received> {
     let mime = data.mime_type().to_string();
     let (bytes, _) = data.decode_to_vec().ok()?;
     Some(Received {
-        cors: false,
+        kind: "basic",
         url: url.to_owned(),
         redirected: false,
         status: 200,
@@ -161,7 +161,13 @@ pub(crate) fn outgoing(cx: &mut Context) -> Vec<Value> {
 
 fn decode(frame: &Value) -> Option<Received> {
     Some(Received {
-        cors: frame["cors"] == true,
+        kind: match frame["type"].as_str()? {
+            "opaque" => "opaque",
+            "opaqueredirect" => "opaqueredirect",
+            "cors" => "cors",
+            "basic" => "basic",
+            _ => return None,
+        },
         url: frame["url"].as_str()?.to_owned(),
         redirected: frame["redirected"].as_bool()?,
         status: u16::try_from(frame["status"].as_u64()?).ok()?,

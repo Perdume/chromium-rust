@@ -1,7 +1,9 @@
 // services/network/{public/cpp/cors/cors,cors/preflight_controller,
 // cors/preflight_result}.cc. Only the host can authorize a network hop.
 mod cache;
+mod opaque;
 pub(super) use cache::{Cache, Mode};
+pub(super) use opaque::NoCors;
 use std::time::Instant;
 #[path = "../../script/src/fetch/safelist.rs"]
 mod safelist;
@@ -110,7 +112,8 @@ impl Cors {
     pub fn reachable(doc: &Url, url: &Url) -> bool {
         // Until address-space checks exist, keep cross-host traffic local.
         let local = |url: &Url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        doc.scheme() == url.scheme() && (doc.host() == url.host() || local(doc) && local(url))
+        (doc.scheme() == url.scheme() || doc.scheme() == "http" && url.scheme() == "https")
+            && (doc.host() == url.host() || local(doc) && local(url))
     }
 
     pub fn new(doc: &Url, mode: &str) -> Option<Self> {

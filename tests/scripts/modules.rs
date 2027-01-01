@@ -37,13 +37,14 @@ pub(super) fn serve_with_streams(
     stream: impl Fn(&str, &mut std::net::TcpStream) -> bool + Send + 'static,
 ) -> (String, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    serve_listeners(path, "127.0.0.1", vec![listener], respond, stream)
+    serve_listeners(path, "127.0.0.1", vec![listener], None, respond, stream)
 }
 
 pub(super) fn serve_listeners(
     path: &str,
     host: &str,
     listeners: Vec<TcpListener>,
+    tls: Option<(u16, Arc<rustls::ServerConfig>)>,
     respond: impl Fn(&str, &str, &[String], &[u8]) -> (String, String, Vec<u8>) + Send + 'static,
     stream: impl Fn(&str, &mut std::net::TcpStream) -> bool + Send + 'static,
 ) -> (String, Vec<String>) {
@@ -56,6 +57,7 @@ pub(super) fn serve_listeners(
     }
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
+    let encrypted = tls.is_some();
     let server = thread::spawn(move || {
         let mut requests = Vec::new();
         while !stop.load(Ordering::SeqCst) {
@@ -64,7 +66,21 @@ pub(super) fn serve_listeners(
                 continue;
             };
             conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let mut reader = BufReader::new(&conn);
+            let mut secure = if let Some((port, config)) = &tls
+                && conn.local_addr().unwrap().port() == *port
+            {
+                Some(rustls::StreamOwned::new(
+                    rustls::ServerConnection::new(config.clone()).unwrap(),
+                    conn.try_clone().unwrap(),
+                ))
+            } else {
+                None
+            };
+            let channel: &mut dyn Read = match &mut secure {
+                Some(s) => s,
+                None => &mut conn,
+            };
+            let mut reader = BufReader::new(&mut *channel);
             let mut input = (&mut reader).lines();
             let first = input.next().unwrap().unwrap();
             let path = first.split_whitespace().nth(1).unwrap();
@@ -82,18 +98,30 @@ pub(super) fn serve_listeners(
             assert!(len <= 4_000_000);
             let mut bytes = vec![0; len];
             reader.read_exact(&mut bytes).unwrap();
-            if stream(path, &mut conn) {
+            drop(reader);
+            if secure.is_none() && stream(path, &mut conn) {
                 continue;
             }
+            let channel: &mut dyn Write = match &mut secure {
+                Some(s) => s,
+                None => &mut conn,
+            };
             let (status, mime, body) = respond(path, method, &headers, &bytes);
-            write!(conn,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
+            write!(channel,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
             if method != "HEAD" {
-                let _ = conn.write_all(&body);
+                let _ = channel.write_all(&body);
             }
         }
         requests
     });
-    let run = Command::new(binary())
+    let mut command = Command::new(binary());
+    if encrypted {
+        command.env(
+            "SSL_CERT_FILE",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scripts/tls/ca.pem"),
+        );
+    }
+    let run = command
         .env("PATH", "")
         .env_remove("DISPLAY")
         .args(["--headless", "--virtual-time-budget=10000", &url])

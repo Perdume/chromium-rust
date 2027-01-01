@@ -30,3 +30,4 @@ script/tests/upstream/fetch/api/request/request-disturbed.any-expected.txt white
 script/tests/upstream/fetch/api/request/request-error.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/fetch/api/request/request-headers.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/fetch/api/request/request-init-stream.any.js whitespace=-blank-at-eof
+script/tests/upstream/fetch/api/basic/mode-no-cors.sub.any.js whitespace=-blank-at-eof

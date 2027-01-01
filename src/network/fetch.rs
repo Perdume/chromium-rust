@@ -1,7 +1,7 @@
 // Window.fetch IPC boundary. The document URL is owned by the browser.
 // Validate each redirect before opening a connection, including after a
 // same-origin first hop. Never use the navigation agent's cookie jar.
-use super::cors::{Cors, Mode};
+use super::cors::{Cors, Mode, NoCors};
 use crate::blink::integrity;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
@@ -9,8 +9,22 @@ use std::{io::Read, sync::mpsc::SyncSender};
 use ureq::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use url::Url;
 
+enum Filter {
+    Basic,
+    Cors(Cors),
+    NoCors(NoCors),
+}
+impl Filter {
+    fn cors(&self) -> Option<&Cors> {
+        match self {
+            Self::Cors(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
 pub struct Fetch {
-    cors: Option<Cors>,
+    filter: Filter,
     cache: Mode,
     url: Url,
     method: String,
@@ -37,14 +51,15 @@ fn checked(origin: &Url, raw: &str) -> Option<Url> {
     target(origin, raw, false)
 }
 
-fn target(origin: &Url, raw: &str, allow_cors: bool) -> Option<Url> {
+fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
     if raw.len() > 65536 {
         return None;
     }
     let mut url = origin.join(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || !matches!(origin.scheme(), "http" | "https")
-        || (url.origin() != origin.origin() && !(allow_cors && Cors::reachable(origin, &url)))
+        || (url.origin() != origin.origin()
+            && !(allow_cross_origin && Cors::reachable(origin, &url)))
         || !url.username().is_empty()
         || url.password().is_some()
         || !allowed_port(url.port_or_known_default()?)
@@ -67,12 +82,12 @@ fn redirect_method(method: &str, status: u16) -> &str {
 
 impl Fetch {
     pub fn parse(origin: &Url, frame: &Value) -> Option<Self> {
-        let url = target(origin, frame["url"].as_str()?, frame["mode"] == "cors")?;
-        let cors = if origin.origin() != url.origin() {
-            Some(Cors::new(origin, frame["credentials"].as_str()?)?)
-        } else {
-            None
-        };
+        let mode = frame["mode"].as_str().unwrap_or("same-origin");
+        let url = target(
+            origin,
+            frame["url"].as_str()?,
+            matches!(mode, "cors" | "no-cors"),
+        )?;
         let cache = match frame.get("cache") {
             Some(value) => Mode::parse(value.as_str()?)?,
             None => Mode::Normal,
@@ -157,6 +172,16 @@ impl Fetch {
                 HeaderValue::from_bytes(&bytes).ok()?,
             );
         }
+        let filter = match mode {
+            "no-cors" => Filter::NoCors(NoCors::new(
+                origin, &url, method, redirect, integrity, &headers,
+            )?),
+            "cors" if origin.origin() != url.origin() => {
+                Filter::Cors(Cors::new(origin, frame["credentials"].as_str()?)?)
+            }
+            "cors" | "same-origin" => Filter::Basic,
+            _ => return None,
+        };
         headers
             .entry("accept")
             .or_insert(HeaderValue::from_static("*/*"));
@@ -164,7 +189,7 @@ impl Fetch {
             .entry("accept-language")
             .or_insert(HeaderValue::from_static("ko-KR,ko;q=0.9,en;q=0.8"));
         Some(Self {
-            cors,
+            filter,
             cache,
             url,
             method: method.into(),
@@ -187,7 +212,7 @@ impl Fetch {
             if owner.strong_count() == 0 {
                 return None;
             }
-            if let Some(cors) = &self.cors {
+            if let Some(cors) = self.filter.cors() {
                 cors.preflight(client, &self.url, &self.method, &self.headers, self.cache)?;
                 if owner.strong_count() == 0 {
                     return None;
@@ -205,15 +230,16 @@ impl Fetch {
                     .headers_mut()
                     .insert("content-length", HeaderValue::from_static("0"));
             }
-            if let Some(cors) = &self.cors {
+            if let Some(cors) = self.filter.cors() {
                 request
                     .headers_mut()
                     .insert("origin", cors.origin.parse().ok()?);
             } else if !matches!(self.method.as_str(), "GET" | "HEAD") {
-                request.headers_mut().insert(
-                    "origin",
-                    self.url.origin().ascii_serialization().parse().ok()?,
-                );
+                let origin = match &self.filter {
+                    Filter::NoCors(state) => state.origin(),
+                    _ => self.url.origin().ascii_serialization(),
+                };
+                request.headers_mut().insert("origin", origin.parse().ok()?);
             }
             let request = agent
                 .configure_request(request)
@@ -229,8 +255,10 @@ impl Fetch {
             if owner.strong_count() == 0 {
                 return None;
             }
-            if let Some(cors) = &self.cors {
-                cors.check(response.headers())?;
+            match &self.filter {
+                Filter::Cors(cors) => cors.check(response.headers())?,
+                Filter::NoCors(state) => state.check(&self.url, response.headers())?,
+                Filter::Basic => (),
             }
             let code = response.status();
             if matches!(code.as_u16(), 301 | 302 | 303 | 307 | 308)
@@ -239,13 +267,20 @@ impl Fetch {
                 match self.redirect.as_str() {
                     "manual" if self.integrity.is_empty() => {
                         return Some(
-                            json!({"url":self.url.as_str(),"redirected":false,"status":0,"statusText":"","headers":[],"body":null}),
+                            json!({"type":"opaqueredirect","url":self.url.as_str(),"redirected":false,"status":0,"statusText":"","headers":[],"body":null}),
                         );
                     }
                     "follow" => (),
                     _ => return None,
                 }
-                self.url = checked(&self.url, location.to_str().ok()?)?;
+                let location = location.to_str().ok()?;
+                self.url = if let Filter::NoCors(state) = &mut self.filter {
+                    let next = target(&self.url, location, true)?;
+                    state.redirect(&self.url, &next, &self.integrity)?;
+                    next
+                } else {
+                    checked(&self.url, location)?
+                };
                 let next = redirect_method(&self.method, code.as_u16());
                 if next != self.method {
                     self.method = next.into();
@@ -264,9 +299,18 @@ impl Fetch {
             if code.is_informational() {
                 return None;
             }
+            // FetchResponseData::CreateOpaqueFilteredResponse. No internal
+            // URL, status, headers, body, or streaming handle crosses IPC.
+            if let Filter::NoCors(state) = &self.filter
+                && state.opaque(&self.url)
+            {
+                return Some(
+                    json!({"type":"opaque","url":"","redirected":false,"status":0,"statusText":"","headers":[],"body":null}),
+                );
+            }
             let exposed = self
-                .cors
-                .as_ref()
+                .filter
+                .cors()
                 .map(|cors| cors.exposed(response.headers()));
             let fields: Vec<_> = response
                 .headers()
@@ -284,7 +328,7 @@ impl Fetch {
                     )
                 })
                 .collect();
-            let mut headers = json!({"cors":self.cors.is_some(),"url":self.url.as_str(),"redirected":hop!=0,"status":code.as_u16(),"statusText":code.canonical_reason().unwrap_or(""),"headers":fields,"body":null});
+            let mut headers = json!({"type":if exposed.is_some(){"cors"}else{"basic"},"url":self.url.as_str(),"redirected":hop!=0,"status":code.as_u16(),"statusText":code.canonical_reason().unwrap_or(""),"headers":fields,"body":null});
             if self.method == "HEAD" || matches!(code.as_u16(), 204 | 205 | 304) {
                 if !self.integrity.is_empty() {
                     return None;
@@ -368,8 +412,8 @@ mod tests {
     fn host_limits_cross_origin_targets() {
         let doc = Url::parse("https://example.org/").unwrap();
         let mut frame = json!({"method":"GET","url":"https://example.org:444/","mode":"cors","credentials":"same-origin","redirect":"follow","headers":[],"integrity":""});
-        assert!(Fetch::parse(&doc, &frame).unwrap().cors.is_some());
-        for mode in ["same-origin", "no-cors", "navigate"] {
+        assert!(Fetch::parse(&doc, &frame).unwrap().filter.cors().is_some());
+        for mode in ["same-origin", "navigate"] {
             frame["mode"] = json!(mode);
             assert!(Fetch::parse(&doc, &frame).is_none());
         }

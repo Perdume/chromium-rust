@@ -21,6 +21,8 @@ a601241b3d0ef5c3e7a9bcbf03669138cee541de7341aa6dd3db420192370b42  services/netwo
 ea898d831dda157fef4b2e214effe62806bef9ba239dc1dc1f7691985abd9a96  services/network/cors/preflight_result.h
 717e9166fa7060ff9abdd59fd5da02484943826b8a5cbb8eb51a37ad8a210582  services/network/public/cpp/cors/cors.cc
 ded3c5770d445f4e1c99f625624cc15f10eca9e14ba5c09d5583ffc3317cbc5b  services/network/public/cpp/cors/cors.h
+bc26246b1dbc3c2243f404ee981c73323db64b974a0cb83bbf13d44a8999f545  services/network/public/cpp/cross_origin_resource_policy.cc
+f834c5534694ddc1e27c9bac196b9a43f4ab90846ea36a77767c133a02605351  services/network/public/cpp/cross_origin_resource_policy.h
 0cea368743ba20abdc1d6f76e2248865f5a4fa18a7a6ad475673ed7e78673e02  third_party/blink/common/features.cc
 5a5fb573ac81a3f4d38ecbc8916b19b1c5a6cba8929db9009a519af054b639a2  third_party/blink/common/mime_util/mime_util.cc
 b013c7dcc88d61bf152bd4b3bbac21150e4c0e0b331c6165024e582f824cfc02  third_party/blink/common/mime_util/mime_util_unittest.cc
@@ -614,6 +616,7 @@ f04fabfe9a6fe3f24eb66e4967637cb73b6b874a33bd5214d27af1d38ed17f3f  third_party/bl
 9a71818c233580ba11932b655840174d4a14fcb74aedb6eed33848537258dff6  third_party/blink/web_tests/external/wpt/fetch/api/abort/request.any.js
 50e801dac6a9f00f332a62e7dd46f47c515b9d8eef875cf4351fcb723918040d  third_party/blink/web_tests/external/wpt/fetch/api/basic/accept-header.any.js
 3c3b6a0254e7fc1a1e8be47d9ba39f6eea2662259598c6e30b59f0a1951c9950  third_party/blink/web_tests/external/wpt/fetch/api/basic/error-after-response.any.js
+11787be25b503302442541118c5439657da3d789c257c625238527b104f9b714  third_party/blink/web_tests/external/wpt/fetch/api/basic/mode-no-cors.sub.any.js
 c25b05cd6ec8bb0a50acf69e211dda3256f5550a1bd7172d04929d454a70aa1f  third_party/blink/web_tests/external/wpt/fetch/api/basic/request-head.any.js
 b04fbb75e9fe1861b54a892738944d08be99191b2e2ebce298ad27e572d224de  third_party/blink/web_tests/external/wpt/fetch/api/basic/request-headers.any.js
 7c1e912718277370c4133e1021855b55baea09f758c028a2c306071b7452ae0f  third_party/blink/web_tests/external/wpt/fetch/api/basic/request-upload.any.js
@@ -623,9 +626,11 @@ b04fbb75e9fe1861b54a892738944d08be99191b2e2ebce298ad27e572d224de  third_party/bl
 8b5fae43a104d9cbdc90ccc0b6bcfad204033dd45ae915404b2c394aaec0fa74  third_party/blink/web_tests/external/wpt/fetch/api/basic/stream-response.any.js
 ec709168a33ce5df4b84f70a610d1db4b20dad3c9ab3c07b1852ffd311b681db  third_party/blink/web_tests/external/wpt/fetch/api/basic/stream-safe-creation.any.js
 86dc9e8249498ead47f0bd0fc671a71fbd7dc4202b03c48a72156304f3c8830f  third_party/blink/web_tests/external/wpt/fetch/api/basic/text-utf8.any.js
+fc1d4d5e6e1c5759a86ff0e7e3d855c9b44e9a514aceeabec1aa980b2638f791  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-basic.any.js
 c6d2ed0a0f9287cdc0e77273e21f51a6a0943b23445c4eff88bfc984b61eb394  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-expose-star.sub.any.js
 071e5c386d333d4e173acfecc27ea986c2c8307a9d818fd6ec57e51cec06fbef  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-filtering.sub.any.js
 a077a86fe31713d3fc5f84427f01e8a8a261500687de0c757306796a1f844480  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-multiple-origins.sub.any.js
+0d588a4666ac4e645b04bf8eed8293a64b4acfeb7bdfcd067c5daf829730f14e  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-no-preflight.any.js
 0b47abaafa79ce890ae9b5cd34d4a9c2cbc125c563c8271189ecee70cad1c110  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-preflight-cache.any.js
 289cb5727ee42ae5aaaa97252059406532d8effc1e8535135d488520dbaac3ba  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-preflight-response-validation.any.js
 7121414dfee0bfdea79ad74b70bd9794062dd46a0db9d6e175dbfe59ddf78675  third_party/blink/web_tests/external/wpt/fetch/api/cors/cors-preflight-star.any.js
@@ -698,6 +703,11 @@ d4390d2591d35faf5b624f6a2d9083473dd4ead551bbd480182a852acfc910f2  third_party/bl
 6cb288bdd66742de04ee7cebe2de9d093524c0b80d51affa5efd64daab125568  third_party/blink/web_tests/external/wpt/fetch/api/response/response-stream-disturbed-by-pipe.any.js
 d6bf75404cd563fafd723c12083dcc28ae40c3c5c0030f70934a7456c4c132ab  third_party/blink/web_tests/external/wpt/fetch/api/response/response-stream-disturbed-util.js
 04b27499dc1d4f65d843401209e885f7fe17135d67e459698649656d8228e1cc  third_party/blink/web_tests/external/wpt/fetch/api/response/response-stream-with-broken-then.any.js
+60f865e41641bf94176b072abb3c80cafd14667817cb351988ae3e31dbdb80b2  third_party/blink/web_tests/external/wpt/fetch/cross-origin-resource-policy/fetch.any.js
+fe40587470679b30b95b798f44a60d3c6d8e2a6a37637bd9df42727d98f107ec  third_party/blink/web_tests/external/wpt/fetch/cross-origin-resource-policy/resources/hello.py
+6c8584777d08d56c8f9364f9a089cc534617db6f0eeb84fadf20b2b4afd91770  third_party/blink/web_tests/external/wpt/fetch/cross-origin-resource-policy/resources/redirect.py
+360e124f355ecfa06dda1095a28ce83029a87568d04cd1cb15407dcf47fa286f  third_party/blink/web_tests/external/wpt/fetch/cross-origin-resource-policy/scheme-restriction.any.js
+0c47df66226bd5b8fede75fbc9270eca7d4e1ee8b16bec388474a62142ef02b7  third_party/blink/web_tests/external/wpt/fetch/cross-origin-resource-policy/syntax.any.js
 96481ad6ccb64ae9764fea694e66f7401175ce10ce70a32e9a4fe2b6accf7608  third_party/blink/web_tests/external/wpt/html/semantics/scripting-1/the-script-element/emptyish-script-elements.html
 4695c606182fdc5e4ce96d4805806c7e7d394435d84e1ff75fb17cf52ac6aeec  third_party/blink/web_tests/external/wpt/html/semantics/scripting-1/the-script-element/historical.html
 dde424cac9f5956ccdfea447d7425ed84ab9eb5c4e1af9e5d3dc744949ab0c9c  third_party/blink/web_tests/external/wpt/html/semantics/scripting-1/the-script-element/module/bad-module-specifier.js

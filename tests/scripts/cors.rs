@@ -8,8 +8,28 @@ use super::{
 use serde_json::json;
 use std::{collections::HashMap, net::TcpListener, sync::Mutex};
 
+fn tls_config() -> std::sync::Arc<rustls::ServerConfig> {
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, pem::PemObject};
+    let cert = CertificateDer::from_pem_slice(include_bytes!("tls/localhost.pem")).unwrap();
+    // PKCS#8 wrapper and a public test-only Ed25519 seed (32 zero bytes).
+    let mut key = vec![
+        0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20,
+    ];
+    key.resize(48, 0);
+    rustls::ServerConfig::builder_with_provider(rustls_rustcrypto::provider().into())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], PrivatePkcs8KeyDer::from(key).into())
+        .unwrap()
+        .into()
+}
+
 fn run(page: String) -> (String, Vec<String>) {
-    let listeners: Vec<_> = (0..2)
+    run_at("/fetch/api/cors/test.html", page)
+}
+fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
+    let listeners: Vec<_> = (0..3)
         .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
         .collect();
     let ports: Vec<_> = listeners
@@ -19,14 +39,16 @@ fn run(page: String) -> (String, Vec<String>) {
     let page = page
         .replace("{{host}}", "localhost")
         .replace("{{ports[http][0]}}", &ports[0])
-        .replace("{{ports[http][1]}}", &ports[1]);
+        .replace("{{ports[http][1]}}", &ports[1])
+        .replace("{{ports[https][0]}}", &ports[2]);
     let origin = format!("http://localhost:{}", ports[0]);
     let preflights = Mutex::new(HashMap::new());
     let counts = Mutex::new(HashMap::<String, u32>::new());
     serve_listeners(
-        "/fetch/api/cors/test.html",
+        document,
         "localhost",
         listeners,
+        Some((ports[2].parse().unwrap(), tls_config())),
         move |path, method, h, body| {
             let (file, query) = path.split_once('?').unwrap_or((path, ""));
             let mut status = "200 OK".to_string();
@@ -38,9 +60,36 @@ fn run(page: String) -> (String, Vec<String>) {
                 .map(|s| s.to_string())
                 .unwrap_or_default();
             match file {
-                "/fetch/api/cors/test.html" => {
+                name if name == document => {
                     mime = "text/html\r\nSet-Cookie: private=1; Path=/".into();
                     data = page.clone().into_bytes();
+                }
+                "/fetch/cross-origin-resource-policy/resources/hello.py" => {
+                    mime += &format!("\r\nCross-Origin-Resource-Policy: {}", params["corp"]);
+                    if let Some(requester) = header(h, "origin") {
+                        assert_eq!(requester, origin);
+                        mime += &format!("\r\nAccess-Control-Allow-Origin: {requester}");
+                    }
+                    data = b"hello".to_vec();
+                }
+                "/fetch/cross-origin-resource-policy/resources/redirect.py" => {
+                    status = "302 Found".into();
+                    mime += &format!("\r\nLocation: {}", params["redirectTo"]);
+                    if let Some(corp) = params.get("corp") {
+                        mime += &format!("\r\nCross-Origin-Resource-Policy: {corp}");
+                    }
+                }
+                "/opaque-upload" => {
+                    assert_eq!(method, "POST");
+                    assert_eq!(header(h, "origin"), Some(origin.as_str()));
+                    assert_eq!(header(h, "content-type"), Some("text/plain"));
+                    assert!(header(h, "authorization").is_none());
+                    assert!(header(h, "x-private").is_none());
+                    assert!(header(h, "cookie").is_none());
+                    assert_eq!(body, b"payload");
+                    status = "404 Not Found".into();
+                    mime += "\r\nAccess-Control-Allow-Origin: *\r\nX-Private: hidden";
+                    data = b"classified".to_vec();
                 }
                 "/harness.js" => {
                     mime = "text/javascript".into();
@@ -50,12 +99,14 @@ fn run(page: String) -> (String, Vec<String>) {
                     preflights.lock().unwrap().remove(&token);
                 }
                 _ => {
-                    assert_eq!(header(h, "origin"), Some(origin.as_str()), "{path}");
+                    if file != "/fetch/api/resources/top.txt" || header(h, "origin").is_some() {
+                        assert_eq!(header(h, "origin"), Some(origin.as_str()), "{path}");
+                    }
                     assert!(header(h, "cookie").is_none());
                     match file {
                         "/fetch/api/resources/top.txt" => {
                             data = b"top".to_vec();
-                            let pipe = &params["pipe"];
+                            let pipe = params.get("pipe").map_or("", |s| s.as_ref());
                             for command in pipe.split("header(").skip(1) {
                                 let (name, value) =
                                     command.split_once(')').unwrap().0.split_once(',').unwrap();
@@ -282,4 +333,140 @@ fn cached_preflight_does_not_cache_responses() {
     </script>"##.into());
     assert_eq!(title, "passed", "{requests:?}");
     assert_eq!(requests.len(), 1 + 13 + 8);
+}
+
+#[test]
+fn basic() {
+    fixture("basic.any", 15)
+}
+#[test]
+fn no_preflight() {
+    fixture("no-preflight.any", 15)
+}
+
+#[test]
+fn no_cors_mode() {
+    let (title, requests) = run(fixture_page("basic/mode-no-cors.sub.any.js"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&title).unwrap(),
+        json!({"status":0,"count":4,"failures":[]}),
+        "{requests:?}"
+    );
+}
+#[test]
+fn cross_origin_resource_policy() {
+    for (name, count) in [("fetch", 12), ("syntax", 7), ("scheme-restriction", 1)] {
+        let (title, requests) = run_at(
+            "/fetch/cross-origin-resource-policy/test.html",
+            fixture_page(&format!("../cross-origin-resource-policy/{name}.any.js")),
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&title).unwrap(),
+            json!({"status":0,"count":count,"failures":[]}),
+            "{name} {requests:?}"
+        );
+    }
+}
+
+// This run uses the ordinary trust store, with no injected test root.
+// Require a TLS alert on the wire, not just a rejected JS promise.
+#[test]
+fn untrusted_tls_fails_even_for_opaque_responses() {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut socket = loop {
+            if let Ok((socket, _)) = listener.accept() {
+                break socket;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "TLS connection was never attempted"
+            );
+            thread::sleep(Duration::from_millis(2));
+        };
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut tls = rustls::ServerConnection::new(tls_config()).unwrap();
+        let err = tls.complete_io(&mut socket).unwrap_err();
+        assert!(
+            matches!(
+                err.get_ref()
+                    .and_then(|e| e.downcast_ref::<rustls::Error>()),
+                Some(rustls::Error::AlertReceived(
+                    rustls::AlertDescription::UnknownCA
+                ))
+            ),
+            "{err:?}"
+        );
+    });
+    let (title, _) = super::modules::serve_raw("/", move |_, _, _, _| {
+        let page = format!(
+            r#"<!doctype html><body><script>
+        fetch("https://{addr}/private",{{mode:"no-cors"}})
+          .then(()=>document.title="exposed",e=>document.title=e.name);
+        </script>"#
+        );
+        ("200 OK".into(), "text/html".into(), page.into_bytes())
+    });
+    server.join().unwrap();
+    assert_eq!(title, "TypeError");
+}
+
+#[test]
+fn opaque_redirect_chain_stays_filtered() {
+    let (title, requests) = run(r#"<!doctype html><body><script>
+    async function test(){
+      const dir="/fetch/cross-origin-resource-policy/resources/";
+      const initial="http://127.0.0.1:{{ports[http][0]}}"+dir+"redirect.py?redirectTo=";
+      const final=location.origin+dir+"hello.py?corp=same-origin";
+      const url=initial+encodeURIComponent(final);
+      for(const redirect of ["manual","error"]){
+        const e=await fetch(url,{mode:"no-cors",redirect}).catch(e=>e);
+        if(!(e instanceof TypeError))throw Error(redirect);
+      }
+      const response=await fetch(url,{mode:"no-cors"});
+      for(const r of [response,response.clone()]){
+        if(r.ok||r.status!==0||r.statusText||r.url||r.type!=="opaque"||r.redirected||
+           r.body!==null||r.bodyUsed||[...r.headers].length||await r.text()!==""||
+           (await r.arrayBuffer()).byteLength||r.bodyUsed)throw Error("opaque response");
+        let immutable=false;
+        try{r.headers.set("secret","hello")}catch(e){immutable=e instanceof TypeError}
+        if(!immutable)throw Error("mutable");
+      }
+      return "passed";
+    }
+    test().then(v=>document.title=v,e=>document.title=String(e));
+    </script>"#
+        .into());
+    assert_eq!(title, "passed", "{requests:?}");
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].contains("redirect.py?"));
+    assert!(requests[2].ends_with("hello.py?corp=same-origin"));
+}
+
+#[test]
+fn opaque_post_restricts_author_headers_before_tls() {
+    let (title, paths) = run(r#"<!doctype html><body><script>
+    async function test(){
+       const resp=await fetch("https://localhost:{{ports[https][0]}}/opaque-upload",{
+         mode:"no-cors",method:"POST",body:"payload",
+         headers:{"Content-Type":"text/plain","Authorization":"ignored","X-Private":"ignored"}
+       });
+       if(resp.status!==0||resp.type!=="opaque"||resp.url||[...resp.headers].length||
+           await resp.text()!==""||resp.body!==null)throw Error("leak");
+       return "passed";
+    }
+    test().then(v=>document.title=v,e=>document.title=String(e));
+    </script>"#
+        .into());
+    assert_eq!(title, "passed");
+    assert_eq!(&paths[1..], ["/opaque-upload"]);
 }
