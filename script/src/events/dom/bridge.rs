@@ -37,6 +37,141 @@ pub fn elements(data: &Value, cx: &mut Context) -> JsResult<Vec<JsObject>> {
     }
     Ok(nodes)
 }
+fn decode(
+    desc: &Value,
+    nodes: &[JsObject],
+    doc: &JsObject,
+    cx: &mut Context,
+) -> JsResult<JsObject> {
+    let child = if let Some(idx) = desc.as_u64() {
+        nodes
+            .get(idx as usize)
+            .cloned()
+            .ok_or_else(|| invalid("Bad element slot"))?
+    } else if let Some(s) = desc.as_str() {
+        chars(3, JsString::from(s), Some(doc.clone()), cx)
+    } else {
+        chars(
+            8,
+            JsString::from(desc["comment"].as_str().unwrap_or_default()),
+            Some(doc.clone()),
+            cx,
+        )
+    };
+    Ok(child)
+}
+
+fn initialize(
+    data: &Value,
+    i: usize,
+    o: &JsObject,
+    doc: &JsObject,
+    cx: &mut Context,
+) -> JsResult<()> {
+    update(o, |n| {
+        n.owner = Some(doc.clone());
+        n.started = n.name == "SCRIPT";
+    });
+    if let Some(markup) = data["nodes"][i]["template"].as_str() {
+        parser::replace(o, false, &JsString::from(markup), cx)?;
+    }
+    if let Some(source) = data["onclick"][i].as_str() {
+        let constructor = cx.intrinsics().constructors().function().constructor();
+        match constructor.construct(
+            &[js_string!("event").into(), JsString::from(source).into()],
+            None,
+            cx,
+        ) {
+            Ok(callback) => set_handler(o, js_string!("click"), Some(callback), cx)?,
+            Err(e) => eprintln!("inline onclick: {e}"),
+        }
+    }
+    Ok(())
+}
+
+// The parser appended each element before parsing its children. Replay
+// in that order, so a subtree observer sees the script's text separately.
+pub fn resume(
+    data: &Value,
+    nodes: &mut Vec<JsObject>,
+    doc: &JsObject,
+    cx: &mut Context,
+) -> JsResult<()> {
+    let old = nodes.len();
+    let extra = elements(data, cx)?;
+    for (i, o) in extra.iter().enumerate() {
+        initialize(data, i, o, doc, cx)?;
+    }
+    nodes.extend(extra);
+    let mut nested = HashMap::new();
+    let mut roots = Vec::new();
+    for change in data["changes"].as_array().into_iter().flatten() {
+        let slot = change[0]
+            .as_u64()
+            .ok_or_else(|| invalid("Bad parser slot"))? as usize;
+        if slot < old {
+            roots.push((slot, change))
+        } else {
+            nested.insert(slot, change);
+        }
+    }
+    enum Step<'a> {
+        Run(usize, &'a Value),
+        Insert(usize, usize, &'a Value),
+    }
+    let mut stack = roots
+        .into_iter()
+        .rev()
+        .map(|(slot, c)| Step::Run(slot, c))
+        .collect::<Vec<_>>();
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Run(slot, change) => {
+                let start = change[1].as_u64().unwrap() as usize;
+                let count = change[2].as_u64().unwrap() as usize;
+                let p = &nodes[slot];
+                for _ in 0..count {
+                    let removed = get(p, |n| n.children.get(start).cloned())
+                        .ok_or_else(|| invalid("Bad parser offset"))?;
+                    edit::splice(p, vec![], None, Some(removed), false, cx)?;
+                }
+                for (i, desc) in change[3].as_array().unwrap().iter().enumerate().rev() {
+                    stack.push(Step::Insert(slot, start + i, desc));
+                }
+            }
+            Step::Insert(slot, at, desc) => {
+                let item = decode(desc, nodes, doc, cx)?;
+                let p = &nodes[slot];
+                let before = get(p, |n| n.children.get(at).cloned());
+                if before.is_none() && parent(&item).is_none() {
+                    Change {
+                        added: std::slice::from_ref(&item),
+                        previous: get(p, |n| n.children.last().cloned()),
+                        ..Change::default()
+                    }
+                    .enqueue(p, cx)?;
+                    range::child_edit(p, at, &[], 1, cx);
+                    edit::link(p, &item);
+                } else {
+                    edit::splice(p, vec![item], before, None, false, cx)?;
+                }
+                if let Some(child) = desc.as_u64().map(|n| n as usize)
+                    && let Some(c) = nested.remove(&child)
+                {
+                    stack.push(Step::Run(child, c));
+                }
+            }
+        }
+    }
+    for o in &nodes[old..] {
+        scripts::parsed(o);
+    }
+    if let Some(title) = data["title"].as_str() {
+        doc.set(js_string!("title"), JsString::from(title), false, cx)?;
+    }
+    Ok(())
+}
+
 pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Context) -> JsResult<()> {
     if let Some(name) = data["doctype"].as_str() {
         edit::link(
@@ -45,47 +180,22 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
         );
     }
     for (i, o) in nodes.iter().enumerate() {
-        update(o, |n| n.owner = Some(doc.clone()));
         if data["parents"][i].is_null() {
             edit::link(doc, o);
         }
         let value = &data["nodes"][i];
-        if let Some(markup) = value["template"].as_str() {
-            parser::replace(o, false, &JsString::from(markup), cx)?;
-        }
         if let Some(list) = value["children"].as_array() {
             for desc in list {
-                let child = if let Some(idx) = desc.as_u64() {
-                    nodes
-                        .get(idx as usize)
-                        .cloned()
-                        .ok_or_else(|| invalid("Bad element slot"))?
-                } else if let Some(s) = desc.as_str() {
-                    chars(3, JsString::from(s), Some(doc.clone()), cx)
-                } else {
-                    chars(
-                        8,
-                        JsString::from(desc["comment"].as_str().unwrap_or_default()),
-                        Some(doc.clone()),
-                        cx,
-                    )
-                };
+                let child = decode(desc, nodes, doc, cx)?;
                 edit::link(o, &child);
             }
         } else if let Some(s) = value["textContent"].as_str() {
             edit::link(o, &chars(3, JsString::from(s), Some(doc.clone()), cx));
         }
-        if let Some(source) = data["onclick"][i].as_str() {
-            let constructor = cx.intrinsics().constructors().function().constructor();
-            match constructor.construct(
-                &[js_string!("event").into(), JsString::from(source).into()],
-                None,
-                cx,
-            ) {
-                Ok(callback) => set_handler(o, js_string!("click"), Some(callback), cx)?,
-                Err(e) => eprintln!("inline onclick: {e}"),
-            }
-        }
+        initialize(data, i, o, doc, cx)?;
+    }
+    for o in nodes {
+        scripts::parsed(o);
     }
     Ok(())
 }

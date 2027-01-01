@@ -26,8 +26,10 @@
 | Blink dom/events/event_target.cc, event_listener_map.cc, registered_event_listener.cc | script/src/events/mod.rs | 등록과 제거, 중복 판정, 리스너 목록 복사, capture, once, passive, 객체형 handleEvent, 속성 핸들러와 예외 전달 |
 | Blink dom/events/event_dispatcher.cc, event_path.cc | script/src/events/mod.rs, bindings.rs, src/script.rs, src/engine.rs | 문서와 창을 포함한 경로, 캡처와 버블링 단계, 전달 종료 정리, 사용자 클릭의 기본 동작 취소 |
 | Blink dom/abort_controller.cc, abort_signal.cc 및 관련 IDL | script/src/events/abort.rs | abort, reason, throwIfAborted, 리스너 제거와 abort 이벤트 순서, 약한 참조를 통한 취소 처리 |
-| Blink script_loader.cc, mime_util.cc, allowed_by_nosniff.cc | src/blink/loader.rs, src/network.rs | 일반 스크립트의 type, language, nomodule, for/event 판정 및 응답 MIME 처리 |
-| Blink html_document_parser.cc, html_parser_script_runner.cc | src/blink/loader.rs | 파싱 완료 시점과 defer 실행, DOMContentLoaded 순서 일부 |
+| Blink script_loader.cc, mime_util.cc, allowed_by_nosniff.cc | src/blink/classic.rs, src/blink/loader.rs, src/network.rs | 일반 스크립트의 type, language, nomodule, for/event 판정 및 응답 MIME 처리 |
+| Blink html_document_parser.cc, html_parser_script_runner.cc, html_tree_builder.cc, html_construction_site.cc | src/blink/tree/stream.rs, src/engine.rs, src/blink/loader.rs | PumpTokenizer, RunScriptsForPausedTreeBuilder의 중단과 재개, 실행 전 마이크로태스크, defer·DOMContentLoaded 순서 일부. 토큰 생성과 열린 요소 스택은 html5ever 사용 |
+| Blink html_script_element.cc, script_loader.cc, pending_script.cc, document.cc | script/src/events/dom/scripts.rs, bridge.rs, src/script.rs | PrepareScript의 빈 내용과 실행 이력 확인, 연결된 인라인 일반 스크립트 실행, currentScript 복원, 파서 삽입 기록 |
+| Blink module_pending_script.cc, module_script.cc, script_runner.cc, script_loader.cc | src/blink/loader.rs, script/src/main.rs, script/src/events/dom/scripts.rs, script/src/timers/mod.rs | GetScriptSchedulingTypePerSpec의 인라인 모듈 분기. Boa에서 모듈을 파싱하고 실행하며 IdleModuleLoader로 파일 접근을 막음 |
 | Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
 | Blink platform/timer.cc 및 .h | script/src/timers/mod.rs | TimerBase::RunInternal의 누락된 주기 건너뛰기와 AugmentRepeatInterval의 다음 실행 시점 보정 |
 | Blink frame/universal_global_scope.cc, timing/performance.cc | script/src/timers/mod.rs, src/script.rs, src/window.rs | queueMicrotask의 콜백 실행과 예외 처리, performance.now와 timeOrigin 일부, 창의 타이머 대기 시간 연동 |
@@ -86,6 +88,11 @@ done
 for file in script/tests/upstream/dom-events/*; do
     cmp "$file" "$wpt/dom/events/${file##*/}"
 done
+scripts="$wpt/html/semantics/scripting-1/the-script-element"
+for file in script/tests/upstream/script-element/*.html; do
+    cmp "$file" "$scripts/${file##*/}"
+done
+cmp script/tests/upstream/script-element/script-type-and-language-js.js "$scripts/resources/script-type-and-language-js.js"
 for file in script/tests/upstream/animation-frames/*.html; do
     cmp "$file" "$wpt/html/webappapis/animation-frames/${file##*/}"
 done
@@ -112,7 +119,9 @@ done
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
 - `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
-- `tests/scripts/dom.rs`는 WPT dom/nodes의 HTML 36개와 공용 보조 스크립트 4개를 사용합니다. 560개 항목에서 삽입 오류의 우선순위, 같은 노드를 여러 번 전달할 때의 순서, 조각 이동과 비우기, 형제 탐색, 실시간 자식 목록, textContent, 템플릿, Range와 변경 기록 등을 확인합니다. 이 중 139개는 MutationObserver 계열 문서 11개에 포함됩니다. dom/events의 두 문서에서는 전파 중 노드가 이동하거나 삭제되는 경우를 검사합니다. 각 원본 파일의 해시는 SHA256SUMS에 있습니다.
+- `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
+- 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `tests/scripts/dom.rs`는 WPT dom/nodes의 HTML 37개와 공용 보조 스크립트 4개를 사용합니다. 564개 항목에서 삽입 오류의 우선순위, 같은 노드를 여러 번 전달할 때의 순서, 조각 이동과 비우기, 형제 탐색, 실시간 자식 목록, textContent, 템플릿, Range와 변경 기록 등을 확인합니다. 이 중 143개는 MutationObserver 계열 문서 12개에 포함됩니다. dom/events의 두 문서에서는 전파 중 노드가 이동하거나 삭제되는 경우를 검사합니다. 각 원본 파일의 해시는 SHA256SUMS에 있습니다.
 - `src/engine.rs`의 dynamic_subtree 테스트는 동적으로 생성된 빨간 버튼을 클릭해 다른 부모 아래로 옮깁니다. 원래 위치의 빨간색이 사라지고 새 위치에서 파란색이 되는지, 두 번째 클릭으로 삭제되는지, 각 클릭이 어느 부모에 전달되는지 검사합니다. `src/script/tree.rs`는 잘못된 자식 번호와 부모 중복, 순환 참조를 거부하는지 검사합니다.
 - `tests/scripts/events.rs`는 Chromium의 WPT dom/events에서 39개 파일, 127개 항목을 검사합니다. HTML 29개는 가상 시계의 헤드리스 브라우저에서 실행합니다. JS 파일 10개는 실제 시계를 쓰는 문서별 Rust 프로세스에 원본 testharness.js와 함께 전달합니다. 생성자 검사 중 두 항목이 양수인 타임스탬프를 요구하므로 시각이 0에 고정된 가상 문서에서는 실패합니다. 각 파일의 실행 수, 실패 목록 및 하네스 상태를 모두 확인합니다. Worker 전용 환경, iframe, 섀도 DOM과 사용자 입력을 합성하는 testdriver 검사는 포함하지 않습니다.
 - `compare-mutations.sh`는 Blink의 MutationObserver::observe와 MutationObserverRegistration::ShouldReceiveMutationFrom을 추출합니다. 옵션 네 개의 생략·참·거짓, 필터의 생략·빈 목록·class, childList와 subtree 설정을 조합해 972가지를 비교합니다. 유효한 조합 622개에는 대상과 하위 노드에 각각 자식 변경, 문자 변경, 클래스, ID, 이름공간이 있는 클래스 속성 변경을 적용합니다. 전달 여부와 이전 값 요청 플래그를 포함한 6,220건입니다. C++ 측은 최소한의 입력 자료형을 사용하며 스케줄링과 렌더링은 이 비교에 포함되지 않습니다.
@@ -133,18 +142,18 @@ done
 
 ## 현재 차이
 
-DOM은 파싱 결과에서 처음 2,048개 요소를 검사해 구성합니다. script, style, link 요소와 예산을 넘는 텍스트나 속성은 초기 복사에서 제외합니다. JS가 사용하는 노드와 이벤트 대상은 부모 정보를 공유합니다. 문서로 보내는 응답은 한 번에 16 MiB 이내이며, 렌더러는 누적 16,384개 요소와 512단계 깊이까지 허용합니다. 요소는 분리한 뒤에도 문서가 닫힐 때까지 보존합니다. 문자와 주석은 부모별로 순서를 보존해 전송합니다. 변경된 부모에서 기존 자식을 분리한 뒤 새 순서로 다시 연결합니다. 최상위 HTML 요소의 교체는 차단합니다. 전체 XML DOM, 사용자 정의 요소 반응, 모든 Range 경계 보정, 모든 Web IDL 바인딩 및 실시간 컬렉션의 모든 속성 동작은 구현하지 않았습니다.
+파서가 멈출 때마다 script, style, link를 포함한 요소의 연결 상태를 비교합니다. 한 번에 새 속성과 전체 텍스트 등을 4 MB 예산 안에서 처리합니다. 속성이나 텍스트가 제한을 초과하거나 실행 프로세스가 중단되면 해당 문서의 스크립트 처리를 중지합니다. JS가 사용하는 노드와 이벤트 대상은 부모 정보를 공유합니다. 문서로 보내는 응답은 한 번에 16 MiB 이내이며, 렌더러는 누적 16,384개 요소와 512단계 깊이까지 허용합니다. 요소는 분리한 뒤에도 문서가 닫힐 때까지 보존합니다. 문자와 주석은 부모별로 순서를 보존해 전송합니다. 변경된 부모에서 기존 자식을 분리한 뒤 새 순서로 다시 연결합니다. 최상위 HTML 요소의 교체는 차단합니다. 전체 XML DOM, 사용자 정의 요소 반응, 모든 Range 경계 보정, 모든 Web IDL 바인딩 및 실시간 컬렉션의 모든 속성 동작은 구현하지 않았습니다.
 
-MutationObserver는 JS 트리의 변경만 관찰합니다. slotchange, 사용자 정의 요소 반응과 파싱 중 실행 순서는 구현하지 않았습니다. 파서는 HTML 조각을 부모 요소의 문맥에서 읽습니다. DOMParser가 만든 분리 문서는 전체 브라우징 컨텍스트가 없으며 외부 리소스와 스크립트를 실행하지 않습니다. XML 네임스페이스와 CDATA 보존, 속성 목록의 실시간 갱신과 순서, classList 인덱스 접근, CSS 선택자 문법과 오류 처리에는 차이가 있습니다. Range는 Selection, 기하 정보, 모든 문서 경계와 예외 조건을 지원하지 않습니다.
+MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽입을 관찰합니다. 파서가 잘못된 마크업을 복구하면서 기존 노드를 재배치하는 경우에는 변경 기록의 순서나 개수가 다를 수 있습니다. slotchange와 사용자 정의 요소 반응은 지원하지 않습니다. 파서는 HTML 조각을 부모 요소의 문맥에서 읽습니다. DOMParser가 만든 분리 문서는 전체 브라우징 컨텍스트가 없으며 외부 리소스와 스크립트를 실행하지 않습니다. XML 네임스페이스와 CDATA 보존, 속성 목록의 실시간 갱신과 순서, classList 인덱스 접근, CSS 선택자 문법과 오류 처리에는 차이가 있습니다. Range는 Selection, 기하 정보, 모든 문서 경계와 예외 조건을 지원하지 않습니다.
 
-0.13에서 실패했던 7개 문서 중 template.content, replaceChildren, 속성·클래스 변경, 중복 ID에 해당하는 5개가 0.14의 기본 검사에 포함됩니다. 다음 3개 문서는 여전히 실패 또는 시간 초과가 있어 통과 수에서 제외합니다. Chromium 원본 경로는 `third_party/blink/web_tests/external/wpt/dom/nodes/`입니다.
+0.14에서 실패하던 `MutationObserver-document.html`의 4개 항목은 기본 검사에 포함했습니다. 다음 차이는 통과 수에 포함하지 않았습니다. 아래 경로는 Chromium의 `third_party/blink/web_tests/external/wpt/` 기준입니다.
 
 | 문서 | 확인된 차이 |
 |---|---|
-| Node-isConnected.html, Node-parentNode.html | iframe 문서와 제거된 프레임의 수명 |
-| MutationObserver-document.html | 파싱 도중 삽입한 노드 및 스크립트 실행 순서, 파싱 도중 부모 삭제와 이전 형제 정보. 4개 항목 중 3개 실패 |
+| dom/nodes/Node-isConnected.html, dom/nodes/Node-parentNode.html | iframe 문서와 제거된 프레임의 수명 |
+| html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-module-script.html | 인라인 모듈에서 외부 cocoa-module.js 가져오기 실패 |
 
-마지막 문서 원본은 저장소에 포함했습니다. `cargo test --frozen --test scripts dom::parser_insertion_mutations -- --ignored --exact`로 해당 실패를 재현할 수 있습니다.
+인라인 모듈은 Boa의 모듈 실행기를 사용합니다. 정적 의존성과 동적 import 대상은 해석하지 않습니다. 외부 모듈, import map, 동적으로 추가한 외부 스크립트, 모듈 로딩 오류 이벤트 및 최상위 await와 문서 이벤트 사이의 정확한 순서는 지원 범위 밖입니다. HTMLScriptElement.supports는 classic과 module에만 참을 반환합니다.
 
 섀도 DOM, iframe, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOMException은 일부 이름과 코드에 한정됩니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
 
@@ -160,7 +169,7 @@ MutationObserver는 JS 트리의 변경만 관찰합니다. slotchange, 사용�
 
 자바스크립트 리터럴 파싱과 객체의 원시값 변환, Number 생성자의 호출 처리는 Boa에 남아 있습니다. boa_string 0.22.0을 저장소에 포함해 JsStr::to_number와 f64의 JsString 변환에 공용 chromium-number 모듈을 연결했습니다. 문자열 입력은 접두사 허용 여부에 따라 구분하고 십진수는 이식한 Strtod로 변환합니다. V8의 fast_float, Grisu와 Dragonbox 최적화는 이식하지 않았습니다. 최단 표기는 BignumDtoa의 경계 판정을 사용하고 자릿수 지정 시 한 번의 정수 나눗셈으로 반올림합니다. 고정 소수점은 20자리까지 u128로 처리합니다. 더 큰 정수 계산에는 num-bigint를 사용합니다. 지역별 숫자 서식과 QNaN 비트 패턴, JIT 최적화, GC 동작과 성능은 비교하지 않았습니다.
 
-HTML 토큰화는 html5ever에 의존합니다. 스트리밍 중 스크립트가 파서를 멈추는 동작은 아직 없으며, 이미 만들어진 문서에서 실행 순서를 관리합니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. 창의 load 이벤트는 스크립트 큐와 선택한 이미지의 응답, 렌더러가 추적하는 주요 리소스를 기다립니다. CSS와 동적으로 추가되는 리소스의 완료 순서는 Chromium과 다를 수 있습니다. DOM은 제한된 복사본으로 동적 트리 변경은 반영하지 않습니다.
+HTML 토큰화는 html5ever에 의존합니다. 다운로드와 디코딩이 끝난 문자열에서 토크나이저를 멈추고 재개합니다. 네트워크 청크 단위 파싱, document.write의 재진입, CSS 로딩에 따른 스크립트 대기와 추측 로딩은 구현하지 않았습니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. 창의 load 이벤트는 스크립트 큐와 선택한 이미지의 응답, 렌더러가 추적하는 주요 리소스를 기다립니다. CSS와 동적으로 추가되는 리소스의 완료 순서는 Chromium과 다를 수 있습니다.
 
 반응형 이미지는 화면 너비와 높이, 방향, 해상도 및 일부 미디어 조건만 지원합니다. `sizes="auto"`는 지연 로드 표시가 있는 이미지의 명시된 너비 또는 300픽셀을 사용합니다. 실제 지연 로딩과 CSS 레이아웃 결과를 이용한 자동 너비 계산은 남아 있습니다. 고밀도 후보 재사용은 현재 문서에서 응답을 받은 이미지와 data URL에 한정합니다. Content-DPR 응답 헤더와 이미지 형식별 지원 범위, SVG 배율의 레이아웃 반영에는 차이가 있습니다. 0.5.0에서 예제의 SVG 모서리가 사각형으로 그려지던 문제는 0.6.0에서 수정했습니다. 현재 그리기는 타원형 모서리를 지원합니다. 비정형 corner-shape, 소수점 위치에서의 픽셀 정렬, 과도한 안쪽 반경의 처리, SVG 자동 레이아웃과 안티앨리어싱은 Blink와 다를 수 있습니다.
 

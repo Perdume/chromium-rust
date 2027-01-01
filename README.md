@@ -1,4 +1,4 @@
-# Chromium Rust 0.14.0
+# Chromium Rust 0.15.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -26,6 +26,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.14.0에서는 DOM 변경을 관찰하고 문장의 일부를 편집할 수 있습니다. [문장 편집실](examples/mutations.html)은 `Range`로 단어를 감싸고 `MutationObserver`로 변경 내용을 기록합니다. 다음 단어와 강조색 변경 버튼을 누르면 화면과 기록이 함께 바뀝니다.
 
+0.15.0에서는 HTML 파서가 동기 스크립트에서 멈추고 실행이 끝나면 이어서 읽습니다. [스크립트 실행 순서](examples/parser.html)는 본문이 생기기 전부터 페이지 로드가 끝날 때까지 여섯 시점에 관찰한 결과를 보여 줍니다. 버튼으로 문서 상태와 실행 중인 스크립트 ID를 번갈아 볼 수 있습니다.
+
 ## 실행 패키지
 
 Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽니다. 압축을 풀고 다음 명령을 실행하세요. 두 실행 파일은 같은 디렉터리에 두세요.
@@ -44,6 +46,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ./chromium-rust --file examples/events.html
 ./chromium-rust --file examples/dom.html
 ./chromium-rust --file examples/mutations.html
+./chromium-rust --file examples/parser.html
 ./chromium-rust --file examples/timers.html --screenshot timers.png --virtual-time-budget=1000
 ./chromium-rust --file examples/frames.html
 ./chromium-rust --file examples/frames.html --screenshot frames.png --virtual-time-budget=1000 --width=840 --height=590
@@ -99,12 +102,12 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
 | HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
 | 글꼴 및 그래픽 | Parley, 저장소의 Blitz 그리기 모듈과 Blink 계산 코드, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
-| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 및 동일 출처의 일반 스크립트, 제한된 이벤트 지원 |
+| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 모듈, 인라인 및 동일 출처의 일반 스크립트, 일부 이벤트 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
 
-`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 처음에는 최대 2,048개 요소를 검사하고 속성과 텍스트 등을 1 MB 한도로 전달합니다. 이후 동기화하는 요소는 분리된 요소까지 문서당 누적 16,384개, 트리 깊이는 512단계로 제한합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
+`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 파서가 트리 변경을 전송할 때 새 속성, 텍스트 등에 4 MB 예산을 적용합니다. 동기화하는 요소는 분리된 요소까지 문서당 누적 16,384개, 트리 깊이는 512단계로 제한합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 태그·클래스·ID, 일부 속성 선택자와 하위 요소를 찾는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 태그·클래스·ID, 일부 속성 선택자와 하위 요소를 찾는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 외부 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 
 `Event`, `CustomEvent`, `EventTarget`과 `dispatchEvent`를 지원합니다. 문서에 연결된 요소는 창, 문서와 상위 요소를 거쳐 이벤트를 전달합니다. `capture`, `once`, `passive`, `signal`을 처리하며 `AbortController.abort()`로 등록한 리스너를 취소할 수 있습니다. 사용자 클릭에서 `preventDefault()`를 호출하거나 인라인 `onclick`에서 `false`를 반환하면 링크 이동과 폼 제출을 취소합니다. 클릭은 기본 Event로 전달하므로 마우스 좌표나 포인터 속성은 제공하지 않습니다. 이벤트를 전달하는 도중 대상이 이동하면 현재 이벤트는 이전 경로를 끝까지 따라가고 다음 이벤트부터 새 경로를 사용합니다.
 
@@ -113,6 +116,8 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 `MutationObserver`는 자식 목록, 텍스트, 속성 변경을 모아 마이크로태스크에서 전달합니다. `takeRecords()`와 `disconnect()`로 대기 중인 기록을 가져오거나 관찰을 중단할 수 있습니다. `Range`의 텍스트 경계는 UTF-16 단위입니다. `innerHTML`과 `outerHTML`로 HTML 조각을 파싱하고 `DOMParser`로 분리된 문서를 만들 수 있습니다. XML과 네임스페이스는 일부만 지원합니다. 페이지의 스크립트는 파싱 후 실행하므로 파싱 도중 발생한 변경을 관찰할 수 없습니다.
 
 스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
+
+`document.currentScript`와 `document.scripts`를 지원합니다. 문서에 추가한 인라인 일반 스크립트는 동기적으로 실행하며, `innerHTML`로 추가한 스크립트는 실행하지 않습니다. 별도 파일이 필요 없는 인라인 모듈은 기본적으로 HTML 파싱 뒤에 실행합니다. 모듈의 정적 의존성, 동적 `import()`의 대상, JS로 추가한 외부 스크립트는 불러오지 않습니다.
 
 문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 리디렉션과 비어 있지 않은 integrity 속성이 있는 외부 스크립트는 건너뜁니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
 

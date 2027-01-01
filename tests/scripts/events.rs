@@ -81,16 +81,10 @@ fn upstream_dom_events() {
 
 pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], expected: usize) {
     let dir = format!("script/tests/upstream/{suite}");
-    let tracked = if suite == "dom-nodes" { 1 } else { 0 }; // parser insertion regression, separate test
     assert_eq!(
         fs::read_dir(&dir).unwrap().count(),
-        cases.len() + helpers.len() + tracked
+        cases.len() + helpers.len()
     );
-    run_cases(suite, cases, helpers, expected)
-}
-
-pub(super) fn run_cases(suite: &str, cases: &[(&str, usize)], helpers: &[&str], expected: usize) {
-    let dir = format!("script/tests/upstream/{suite}");
     let file = std::env::temp_dir().join(format!(
         "{suite}-{}-{}.html",
         std::process::id(),
@@ -126,7 +120,12 @@ pub(super) fn run_cases(suite: &str, cases: &[(&str, usize)], helpers: &[&str], 
                     ),
                 );
             for helper in helpers {
-                let js = fs::read_to_string(format!("{dir}/{helper}")).unwrap();
+                // Keep upstream bytes intact. When inlining an external
+                // helper, escape closing tags in its example comments.
+                let file = helper.strip_prefix("resources/").unwrap_or(helper);
+                let js = fs::read_to_string(format!("{dir}/{file}"))
+                    .unwrap()
+                    .replace("</script>", r"<\/script>");
                 html = html.replace(
                     &format!(r#"<script src="{helper}"></script>"#),
                     &format!("<script>{js}</script>"),

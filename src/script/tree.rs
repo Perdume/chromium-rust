@@ -122,7 +122,7 @@ pub(super) fn apply(
         }
         // A moved element may be headed for an earlier slot. Detach from
         // every changed parent before attaching to any of them. Keep nodes
-        // outside the JS mirror (parser scripts and styles) intact.
+        // outside the JS mirror intact.
         for child in current {
             if mirrored.contains(&child) {
                 dom.remove_node(child)

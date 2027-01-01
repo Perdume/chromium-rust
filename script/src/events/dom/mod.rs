@@ -8,10 +8,12 @@ mod lists;
 mod mutations;
 mod parser;
 mod range;
+mod scripts;
 use super::*;
 use boa_engine::object::ConstructorBuilder;
-pub use bridge::{connect, elements, snapshot};
+pub use bridge::{connect, elements, resume, snapshot};
 use mutations::Change;
+pub use scripts::{execute, module};
 
 #[derive(Trace, Finalize)]
 pub(in crate::events) struct Node {
@@ -22,6 +24,9 @@ pub(in crate::events) struct Node {
     children: Vec<JsObject>,
     lists: [Option<JsObject>; 2],
     classes: Option<JsObject>,
+    started: bool,
+    current_script: Option<JsObject>,
+    scripts: Option<JsObject>,
     attr_nodes: BTreeMap<String, JsObject>,
     namespaced: BTreeMap<(String, String), JsString>,
     content: Option<JsObject>,
@@ -34,6 +39,7 @@ pub(super) struct Prototypes {
     node_list: JsObject,
     html_collection: JsObject,
     pub(super) element: JsObject,
+    script: JsObject,
     fragment: JsObject,
     text: JsObject,
     comment: JsObject,
@@ -139,6 +145,9 @@ fn target(
             registrations: vec![],
             content: None,
             classes: None,
+            started: false,
+            current_script: None,
+            scripts: None,
             attr_nodes: BTreeMap::new(),
             namespaced: BTreeMap::new(),
             owner,
@@ -158,6 +167,7 @@ fn make(
 ) -> JsObject {
     let p = &cx.get_data::<State>().unwrap().prototypes;
     let proto = match kind {
+        1 if name == "SCRIPT" => &p.script,
         1 => &p.element,
         3 => &p.text,
         8 => &p.comment,
@@ -206,6 +216,7 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
     let new = make(kind(o), &name, text, owner(o), cx);
     let ns = get(o, |n| n.namespaced.clone());
     update(&new, |n| {
+        n.started = get(o, |old| old.started);
         n.attrs = attrs;
         n.namespaced = ns
     });
@@ -298,6 +309,19 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "nodeType" => i32::from(k).into(),
         "isConnected" => (kind(&root(o)) == 9).into(),
         "ownerDocument" => nullable(get(o, |n| n.owner.clone())),
+        "currentScript" => nullable(get(o, |n| n.current_script.clone())),
+        "scripts" => {
+            if let Some(list) = get(o, |n| n.scripts.clone()) {
+                return Ok(list.into());
+            }
+            let list = lists::tags(o, "script".into(), cx)?;
+            update(o, |n| n.scripts = list.as_object());
+            list
+        }
+        "text" => scripts::text(o).into(),
+        "noModule" => attr(o, "nomodule").is_some().into(),
+        "defer" => attr(o, "defer").is_some().into(),
+        "src" | "language" | "charset" => attr(o, key).unwrap_or_default().into(),
         "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
         "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),
         "body" | "head" => nullable(
@@ -426,6 +450,15 @@ fn character_data(
     Ok(JsValue::undefined())
 }
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    if matches!(key, "noModule" | "defer") {
+        change_attr(
+            o,
+            key.to_ascii_lowercase(),
+            v.to_boolean().then(JsString::default),
+            cx,
+        )?;
+        return Ok(JsValue::undefined());
+    }
     if matches!(key, "innerHTML" | "outerHTML") {
         let text = if v.is_null() {
             JsString::default()
@@ -441,7 +474,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         v.to_string(cx)?
     };
     match key {
-        "type" => change_attr(o, "type".into(), Some(text), cx)?,
+        "type" | "src" | "charset" | "language" => change_attr(o, key.into(), Some(text), cx)?,
         "id" | "className" | "classList" => change_attr(
             o,
             if key == "id" { "id" } else { "class" }.into(),
@@ -449,7 +482,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
             cx,
         )?,
         _ if matches!(kind(o), 3 | 4 | 7 | 8) => change_text(o, text, cx)?,
-        "textContent" | "innerText" if matches!(kind(o), 1 | 11) => {
+        "text" | "textContent" | "innerText" if matches!(kind(o), 1 | 11) => {
             let nodes = if text.is_empty() {
                 vec![]
             } else {
@@ -688,6 +721,12 @@ fn bind(
                 | "id"
                 | "className"
                 | "type"
+                | "text"
+                | "src"
+                | "noModule"
+                | "defer"
+                | "language"
+                | "charset"
                 | "classList"
                 | "innerHTML"
                 | "outerHTML"
@@ -737,6 +776,17 @@ fn prototype(
         }),
     );
     b.name(name);
+    if name == "HTMLScriptElement" {
+        // Report only the types whose evaluators are available here.
+        b.static_method(
+            NativeFunction::from_fn_ptr(|_, args, cx| {
+                let typ = required(args, 0)?.to_string(cx)?;
+                Ok((typ == "classic" || typ == "module").into())
+            }),
+            js_string!("supports"),
+            1,
+        );
+    }
     if kind == 0 {
         for (key, num) in [
             ("ELEMENT_NODE", 1),
@@ -768,6 +818,13 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     attributes::install(cx)?;
     let node = prototype("Node", 0, &host, cx)?;
     let element = prototype("Element", 1, &node, cx)?;
+    let script = prototype("HTMLScriptElement", 1, &element, cx)?;
+    bind(
+        &script,
+        &[],
+        &["text", "src", "noModule", "defer", "language", "charset"],
+        cx,
+    )?;
     let doc = prototype("Document", 9, &node, cx)?;
     let fragment = prototype("DocumentFragment", 11, &node, cx)?;
     let text = prototype("Text", 3, &node, cx)?;
@@ -895,7 +952,14 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             ("createComment", 1),
             ("createProcessingInstruction", 2),
         ],
-        &["body", "head", "documentElement", "doctype"],
+        &[
+            "body",
+            "head",
+            "documentElement",
+            "doctype",
+            "currentScript",
+            "scripts",
+        ],
         cx,
     )?;
     let implementation = ObjectInitializer::new(cx)
@@ -954,6 +1018,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         html_collection,
         node,
         element,
+        script,
         fragment,
         text,
         comment,

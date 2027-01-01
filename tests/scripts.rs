@@ -58,7 +58,7 @@ fn run(no_script: bool) -> (String, Vec<String>) {
                         <body><p id="text">pending</p>
                         <script type="TEXT/JavaScript ">let log = document.readyState === 'loading' ? 'A' : 'X'; Promise.resolve().then(()=>log+='B');</script>
                         <script defer src="end.js"></script>
-                        <script src="slow.js"></script>
+                        <script id="blocking" src="slow.js"></script><span id="after"></span>
                         <script language="javascript1.2">log+='D'</script>
                         <script nomodule>log+='X'</script>
                         <script type="application/json">log+='X'</script>
@@ -75,8 +75,8 @@ fn run(no_script: bool) -> (String, Vec<String>) {
                             });
                             window.onload=()=>{ if(document.readyState==='complete') document.title+='I'; };
                         </script>"#),
-                    "/js/slow.js"=>{thread::sleep(Duration::from_millis(120));("text/javascript","log+='C'")},
-                    "/js/end.js"=>("application/javascript","document.title=log+(document.readyState==='interactive'?'F':'X');document.getElementById('text').textContent=decodeURIComponent('%ED%95%9C%EA%B8%80')"),
+                    "/js/slow.js"=>{thread::sleep(Duration::from_millis(120));("text/javascript","log+=document.currentScript.id==='blocking' && !document.querySelector('#after')?'C':'X'")},
+                    "/js/end.js"=>("application/javascript","document.title=log+(document.readyState==='interactive'&&document.currentScript.src==='end.js'&&document.querySelector('#after')?'F':'X');document.getElementById('text').textContent=decodeURIComponent('%ED%95%9C%EA%B8%80')"),
                     "/js/async.js"=>("text/javascript","document.getElementById('text').style.color='red';"),
                     "/js/bad.js"=>("text/plain","log+='bad'"),
                     "/js/redirect.js"=>{
@@ -146,6 +146,8 @@ mod events;
 mod frames;
 #[path = "scripts/paint.rs"]
 mod paint;
+#[path = "scripts/parser.rs"]
+mod parser;
 
 #[test]
 fn page_uses_v8_numeric_conversions() {

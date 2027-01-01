@@ -1,4 +1,4 @@
-// Parser-inserted classic scripts. Rust port of ScriptLoader's preparation
+// Parser-inserted classics and self-contained inline modules. Rust port of ScriptLoader's preparation
 // and scheduling decisions and AllowedByNosniff. See upstream/NOTICES.
 use crate::network::Resources;
 use blitz_dom::BaseDocument;
@@ -10,28 +10,12 @@ use std::{
 use url::Url;
 use web_atoms::LocalName;
 
-// third_party/blink/common/mime_util/mime_util.cc
-const JS_MIME: &[&str] = &[
-    "application/ecmascript",
-    "application/javascript",
-    "application/x-ecmascript",
-    "application/x-javascript",
-    "text/ecmascript",
-    "text/javascript",
-    "text/javascript1.0",
-    "text/javascript1.1",
-    "text/javascript1.2",
-    "text/javascript1.3",
-    "text/javascript1.4",
-    "text/javascript1.5",
-    "text/jscript",
-    "text/livescript",
-    "text/x-ecmascript",
-    "text/x-javascript",
-];
-fn javascript(mime: &str) -> bool {
-    JS_MIME.iter().any(|v| mime.eq_ignore_ascii_case(v))
-}
+#[path = "classic.rs"]
+mod classic;
+use super::tree;
+use blitz_dom::NodeId;
+use classic::{classic, javascript, supported_event};
+use std::sync::Arc;
 
 pub fn allowed_response(mime: &str, nosniff: bool) -> bool {
     if javascript(mime) {
@@ -44,24 +28,6 @@ pub fn allowed_response(mime: &str, nosniff: bool) -> bool {
                 mime.get(..prefix.len())
                     .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
             })
-}
-
-fn classic(typ: Option<&str>, language: Option<&str>) -> bool {
-    match typ {
-        None => language.is_none_or(|s| s.is_empty() || javascript(&format!("text/{s}"))),
-        Some("") => true,
-        Some(value) => javascript(value.trim()),
-    }
-}
-
-fn supported_event(target: Option<&str>, event: Option<&str>) -> bool {
-    let (Some(target), Some(event)) = (target, event) else {
-        return true;
-    };
-    target.trim().eq_ignore_ascii_case("window")
-        && ["onload", "onload()"]
-            .iter()
-            .any(|name| event.trim().eq_ignore_ascii_case(name))
 }
 
 // Cross-origin script fetches need CORS, CSP, credential and integrity handling.
@@ -84,15 +50,16 @@ fn resolve(origin: &Url, base: &Url, src: &str) -> Option<Url> {
 
 enum Script {
     Phase(&'static str),
-    Ready(String),
-    Pending(Receiver<Option<String>>),
+    Ready(NodeId, String),
+    Module(String),
+    Pending(NodeId, Receiver<Option<String>>),
 }
 impl Script {
     fn ready(&mut self) -> bool {
-        if let Self::Pending(rx) = self {
+        if let Self::Pending(id, rx) = self {
             match rx.try_recv() {
-                Ok(code) => *self = Self::Ready(code.unwrap_or_default()),
-                Err(TryRecvError::Disconnected) => *self = Self::Ready(String::new()),
+                Ok(code) => *self = Self::Ready(*id, code.unwrap_or_default()),
+                Err(TryRecvError::Disconnected) => *self = Self::Ready(*id, String::new()),
                 Err(TryRecvError::Empty) => return false,
             }
         }
@@ -104,86 +71,148 @@ impl Script {
 pub struct Queue {
     ordered: VecDeque<Script>,
     asynchronous: Vec<Script>,
+    deferred: VecDeque<Script>,
     loading: bool,
+    parser: Option<Box<tree::Stream>>,
+    origin: Option<Url>,
+    resources: Option<Arc<Resources>>,
+    remaining: u8,
 }
 
 impl Queue {
-    pub fn prepare(doc: &BaseDocument, url: &str, resources: &Resources) -> Self {
-        let mut queue = Self::default();
-        let mut deferred = VecDeque::new();
-        let Ok(origin) = Url::parse(url) else {
-            return queue;
+    pub fn new(doc: &BaseDocument, source: &str, url: &str, resources: Arc<Resources>) -> Self {
+        Self {
+            parser: Some(Box::new(tree::Stream::new(doc, source))),
+            origin: Url::parse(url).ok(),
+            resources: Some(resources),
+            remaining: 16,
+            ..Self::default()
+        }
+    }
+    pub fn can_advance(&self) -> bool {
+        self.parser.is_some() && self.ordered.is_empty()
+    }
+    pub fn disable(&mut self) {
+        self.resources = None;
+        self.loading = false;
+        self.ordered.clear();
+        self.asynchronous.clear();
+        self.deferred.clear();
+    }
+
+    pub fn advance(
+        &mut self,
+        doc: &mut BaseDocument,
+        doctype: &mut Option<String>,
+        order: &mut std::collections::HashMap<NodeId, usize>,
+    ) -> bool {
+        if !self.can_advance() {
+            return false;
+        }
+        if let Some(id) = self.parser.as_mut().unwrap().advance(doc, doctype, order) {
+            if self.resources.is_some() {
+                self.prepare(doc, id);
+            }
+        } else {
+            self.parser = None;
+            self.resources = None;
+            if self.loading {
+                // PrepareToStopParsing precedes deferred classics and FinishedParsing.
+                self.ordered.push_back(Script::Phase("interactive"));
+                self.ordered.append(&mut self.deferred);
+                self.ordered.push_back(Script::Phase("DOMContentLoaded"));
+            }
+        }
+        true
+    }
+    fn prepare(&mut self, doc: &BaseDocument, id: NodeId) {
+        let Some(node) = doc.get_node(id) else { return };
+        let mut ancestor = node;
+        while let Some(parent) = ancestor.parent.and_then(|p| doc.get_node(p)) {
+            ancestor = parent;
+        }
+        if ancestor.id != doc.root_node().id {
+            return;
+        }
+        let Some(el) = node.element_data() else {
+            return;
         };
-        let mut base = origin.clone();
-        let mut base_found = false;
-        let mut remaining = 16;
-        for id in doc
-            .query_selector_all("base[href],script")
-            .unwrap_or_default()
-        {
-            let Some(node) = doc.get_node(id) else {
-                continue;
-            };
-            let Some(el) = node.element_data() else {
-                continue;
-            };
-            let attr = |name: &str| el.attr(LocalName::from(name));
-            if &*el.name.local == "base" {
-                if !base_found {
-                    base_found = true;
-                    if let Some(href) = attr("href")
-                        && let Ok(next) = origin.join(href)
-                    {
-                        base = next
+        let attr = |name: &str| el.attr(LocalName::from(name));
+        if attr("type").is_some_and(|s| s.eq_ignore_ascii_case("module")) {
+            // GetScriptSchedulingTypePerSpec schedules parser modules with
+            // deferred scripts unless explicitly async. No module fetches.
+            if attr("src").is_none() {
+                let source = node.text_content();
+                if !source.is_empty() {
+                    self.loading = true;
+                    let module = Script::Module(source);
+                    if attr("async").is_some() {
+                        self.asynchronous.push(module);
+                    } else {
+                        self.deferred.push_back(module);
                     }
                 }
-                continue;
             }
-            if !classic(attr("type"), attr("language"))
-                || attr("nomodule").is_some()
-                || !supported_event(attr("for"), attr("event"))
-            {
-                continue;
-            }
-            let Some(src) = attr("src") else {
-                let text = node.text_content();
-                if !text.is_empty() {
-                    queue.ordered.push_back(Script::Ready(text));
-                }
-                continue;
-            };
-            if remaining == 0 || attr("integrity").is_some_and(|s| !s.is_empty()) {
-                continue;
-            }
-            let Some(script_url) = resolve(&origin, &base, src) else {
-                continue;
-            };
-            remaining -= 1;
-            let pending =
-                Script::Pending(resources.script(script_url, attr("charset").map(str::to_owned)));
-            if attr("async").is_some() {
-                queue.asynchronous.push(pending);
-            } else if attr("defer").is_some() {
-                deferred.push_back(pending);
-            } else {
-                queue.ordered.push_back(pending);
-            }
+            return;
         }
-        if !queue.ordered.is_empty() || !deferred.is_empty() || !queue.asynchronous.is_empty() {
-            // HTMLDocumentParser::PrepareToStopParsing switches to interactive
-            // before deferred scripts. Document::FinishedParsing fires after them.
-            queue.loading = true;
-            queue.ordered.push_back(Script::Phase("interactive"));
-            queue.ordered.append(&mut deferred);
-            queue.ordered.push_back(Script::Phase("DOMContentLoaded"));
+        if !classic(attr("type"), attr("language"))
+            || attr("nomodule").is_some()
+            || !supported_event(attr("for"), attr("event"))
+        {
+            return;
         }
-        queue
+        let Some(src) = attr("src") else {
+            let source = node.text_content();
+            if !source.is_empty() {
+                self.loading = true;
+                self.ordered.push_back(Script::Ready(id, source))
+            }
+            return;
+        };
+        if self.remaining == 0 || attr("integrity").is_some_and(|s| !s.is_empty()) {
+            return;
+        }
+        let Some(origin) = self.origin.as_ref() else {
+            return;
+        };
+        let base = doc
+            .query_selector_all("base[href]")
+            .unwrap_or_default()
+            .first()
+            .and_then(|&id| {
+                doc.get_node(id)?
+                    .element_data()?
+                    .attr(LocalName::from("href"))
+            })
+            .and_then(|href| origin.join(href).ok());
+        let Some(url) = resolve(origin, base.as_ref().unwrap_or(origin), src) else {
+            return;
+        };
+        self.remaining -= 1;
+        self.loading = true;
+        let pending = Script::Pending(
+            id,
+            self.resources
+                .as_ref()
+                .unwrap()
+                .script(url, attr("charset").map(str::to_owned)),
+        );
+        if attr("async").is_some() {
+            self.asynchronous.push(pending)
+        } else if attr("defer").is_some() {
+            self.deferred.push_back(pending)
+        } else {
+            self.ordered.push_back(pending)
+        }
     }
     pub fn drain_ready(&mut self, resources_ready: bool) -> Vec<Value> {
         let mut batch = Vec::new();
         while self.ordered.front_mut().is_some_and(Script::ready) {
             match self.ordered.pop_front() {
-                Some(Script::Ready(code)) if !code.is_empty() => batch.push(Value::String(code)),
+                Some(Script::Ready(id, code)) if !code.is_empty() => {
+                    batch.push(json!({"at":id.as_u64(),"code":code}))
+                }
+                Some(Script::Module(code)) => batch.push(json!({"module":code})),
                 Some(Script::Phase(event)) => batch.push(json!({"phase":event})),
                 _ => {}
             }
@@ -192,14 +221,18 @@ impl Queue {
             if !script.ready() {
                 return true;
             }
-            if let Script::Ready(code) = script
+            if let Script::Module(code) = script {
+                batch.push(json!({"module":code}));
+            }
+            if let Script::Ready(id, code) = script
                 && !code.is_empty()
             {
-                batch.push(Value::String(std::mem::take(code)));
+                batch.push(json!({"at":id.as_u64(),"code":code}));
             }
             false
         });
         if self.loading
+            && self.parser.is_none()
             && resources_ready
             && self.asynchronous.is_empty()
             && self.ordered.is_empty()
@@ -264,14 +297,22 @@ mod tests {
     #[test]
     fn async_can_run_while_ordered_scripts_wait() {
         let (tx, rx) = mpsc::channel();
+        let id = NodeId::from_u64(1);
         let mut q = Queue {
             loading: false,
-            ordered: VecDeque::from([Script::Pending(rx), Script::Ready("second".into())]),
-            asynchronous: vec![Script::Ready("async".into())],
+            ordered: VecDeque::from([Script::Pending(id, rx), Script::Ready(id, "second".into())]),
+            asynchronous: vec![Script::Ready(id, "async".into())],
+            ..Queue::default()
         };
-        assert_eq!(q.drain_ready(true), ["async"]);
+        assert_eq!(q.drain_ready(true), [json!({"at":1,"code":"async"})]);
         tx.send(Some("first".into())).unwrap();
-        assert_eq!(q.drain_ready(true), ["first", "second"]);
+        assert_eq!(
+            q.drain_ready(true),
+            [
+                json!({"at":1,"code":"first"}),
+                json!({"at":1,"code":"second"})
+            ]
+        );
         assert!(q.drain_ready(true).is_empty());
     }
 }

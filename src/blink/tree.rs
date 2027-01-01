@@ -1,3 +1,5 @@
+mod stream;
+pub use stream::Stream;
 // Blitz normally fetches src during tree insertion. Hold it until the img's
 // picture siblings and the actual viewport are known; do not rewrite HTML text.
 use blitz_dom::{BaseDocument, NodeId};

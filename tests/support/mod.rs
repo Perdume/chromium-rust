@@ -7,10 +7,14 @@ pub fn worker() -> PathBuf {
             .with_file_name("chromium-rust-js");
     }
     // The two packages have independent ICU4X dependency graphs.
+    // Use the distributed worker profile for IPC tests. The unoptimized
+    // interpreter can exhaust the two-second CPU limit on a single WPT
+    // document. Keep the same process limits in every build.
     let result = Command::new(env!("CARGO"))
         .args([
             "build",
             "--locked",
+            "--release",
             "--manifest-path",
             "script/Cargo.toml",
             "--target-dir",
@@ -19,5 +23,5 @@ pub fn worker() -> PathBuf {
         .status()
         .unwrap();
     assert!(result.success());
-    std::fs::canonicalize("script/target/debug/chromium-rust-js").unwrap()
+    std::fs::canonicalize("script/target/release/chromium-rust-js").unwrap()
 }

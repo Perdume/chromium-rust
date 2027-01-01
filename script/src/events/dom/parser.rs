@@ -95,6 +95,9 @@ impl TreeSink for Sink<'_> {
             Some(self.owner.clone()),
             &mut self.cx.borrow_mut(),
         );
+        if &*name.local == "script" {
+            update(&node, |n| n.started = true);
+        }
         let h = Handle { node, name };
         self.add_attrs_if_missing(&h, attrs);
         h

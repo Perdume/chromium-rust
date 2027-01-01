@@ -259,10 +259,13 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
 pub fn context(virtual_time: bool) -> JsResult<Context> {
     let origin = StdClock::new().system_time_millis();
     let clock = virtual_time.then(|| Rc::new(VirtualClock::new(origin)));
+    // Boa's default loader can resolve files from the working directory.
+    // Neither import() nor an inline module may read host paths.
+    let builder = Context::builder().module_loader(Rc::new(boa_engine::module::IdleModuleLoader));
     let mut cx = if let Some(clock) = &clock {
-        Context::builder().clock(clock.clone()).build()?
+        builder.clock(clock.clone()).build()?
     } else {
-        Context::default()
+        builder.build()?
     };
     cx.insert_data(Coordinator {
         clock,

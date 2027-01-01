@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>스크립트 실행 순서</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#faf8f3;color:#182d30;font:16px sans-serif}
+main{margin:auto;max-width:900px;padding:3.5vw 6vw}
+header,li,footer{display:flex;align-items:center}
+header,footer{justify-content:space-between}
+header{font:bold 13px monospace;color:#006e61;letter-spacing:1px}
+h1{font-size:34px;margin:13px 0 4px;letter-spacing:-1px}
+p{margin:0;color:#546261;line-height:1.6}
+ol{list-style:none;padding:0;margin:20px 0 16px;border-top:2px solid #183739}
+li{border-bottom:1px solid #c5cdca;gap:17px;padding:10px 0}
+b{background:#dcece3;color:#075a4c;font:bold 14px monospace;padding:9px;border-radius:50%}
+strong{width:160px;font-size:16px}
+li span{font-size:15px;flex:1}
+code{font:14px monospace;color:#006358}
+footer{color:#536360;font-size:14px}
+button{background:#125c50;color:white;font:bold 14px sans-serif;border:none;border-radius:7px;padding:11px 19px}
+@media(max-width:620px){li{flex-wrap:wrap;gap:8px}li span{flex-basis:100%;order:5}code{margin-left:auto}strong{width:auto}}
+</style>
+<script id="first">
+const entries=[];
+function record(label,detail){
+  const s=document.currentScript;
+  entries.push([label,detail,document.readyState,s ? s.id : "null"]);
+}
+record("문서 머리",document.body===null?"본문을 아직 읽지 않았습니다.":"본문이 이미 있습니다.");
+</script>
+<script type="module">
+export const phase=document.readyState;
+record("인라인 모듈",document.getElementById("trace") ? "기록을 표시할 목록이 있습니다." : "목록이 없습니다.");
+</script>
+</head>
+<body><main>
+<header><div>HTML / SCRIPT</div><div>CHROMIUM RUST 0.15</div></header>
+<h1>스크립트 실행 순서</h1>
+<p>페이지를 읽는 동안 각 스크립트가 본 문서의 상태입니다.</p>
+<script id="body">
+record("본문",document.getElementById("trace") ? "목록이 이미 있습니다." : "아래 목록은 아직 없습니다.");
+const inner=document.createElement("script");
+inner.id="nested";
+inner.text='record("동적 삽입","본문 스크립트 안에서 실행됩니다.")';
+document.body.appendChild(inner);
+record("본문 복귀","실행 중인 스크립트가 바뀌었습니다.");
+</script>
+<ol id="trace"></ol>
+<footer><div id="field">document.readyState</div><button id="toggle">스크립트 ID 보기</button></footer>
+<script id="report">
+window.addEventListener("load",()=>{
+  record("로드 완료","페이지가 준비되었습니다.");
+  let showIds=false;
+  const list=document.getElementById("trace"),button=document.getElementById("toggle");
+  for(let i=0;i<entries.length;i++){
+    const row=document.createElement("li");
+    for(const [tag,value] of [["b","0"+(i+1)],["strong",entries[i][0]],["span",entries[i][1]],["code",entries[i][2]]]){
+      const cell=document.createElement(tag);cell.textContent=value;row.appendChild(cell);
+    }
+    list.appendChild(row);
+  }
+  button.onclick=()=>{
+    showIds=!showIds;
+    for(let i=0;i<entries.length;i++)list.children[i].lastChild.textContent=entries[i][showIds?3:2];
+    button.textContent=showIds?"문서 상태 보기":"스크립트 ID 보기";
+    document.getElementById("field").textContent=showIds?"document.currentScript · id":"document.readyState";
+  };
+});
+</script>
+</main></body></html>

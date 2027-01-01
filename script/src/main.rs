@@ -6,7 +6,7 @@ mod timers;
 mod uri;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
-    Context, JsResult, JsString, JsValue, Source, js_string,
+    Context, JsResult, JsString, JsValue, js_string,
     object::JsObject,
     property::{Attribute, PropertyDescriptor},
 };
@@ -75,6 +75,9 @@ impl Realm {
         // Refresh the host's viewport and current image candidates before
         // dispatching callbacks so a zoom/resize preserves element identity.
         let cx = &mut self.cx;
+        if data["parse"].is_object() {
+            events::dom::resume(&data["parse"], &mut self.nodes, &self.doc, cx)?;
+        }
         if let Some(visible) = data["visible"].as_bool()
             && timers::frames::set_visible(cx, visible)
         {
@@ -148,6 +151,11 @@ impl Realm {
                 )?;
             }
         }
+        // HTMLParserScriptRunner::ProcessScriptElementInternal performs
+        // the microtask checkpoint before preparing the next classic.
+        if data["parse"].is_object() {
+            cx.run_jobs()?;
+        }
         for item in data["scripts"].as_array().into_iter().flatten() {
             if let Some(phase) = item["phase"].as_str() {
                 let cx = &mut self.cx;
@@ -172,10 +180,11 @@ impl Realm {
                     }
                     _ => {}
                 }
-            } else if let Some(source) = item.as_str()
-                && let Err(e) = self.cx.eval(Source::from_bytes(source))
-            {
-                report_exception(e, &mut self.cx);
+            } else if let Some(source) = item["module"].as_str() {
+                events::dom::module(source, &mut self.cx);
+            } else if let Some(source) = item.as_str().or_else(|| item["code"].as_str()) {
+                let script = item["at"].as_u64().and_then(|i| self.nodes.get(i as usize));
+                events::dom::execute(&self.doc, script, source, &mut self.cx);
             }
             self.cx.run_jobs()?;
         }

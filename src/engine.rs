@@ -95,11 +95,17 @@ impl Page {
             ..Default::default()
         };
         let mut doc = BaseDocument::new(cfg);
+        let mut queue = crate::blink::loader::Queue::default();
         let doctype = if internal {
             blitz_html::DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), source);
             None
         } else {
-            tree::parse(&mut doc, source, scripts != crate::script::Mode::Disabled)
+            if scripts == crate::script::Mode::Disabled {
+                tree::parse(&mut doc, source, false)
+            } else {
+                queue = crate::blink::loader::Queue::new(&doc, source, url, net.clone().unwrap());
+                None
+            }
         };
         let mut images = Images::new(net.clone());
         images.update(&mut doc);
@@ -116,12 +122,9 @@ impl Page {
             doctype,
             scripts,
             worker: None,
-            queue: Default::default(),
+            queue,
         };
-        if scripts != crate::script::Mode::Disabled
-            && let Some(net) = net
-        {
-            page.queue = crate::blink::loader::Queue::prepare(&page.doc, url, &net);
+        if page.queue.can_advance() {
             page.poll_scripts();
         }
         page
@@ -140,13 +143,47 @@ impl Page {
         self.poll_scripts();
         true
     }
+    pub fn disable_scripts(&mut self) {
+        // Preserve parser state but never start another realm with fresh
+        // resource limits after the worker has failed.
+        self.worker = None;
+        self.scripts = crate::script::Mode::Disabled;
+        self.queue.disable();
+    }
     pub fn poll_scripts(&mut self) -> bool {
         self.images.apply(&mut self.doc);
-        let batch = self
-            .queue
-            .drain_ready(!self.images.pending() && !self.doc.has_pending_critical_resources());
-        if !batch.is_empty() {
-            crate::script::evaluate(self, batch, None);
+        let mut changed = false;
+        loop {
+            let had_title = self.doc.find_title_node().is_some();
+            let mut order = std::collections::HashMap::new();
+            let parsed = self
+                .queue
+                .advance(&mut self.doc, &mut self.doctype, &mut order);
+            let mut title_changed = false;
+            if parsed {
+                changed = true;
+                self.images.update(&mut self.doc);
+                if !had_title && let Some(node) = self.doc.find_title_node() {
+                    self.title = crate::blink::title(&node.text_content());
+                    title_changed = true;
+                }
+            }
+            let batch = self
+                .queue
+                .drain_ready(!self.images.pending() && !self.doc.has_pending_critical_resources());
+            if !batch.is_empty() || parsed && self.worker.is_some() {
+                if parsed {
+                    crate::script::parsed(self, batch, title_changed, order);
+                } else {
+                    crate::script::evaluate(self, batch, None);
+                }
+                changed = true;
+            }
+            if !self.queue.can_advance() {
+                break;
+            }
+        }
+        if changed {
             return true;
         }
         if matches!(
@@ -159,6 +196,7 @@ impl Page {
             .is_some_and(|d| d.is_zero())
         {
             return crate::script::pump(self, 0).unwrap_or_else(|e| {
+                self.disable_scripts();
                 eprintln!("JavaScript: {e}");
                 false
             });

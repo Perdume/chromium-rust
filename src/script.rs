@@ -39,16 +39,38 @@ impl Drop for Worker {
 }
 
 pub fn evaluate(page: &mut Page, scripts: Vec<Value>, click: Option<NodeId>) -> bool {
-    try_eval(page, scripts, click).unwrap_or_else(|e| {
-        page.worker = None;
+    try_eval(page, scripts, click, None).unwrap_or_else(|e| {
+        page.disable_scripts();
         eprintln!("JavaScript: {e}");
         false
     })
 }
 
-fn try_eval(page: &mut Page, scripts: Vec<Value>, click: Option<NodeId>) -> Result<bool> {
+type Order = std::collections::HashMap<NodeId, usize>;
+pub fn parsed(page: &mut Page, scripts: Vec<Value>, title_changed: bool, order: Order) {
+    if let Err(e) = try_eval(page, scripts, None, Some((title_changed, order))) {
+        page.disable_scripts();
+        eprintln!("JavaScript: {e}");
+    }
+}
+
+fn try_eval(
+    page: &mut Page,
+    scripts: Vec<Value>,
+    click: Option<NodeId>,
+    parsed: Option<(bool, Order)>,
+) -> Result<bool> {
     let (mut worker, mut request) = match page.worker.take() {
-        Some(w) => (w, json!({"scripts":scripts})),
+        Some(mut w) => {
+            let mut request = json!({"scripts":scripts});
+            if let Some((title, order)) = parsed {
+                request["parse"] = collect(page, &mut w.ids, &mut w.previous, &order)?;
+                if title {
+                    request["parse"]["title"] = json!(page.title);
+                }
+            }
+            (w, request)
+        }
         None => Worker::start(page, scripts)?,
     };
     if let Some(id) = click {
@@ -81,6 +103,166 @@ pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
 #[path = "../tests/support/mod.rs"]
 mod support;
 
+// Preserve the slots of existing JS objects, including open elements that a
+// script detached while the tree builder was paused. Only transmit new rows
+// and changed runs of children, so existing text nodes keep their identity.
+fn collect(
+    page: &Page,
+    ids: &mut Vec<NodeId>,
+    previous: &mut Value,
+    order: &Order,
+) -> Result<Value> {
+    let old = ids.len();
+    let mut indices: std::collections::HashMap<_, _> = ids
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    let mut cursor = 0;
+    while cursor <= ids.len() {
+        let parent = if cursor == 0 {
+            page.doc.root_node()
+        } else {
+            page.doc
+                .get_node(ids[cursor - 1])
+                .ok_or("stale parser element")?
+        };
+        cursor += 1;
+        for &id in &parent.children {
+            if indices.contains_key(&id)
+                || !page
+                    .doc
+                    .get_node(id)
+                    .is_some_and(|n| n.element_data().is_some())
+            {
+                continue;
+            }
+            if ids.len() >= 16384 {
+                return Err("parser element budget exceeded".into());
+            }
+            indices.insert(id, ids.len());
+            ids.push(id);
+        }
+    }
+    let elements = previous.as_array_mut().ok_or("invalid prior document")?;
+    let mut parents = Vec::new();
+    let mut onclick = Vec::new();
+    let mut remaining = 4_000_000usize;
+    for &id in &ids[old..] {
+        let node = page.doc.get_node(id).ok_or("missing element")?;
+        let el = node.element_data().ok_or("invalid element")?;
+        let tag = el.name.local.to_string();
+        let mut attrs = serde_json::Map::new();
+        for a in el.attrs.iter() {
+            let key: &str = a.name.local.as_ref();
+            let left = remaining
+                .checked_sub(key.len() + a.value.len())
+                .ok_or("DOM attribute budget exceeded")?;
+            remaining = left;
+            attrs.insert(key.into(), json!(a.value));
+        }
+        let mut item = json!({"attrs":attrs,"tagName":tag.to_ascii_uppercase(),"style":{}});
+        if let Some(fragment) = el.template_contents.and_then(|id| page.doc.get_node(id)) {
+            let mut markup = String::new();
+            for &child in &fragment.children {
+                let Some(n) = page.doc.get_node(child) else {
+                    continue;
+                };
+                let part = n.outer_html();
+                let Some(left) = remaining.checked_sub(part.len()) else {
+                    break;
+                };
+                remaining = left;
+                markup.push_str(&part);
+            }
+            item["template"] = json!(markup);
+        }
+        if el.is_html_img() {
+            for name in ["srcset", "sizes"] {
+                let value = el.attr(web_atoms::LocalName::from(name)).unwrap_or("");
+                if let Some(rest) = remaining.checked_sub(value.len()) {
+                    remaining = rest;
+                    item[name] = json!(value);
+                }
+            }
+        }
+        let handler = el
+            .attr(web_atoms::LocalName::from("onclick"))
+            .filter(|s| s.len() <= remaining);
+        remaining -= handler.map_or(0, str::len);
+        onclick.push(handler.map(str::to_owned));
+        parents.push(node.parent.and_then(|id| indices.get(&id).copied()));
+        if el.has_attr(web_atoms::LocalName::from("disabled")) {
+            item["disabled"] = json!(true);
+        }
+        elements.push(item);
+    }
+    let mut changes = Vec::new();
+    for (i, &id) in ids.iter().enumerate() {
+        let mut list = Vec::new();
+        for &child in &page.doc.get_node(id).unwrap().children {
+            if let Some(slot) = indices.get(&child) {
+                list.push(json!(slot));
+                continue;
+            }
+            let Some(n) = page.doc.get_node(child) else {
+                continue;
+            };
+            let (text, comment): (&str, bool) = match &n.data {
+                blitz_dom::NodeData::Text(data) => (&data.content, false),
+                blitz_dom::NodeData::Comment { contents } => (contents, true),
+                _ => continue,
+            };
+            let left = remaining
+                .checked_sub(text.len())
+                .ok_or("DOM text budget exceeded")?;
+            remaining = left;
+            list.push(if comment {
+                json!({"comment":text})
+            } else {
+                json!(text)
+            });
+        }
+        if old > 0 {
+            let prior = elements[i]["children"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            let start = prior.iter().zip(&list).take_while(|(a, b)| a == b).count();
+            let end = prior[start..]
+                .iter()
+                .rev()
+                .zip(list[start..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            if start != prior.len() || start != list.len() {
+                changes.push(json!([
+                    i,
+                    start,
+                    prior.len() - start - end,
+                    &list[start..list.len() - end]
+                ]));
+            }
+        }
+        elements[i]["children"] = Value::Array(list);
+    }
+    // A script can pause with both body and a nested element still open.
+    // Slots are stable identities, not the order of subsequent insertions.
+    changes.sort_by_key(|c| {
+        order
+            .get(&ids[c[0].as_u64().unwrap() as usize])
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    let mut rows = elements[old..].to_vec();
+    if old > 0 {
+        for row in &mut rows {
+            row.as_object_mut().unwrap().remove("children");
+        }
+    }
+    Ok(json!({"nodes":rows,"onclick":onclick,"parents":parents,"changes":changes}))
+}
+
 impl Worker {
     #[cfg(test)]
     pub fn pid(&self) -> u32 {
@@ -96,111 +278,9 @@ impl Worker {
     }
 
     fn start(page: &Page, scripts: Vec<Value>) -> Result<(Self, Value)> {
-        let mut elements = Vec::new();
         let mut ids = Vec::new();
-        let mut indices = std::collections::HashMap::new();
-        let mut parents = Vec::new();
-        let mut onclick = Vec::new();
-        let mut remaining = 1_000_000usize;
-        for id in page
-            .doc
-            .query_selector_all("*")
-            .unwrap_or_default()
-            .into_iter()
-            .take(2048)
-        {
-            let Some(node) = page.doc.get_node(id) else {
-                continue;
-            };
-            let Some(el) = node.element_data() else {
-                continue;
-            };
-            let tag = el.name.local.to_string();
-            if matches!(tag.as_str(), "script" | "style" | "link") {
-                continue;
-            }
-            let idx = ids.len();
-            let mut attrs = serde_json::Map::new();
-            for a in el.attrs.iter() {
-                let key: &str = a.name.local.as_ref();
-                let Some(left) = remaining.checked_sub(key.len() + a.value.len()) else {
-                    continue;
-                };
-                remaining = left;
-                attrs.insert(key.into(), json!(a.value));
-            }
-            let mut item = json!({"attrs":attrs,"tagName":tag.to_ascii_uppercase(),"style":{}});
-            if let Some(fragment) = el.template_contents.and_then(|id| page.doc.get_node(id)) {
-                let mut markup = String::new();
-                for &child in &fragment.children {
-                    let Some(n) = page.doc.get_node(child) else {
-                        continue;
-                    };
-                    let part = n.outer_html();
-                    let Some(left) = remaining.checked_sub(part.len()) else {
-                        break;
-                    };
-                    remaining = left;
-                    markup.push_str(&part);
-                }
-                item["template"] = json!(markup);
-            }
-            if el.is_html_img() {
-                for name in ["srcset", "sizes"] {
-                    let value = el.attr(web_atoms::LocalName::from(name)).unwrap_or("");
-                    if let Some(rest) = remaining.checked_sub(value.len()) {
-                        remaining = rest;
-                        item[name] = json!(value);
-                    }
-                }
-            }
-            let handler = el
-                .attr(web_atoms::LocalName::from("onclick"))
-                .filter(|s| s.len() <= remaining);
-            remaining -= handler.map_or(0, str::len);
-            onclick.push(handler.map(str::to_owned));
-            let mut parent = node.parent;
-            while let Some(ancestor) = parent {
-                if indices.contains_key(&ancestor) {
-                    break;
-                }
-                parent = page.doc.get_node(ancestor).and_then(|n| n.parent);
-            }
-            parents.push(parent.and_then(|id| indices.get(&id).copied()));
-            indices.insert(id, idx);
-            if el.has_attr(web_atoms::LocalName::from("disabled")) {
-                item["disabled"] = json!(true);
-            }
-            elements.push(item);
-            ids.push(id);
-        }
-        for (i, &id) in ids.iter().enumerate() {
-            let mut list = Vec::new();
-            for &child in &page.doc.get_node(id).unwrap().children {
-                if let Some(slot) = indices.get(&child) {
-                    list.push(json!(slot));
-                    continue;
-                }
-                let Some(n) = page.doc.get_node(child) else {
-                    continue;
-                };
-                let (text, comment): (&str, bool) = match &n.data {
-                    blitz_dom::NodeData::Text(data) => (&data.content, false),
-                    blitz_dom::NodeData::Comment { contents } => (contents, true),
-                    _ => continue,
-                };
-                let Some(left) = remaining.checked_sub(text.len()) else {
-                    continue;
-                };
-                remaining = left;
-                list.push(if comment {
-                    json!({"comment":text})
-                } else {
-                    json!(text)
-                });
-            }
-            elements[i]["children"] = Value::Array(list);
-        }
+        let mut previous = json!([]);
+        let mut input = collect(page, &mut ids, &mut previous, &Order::new())?;
         #[cfg(test)]
         let worker = support::worker();
         #[cfg(not(test))]
@@ -211,7 +291,10 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
-        let input = json!({"virtualTime":page.scripts == Mode::Virtual,"scripts":scripts,"doctype":page.doctype,"nodes":elements,"parents":parents,"onclick":onclick,"title":page.title});
+        input["virtualTime"] = json!(page.scripts == Mode::Virtual);
+        input["scripts"] = Value::Array(scripts);
+        input["doctype"] = json!(page.doctype);
+        input["title"] = json!(page.title);
         Ok((
             Self {
                 wake_at: None,
@@ -221,13 +304,18 @@ impl Worker {
                 clicks: Vec::new(),
                 global_click: false,
                 click_allowed: true,
-                previous: Value::Array(elements),
+                previous,
             },
             input,
         ))
     }
 
     fn run(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
+        for entry in request["scripts"].as_array_mut().into_iter().flatten() {
+            if let Some(raw) = entry["at"].as_u64() {
+                entry["at"] = json!(self.ids.iter().position(|id| id.as_u64() == raw));
+            }
+        }
         let viewport = page.doc.viewport();
         let (width, height) = viewport.logical_size();
         request["visible"] = json!(page.scripts != Mode::Background);

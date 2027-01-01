@@ -162,15 +162,16 @@ pub(super) fn splice(
         }
     }
     let doc = owner(p);
-    for child in moving {
-        set_parent(&child, Some(p.clone()));
-        if owner(&child) != doc {
-            for item in std::iter::once(child.clone()).chain(descendants(&child)) {
+    for child in &moving {
+        set_parent(child, Some(p.clone()));
+        if owner(child) != doc {
+            for item in std::iter::once(child.clone()).chain(descendants(child)) {
                 update(&item, |n| n.owner = doc.clone());
             }
         }
     }
     update(p, |n| n.children = next);
+    scripts::inserted(p, &moving, cx);
     Ok(())
 }
 
