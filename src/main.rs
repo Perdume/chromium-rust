@@ -1,176 +1,136 @@
+mod browser;
+mod engine;
 mod home;
 mod landscape;
+mod network;
 mod profile;
-
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, ExitStatus};
-use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
-
-use clap::{CommandFactory, Parser, error::ErrorKind};
+mod script;
+mod toolbar;
+mod window;
+use clap::Parser;
+use engine::Page;
+use network::{Client, Resources};
+use parley::FontContext;
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
 use url::Url;
 
-/// Chromium 데스크톱을 시작합니다. 주소를 생략하면 기본 프로필의 세션을 엽니다.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, about = "독립 Rust 브라우저 • Linux X11")]
 struct Options {
-    /// Chromium 실행 파일 이름 또는 경로
-    #[arg(long, default_value = "chromium", value_name = "PATH")]
-    browser: PathBuf,
-
-    /// 주소 하나를 창 없이 엽니다. 종료하려면 Ctrl+C를 누르세요.
+    /// 창 없이 렌더링하고 제목과 문서 텍스트를 출력합니다.
     #[arg(long)]
     headless: bool,
-
-    /// 이름별로 프로필과 세션을 저장합니다
-    #[arg(long, value_name="NAME", value_parser=profile::parse_name, conflicts_with_all=["temporary","headless"])]
-    profile: Option<String>,
-
-    /// 종료할 때 프로필을 삭제합니다
+    /// 문서 영역을 PNG 파일에 그린 뒤 종료합니다.
     #[arg(long)]
+    screenshot: Option<PathBuf>,
+    /// 로컬 HTML 파일을 임시 프로필로 엽니다.
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// 창을 닫은 뒤에 세션과 방문 기록을 저장하지 않습니다.
+    #[arg(long, conflicts_with = "profile")]
     temporary: bool,
-
-    /// 시작 화면을 명시적으로 요청합니다
-    #[arg(long, conflicts_with_all=["urls","headless"])]
-    home: bool,
-
-    /// 새 창으로 엽니다
-    #[arg(long, conflicts_with = "headless")]
-    new_window: bool,
-
-    /// 탭으로 열 HTTP 또는 HTTPS 주소. 주소만 지정하면 임시 프로필을 사용합니다.
-    #[arg(value_name = "URL", value_parser = web_url)]
+    /// 별도 저장 프로필을 선택합니다.
+    #[arg(long)]
+    profile: Option<String>,
+    /// 인라인 JavaScript 실행을 끕니다.
+    #[arg(long)]
+    no_script: bool,
+    #[arg(long,default_value_t=1280,value_parser=clap::value_parser!(u32).range(320..=4096))]
+    width: u32,
+    #[arg(long,default_value_t=800,value_parser=clap::value_parser!(u32).range(240..=4096))]
+    height: u32,
+    #[arg(value_parser=web_url)]
     urls: Vec<Url>,
 }
-
-fn web_url(input: &str) -> Result<Url, &'static str> {
-    let url =
-        Url::parse(input).map_err(|_| "올바른 웹 주소를 입력하세요. 예: https://example.org")?;
-    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
-        return Err("HTTP와 HTTPS 주소만 열 수 있습니다.");
+fn web_url(s: &str) -> Result<Url, String> {
+    let url = Url::parse(s).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("HTTP(S) 주소가 필요합니다.".into());
     }
     Ok(url)
 }
-
-// Terminal interrupts also reach Chromium. Allow it to shut down before
-// falling back to killing it, and keep the profile alive until it exits.
-fn wait_for_browser(mut child: Child, interrupt: Receiver<()>) -> std::io::Result<ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        if interrupt.recv_timeout(Duration::from_millis(100)).is_ok() {
-            for _ in 0..10 {
-                if let Some(status) = child.try_wait()? {
-                    return Ok(status);
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            child.kill()?;
-            return child.wait();
+struct Engine {
+    fonts: FontContext,
+    client: Client,
+    resources: Arc<Resources>,
+    scripts: bool,
+}
+impl Engine {
+    fn new(scripts: bool) -> Self {
+        let client = Client::new();
+        let resources = client.resources();
+        Self {
+            fonts: engine::fonts(),
+            client,
+            resources,
+            scripts,
         }
     }
-}
-
-fn browser_command(options: &Options, profile: &Path, home: Option<&home::Home>) -> Command {
-    let mut profile_arg = OsString::from("--user-data-dir=");
-    profile_arg.push(profile);
-
-    let mut command = Command::new(&options.browser);
-    command.args(["--no-first-run", "--no-default-browser-check"]);
-    command.arg(profile_arg);
-    if options.headless {
-        command.arg("--headless");
-    } else if let Some(home) = home {
-        command
-            .env("LANGUAGE", "ko")
-            .args(["--lang=ko", "--class=Chromium-rust"]);
-        let previous_session = profile.join("Default/Sessions").is_dir();
-        if !previous_session {
-            command.arg("--start-maximized");
-        }
-        if options.new_window {
-            command.arg("--new-window");
-        }
-        if options.urls.is_empty() {
-            if home.is_primary() && !options.home && previous_session {
-                command.arg("--restore-last-session");
-            } else {
-                command.arg(&home.url);
-            }
-        }
+    fn internal(&self, markup: &str) -> Page {
+        Page::parse(markup, "about:blank", &self.fonts, None, false)
     }
-    command.args(options.urls.iter().map(Url::as_str));
-    command
+    fn web(&self, url: &str, source: &str) -> Page {
+        Page::parse(
+            source,
+            url,
+            &self.fonts,
+            Some(self.resources.clone()),
+            self.scripts,
+        )
+    }
 }
-
-fn run(options: Options) -> Result<ExitCode, String> {
-    let (sender, interrupt) = mpsc::sync_channel(1);
-    ctrlc::set_handler(move || {
-        let _ = sender.try_send(());
-    })
-    .map_err(|e| format!("종료 신호를 처리할 수 없습니다. {e}"))?;
-
-    let name = if options.temporary || options.headless {
-        None
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let opts = Options::parse();
+    let engine = Engine::new(!opts.no_script);
+    if opts.headless || opts.screenshot.is_some() {
+        headless(&engine, opts)
     } else {
-        options
-            .profile
-            .as_deref()
-            .or_else(|| options.urls.is_empty().then_some("default"))
-    };
-    let profile =
-        profile::Profile::open(name).map_err(|e| format!("프로필을 열 수 없습니다. {e}"))?;
-    let home = if options.headless {
-        None
-    } else {
-        let page = home::Home::start(profile.path())
-            .map_err(|e| format!("시작 화면을 열 수 없습니다. {e}"))?;
-        profile
-            .initialize(&page.url)
-            .map_err(|e| format!("홈 버튼 설정 실패. {e}"))?;
-        Some(page)
-    };
-    let child = browser_command(&options, profile.path(), home.as_ref())
-        .spawn()
-        .map_err(|e| {
-            format!(
-                "{} 실행 실패. --browser 경로를 확인하세요. {e}",
-                options.browser.display()
-            )
-        })?;
-
-    let status =
-        wait_for_browser(child, interrupt).map_err(|e| format!("Chromium 종료 대기 실패. {e}"))?;
-    drop(home);
-    profile
-        .close()
-        .map_err(|e| format!("임시 프로필을 삭제할 수 없습니다. {e}"))?;
-    if !status.success() {
-        eprintln!("Chromium이 비정상 종료되었습니다. {status}");
+        let (w, h) = (opts.width, opts.height);
+        window::run(browser::Browser::new(engine, opts)?, w, h)
     }
-    Ok(status
-        .code()
-        .and_then(|code| u8::try_from(code).ok())
-        .map_or(ExitCode::FAILURE, ExitCode::from))
 }
-
-fn main() -> ExitCode {
-    let options = Options::parse();
-    if options.headless && options.urls.len() != 1 {
-        Options::command()
-            .error(
-                ErrorKind::WrongNumberOfValues,
-                "--headless 모드에서는 주소 하나만 지정하세요.",
-            )
-            .exit();
+fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Error>> {
+    if opts.urls.len() + usize::from(opts.file.is_some()) > 1 {
+        return Err("한 번에 한 페이지만 렌더링할 수 있습니다.".into());
     }
-    match run(options) {
-        Ok(code) => code,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::FAILURE
+    let mut page = if let Some(path) = opts.file {
+        engine.web("about:blank", &std::fs::read_to_string(path)?)
+    } else if let Some(url) = opts.urls.first() {
+        let (dest, source) = engine.client.page(url)?;
+        engine.web(&dest, &source)
+    } else {
+        engine.internal(&home::home(None, false, 0, &[]))
+    };
+    let start = Instant::now();
+    for _ in 0..10 {
+        page.doc.resolve_at_frame_time();
+        while engine.resources.tracker.pending.load(Ordering::SeqCst) != 0
+            && start.elapsed() < Duration::from_secs(15)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let revision = engine.resources.tracker.revision.load(Ordering::SeqCst);
+        page.doc.resolve_at_frame_time();
+        if engine.resources.tracker.pending.load(Ordering::SeqCst) == 0
+            && revision == engine.resources.tracker.revision.load(Ordering::SeqCst)
+        {
+            break;
         }
     }
+    let rgba = page.render(opts.width, opts.height, 1.);
+    println!("{}\n{}", page.title, page.text());
+    if let Some(path) = opts.screenshot {
+        let mut enc = png::Encoder::new(std::fs::File::create(path)?, opts.width, opts.height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&rgba)?;
+    }
+    Ok(())
 }

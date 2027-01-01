@@ -1,12 +1,32 @@
 [package]
 name = "chromium-rust"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Chromium desktop sessions with a local start page and independent profiles"
+description = "Standalone experimental Rust browser for Linux"
 
 [dependencies]
-clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
-ctrlc = { version = "3", features = ["termination"] }
-tempfile = { version = "3", default-features = false }
-tiny_http = "0.12"
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
+blitz-dom = {version = "=0.3.0-beta.8", default-features = false, features = ["svg", "scrollbars"]}
+blitz-html = "=0.3.0-beta.8"
+blitz-paint = {version = "=0.3.0-beta.8", features = ["scrollbars"]}
+blitz-traits = {version = "=0.3.0-beta.8", features = ["data-uri"]}
+clap = { version="4", features=["derive"] }
+png = "0.18"
+parley={version="0.14",default-features=false,features=["std"]}
+rustls = {version="0.23", default-features=false, features=["std","tls12"]}
+rustls-rustcrypto = "0.1.0-pre.0"
+serde = {version="1", features=["derive"]}
+serde_json = "1"
+ureq = {version="3",default-features=false,features=["rustls-no-provider","gzip","charset","cookies"]}
 url = "2"
+x11rb = "0.14"
+xkeysym = "0.2"
+web_atoms = "0.3"
+
+[profile.dev]
+debug=0
+
+[profile.release]
+opt-level=1
+codegen-units=16

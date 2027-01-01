@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 source_bin=./chromium-rust
 if [ ! -x "$source_bin" ]; then
-    cargo build --release --locked
+    ./build.sh
     source_bin=target/release/chromium-rust
 fi
 bin="$HOME/.local/bin/chromium-rust"
@@ -13,6 +13,7 @@ case "$bin" in
     *'"'*|*'%'*|*'$'*|*'\'*|*'`'*|*'
 '*) echo "Unsupported character in install path" >&2; exit 1 ;;
 esac
+install -Dm755 "$source_bin-js" "$bin-js"
 install -Dm755 "$source_bin" "$bin"
 install -Dm644 ui/icon.svg "$data/icons/hicolor/scalable/apps/chromium-rust.svg"
 mkdir -p "$data/applications"
@@ -28,12 +29,7 @@ Terminal=false
 StartupWMClass=Chromium-rust
 Categories=Network;WebBrowser;
 MimeType=x-scheme-handler/http;x-scheme-handler/https;
-Actions=NewWindow;Temporary;
-
-[Desktop Action NewWindow]
-Name=New window
-Name[ko]=새 창
-Exec="$bin" --new-window --home
+Actions=Temporary;
 
 [Desktop Action Temporary]
 Name=Temporary profile

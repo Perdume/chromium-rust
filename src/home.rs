@@ -1,193 +1,110 @@
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, Write};
-use std::net::{Ipv4Addr, TcpListener};
-use std::path::Path;
-use std::sync::Arc;
-use std::thread;
-use tiny_http::{Header, Method, Request, Response, Server};
+use crate::engine::escape;
+use crate::landscape::LAKE;
 
-// Keep one loopback origin per profile so restored tabs and localStorage survive a restart.
-// A second invocation hands its URLs to the existing Chromium process.
-pub struct Home {
-    pub url: String,
-    listener: Option<(File, Arc<Server>)>,
+fn logo(size: u32) -> String {
+    include_str!("../ui/icon.svg").replacen(
+        "<svg ",
+        &format!("<svg width='{size}' height='{size}' "),
+        1,
+    )
 }
 
-impl Drop for Home {
-    fn drop(&mut self) {
-        if let Some((_, server)) = &self.listener {
-            server.unblock();
-        }
-    }
-}
-
-impl Home {
-    pub fn is_primary(&self) -> bool {
-        self.listener.is_some()
-    }
-
-    pub fn start(profile: &Path) -> io::Result<Self> {
-        let mut state = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(profile.join("start.port"))?;
-        let owner = match state.try_lock() {
-            Ok(()) => true,
-            Err(std::fs::TryLockError::WouldBlock) => false,
-            Err(e) => return Err(e.into()),
-        };
-        let mut value = String::new();
-        state.read_to_string(&mut value)?;
-        let port = if value.is_empty() && owner {
-            0
-        } else {
-            value
-                .trim()
-                .parse::<u16>()
-                .ok()
-                .filter(|p| *p >= 1024)
-                .ok_or_else(|| io::Error::other("시작 화면 포트 정보를 읽지 못했습니다."))?
-        };
-        if !owner {
-            return Ok(Self {
-                url: format!("http://127.0.0.1:{port}/"),
-                listener: None,
-            });
-        }
-
-        // Fail closed if another program has taken the profile's saved port.
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-        let addr = listener.local_addr()?;
-        if port == 0 {
-            state.rewind()?;
-            writeln!(state, "{}", addr.port())?;
-            state.sync_data()?;
-        }
-        let host = addr.to_string();
-        let server = Arc::new(Server::from_listener(listener, None).map_err(io::Error::other)?);
-        let worker = Arc::clone(&server);
-        thread::Builder::new()
-            .name("start-page".into())
-            .spawn(move || {
-                for request in worker.incoming_requests() {
-                    respond(request, &host);
-                }
-            })?;
-        Ok(Self {
-            url: format!("http://{addr}/"),
-            listener: Some((state, server)),
-        })
-    }
-}
-
-fn respond(request: Request, host: &str) {
-    let allowed = request
-        .headers()
-        .iter()
-        .any(|h| h.field.equiv("Host") && h.value.as_str() == host);
-    if !allowed || !matches!(request.method(), Method::Get | Method::Head) {
-        let _ = request.respond(Response::empty(403));
-        return;
-    }
-    let (typ, bytes): (&str, &[u8]) = match request.url() {
-        "/" => (
-            "text/html; charset=utf-8",
-            include_bytes!("../ui/index.html"),
-        ),
-        "/start.css" => ("text/css; charset=utf-8", include_bytes!("../ui/start.css")),
-        "/start.js" => (
-            "text/javascript; charset=utf-8",
-            include_bytes!("../ui/start.js"),
-        ),
-        "/icon.svg" => ("image/svg+xml", include_bytes!("../ui/icon.svg")),
-        "/landscape.svg" => ("image/svg+xml", crate::landscape::LAKE.as_bytes()),
-        _ => {
-            let _ = request.respond(Response::empty(404));
-            return;
-        }
+pub fn home(
+    query: Option<&str>,
+    dark: bool,
+    provider: usize,
+    bookmarks: &[(String, String)],
+) -> String {
+    let (sky, ink, circle) = if dark {
+        ("#202124", "#e3e7ee", "#414650")
+    } else {
+        ("#e1efff", "#163b62", "#fff")
     };
-    let mut response = Response::from_data(bytes);
-    for (key, value) in [
-        ("Content-Type", typ),
-        ("Cache-Control", "no-store"),
+    let wallpaper = if dark {
+        String::new()
+    } else {
+        LAKE.replacen("<svg ", "<svg width='100%' height='100%' ", 1)
+    };
+    let mut links = String::new();
+    let defaults = [
         (
-            "Content-Security-Policy",
-            "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "YouTube",
+            "https://www.youtube.com/",
+            "#e62733",
+            "<svg width='24' height='24' viewBox='0 0 24 24' stroke='none'><rect x='0' y='4' width='24' height='16' rx='5' fill='#f03'/><path fill='white' d='M10 8v8l7-4Z'/></svg>",
         ),
-        ("X-Content-Type-Options", "nosniff"),
-        ("Referrer-Policy", "no-referrer"),
-        ("Cross-Origin-Resource-Policy", "same-origin"),
-    ] {
-        response.add_header(Header::from_bytes(key, value).expect("static HTTP header"));
+        (
+            "GitHub",
+            "https://github.com/",
+            "#202124",
+            "<svg width='24' height='24' viewBox='0 0 24 24' stroke='none'><circle cx='12' cy='12' r='11.7' fill='#202124'/><path fill='white' d='M9 24v-3c-3.8 1.3-4.7-2.4-5.8-2.9-1.5-1 .4-1 1-.6 1.7.7 1.4 3 4.9 1.8q0-1 .8-1.8C3.3 16.7 3 10.7 5.4 8Q5 6.4 5.7 4.8 7 4.5 9 6a12 12 0 0 1 6 0q2-1.5 3.3-1.2.7 1.6.3 3.2c2.4 2.7 2.1 8.7-4.5 9.5q.9.8.9 2.3V24Z'/></svg>",
+        ),
+        (
+            "Gmail",
+            "https://mail.google.com/",
+            "#e04034",
+            "<svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-width='4.2' stroke-linejoin='round'><path stroke='#4285f4' d='M2.4 21V6'/><path stroke='#34a853' d='M21.6 21V6'/><path stroke='#ea4335' d='M2.4 5.5 12 13l9.6-7.5'/></svg>",
+        ),
+        (
+            "네이버",
+            "https://www.naver.com/",
+            "#00ad58",
+            "<svg width='24' height='24' viewBox='0 0 24 24' stroke='none'><rect width='24' height='24' rx='6' fill='#03c75a'/><path fill='#fff' d='M5.5 5.5h4.3l4.4 6.6V5.5h4.3v13h-4.3L9.8 12v6.5H5.5Z'/></svg>",
+        ),
+        ("위키백과", "https://ko.wikipedia.org/", "#283e68", "W"),
+    ];
+    for (name, url, color, mark) in defaults {
+        links.push_str(&format!("<div class='tile' data-action='{url}'><div class='badge' style='color:{color}'>{mark}</div>{name}</div>"));
     }
-    let _ = request.respond(response);
+    links.push_str("<div class='tile' data-action='bookmarks'><div class='badge' style='color:#21599b'>☆</div>북마크</div>");
+    let extra: String = bookmarks
+        .iter()
+        .take(4)
+        .map(|(name, url)| {
+            format!(
+                "<a href='{}'>{}</a>",
+                escape(url),
+                escape(&name.chars().take(18).collect::<String>())
+            )
+        })
+        .collect();
+    let label = ["Google", "네이버", "YouTube"][provider];
+    let text = query
+        .map(|s| format!("{}│", escape(s)))
+        .unwrap_or_else(|| format!("{label} 검색 또는 URL 입력"));
+    let brand = logo(74);
+    let theme = if dark {
+        "밝은 테마"
+    } else {
+        "어두운 테마"
+    };
+    format!(
+        r#"<html lang="ko"><head><title>새 탭</title><style>
+    *{{box-sizing:border-box}}body{{margin:0;color:{ink};font-family:sans-serif;background:{sky};height:100vh;overflow:hidden}}
+    .lake{{position:absolute;width:100%;bottom:0;height:50vh}}
+    .center{{position:relative;display:flex;align-items:center;flex-direction:column;padding-top:18vh}}
+    .brand{{display:flex;align-items:center;font-size:70px;font-weight:700;letter-spacing:-3px;gap:16px}}
+    .search{{display:flex;align-items:center;gap:16px;margin-top:32px;padding:0 22px;color:#516279;background:white;width:610px;max-width:91vw;height:54px;border-radius:28px;box-shadow:0 2px 9px #19386033}}
+    .q{{flex:1;white-space:nowrap;overflow:hidden;font-size:16px}}.engine{{color:#1c65cb;font-weight:bold}}
+    .row{{display:flex;gap:4px;margin-top:28px}}.tile{{width:94px;display:flex;flex-direction:column;align-items:center;gap:12px;font-size:13px;padding:10px;border-radius:14px}}
+    .tile:hover{{background:#8daed833}}.badge{{width:48px;height:48px;background:white;display:flex;justify-content:center;align-items:center;border-radius:24px;font-size:20px;font-weight:bold}}
+    .theme{{position:absolute;bottom:18px;right:18px;border-radius:20px;background:{circle};padding:10px 20px;font-size:13px}}
+    a{{color:{ink};text-decoration:none;margin-left:18px;font-size:14px}}
+    @media(max-width:680px){{.brand{{font-size:42px}}.tile{{width:15vw;font-size:11px}}.badge{{width:36px;height:36px}}}}
+    @media(max-height:650px){{.center{{padding-top:6vh}}.lake{{height:34vh}}}}
+    </style></head><body><div class='lake'>{wallpaper}</div>
+    <div style='position:absolute;right:32px;top:22px;display:flex;gap:14px'><a href='https://mail.google.com/'>Gmail</a><a href='https://www.google.com/imghp'>이미지</a></div>
+    <div class='center'><div class='brand'>{brand}<span>Chromium</span></div>
+    <div class='search' data-action='search'><svg width='21' height='21' viewBox='0 0 24 24' stroke='currentColor' stroke-width='2' fill='none'><circle cx='10' cy='10' r='6.5'/><path d='M15 15L21 21'/></svg><div class='q'>{text}</div><div data-action='provider' class='engine'>{label} ﹀</div></div>
+    <div class='row'>{links}</div><div style='display:flex;margin-top:8px'>{extra}</div></div>
+    <div class='theme' data-action='theme'>{theme}</div></body></html>"#
+    )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::net::TcpStream;
-    use std::time::Duration;
-
-    fn fetch(home: &Home, method: &str, path: &str, host: Option<&str>) -> String {
-        let addr = home.url.trim_start_matches("http://").trim_end_matches('/');
-        let mut stream = TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let host = host.unwrap_or(addr);
-        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
-        let mut result = String::new();
-        stream.read_to_string(&mut result).unwrap();
-        result
-    }
-
-    #[test]
-    fn serves_only_embedded_get_and_head_requests() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::start(dir.path()).unwrap();
-        for path in [
-            "/",
-            "/start.css",
-            "/start.js",
-            "/icon.svg",
-            "/landscape.svg",
-        ] {
-            let page = fetch(&home, "GET", path, None);
-            assert!(page.starts_with("HTTP/1.1 200"), "{path}");
-            assert!(page.contains("frame-ancestors 'none'"));
-        }
-        for (method, path, host, code) in [
-            ("HEAD", "/", None, 200),
-            ("GET", "/../start.port", None, 404),
-            ("GET", "/", Some("other.example"), 403),
-            ("POST", "/", None, 403),
-        ] {
-            assert!(fetch(&home, method, path, host).starts_with(&format!("HTTP/1.1 {code}")));
-        }
-    }
-
-    #[test]
-    fn concurrent_launchers_share_the_listener_for_one_profile() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = Home::start(dir.path()).unwrap();
-        let second = Home::start(dir.path()).unwrap();
-        assert!(first.is_primary() && !second.is_primary());
-        assert_eq!(first.url, second.url);
-        assert!(fetch(&second, "GET", "/", None).contains("시작 페이지"));
-    }
-
-    #[test]
-    fn refuses_a_port_held_by_an_unrelated_process() {
-        let dir = tempfile::tempdir().unwrap();
-        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        std::fs::write(
-            dir.path().join("start.port"),
-            other.local_addr().unwrap().port().to_string(),
-        )
-        .unwrap();
-        assert!(Home::start(dir.path()).is_err());
-    }
+pub fn message(title: &str, detail: &str) -> String {
+    let title = escape(title);
+    format!(
+        "<title>{title}</title><body style='margin:12vh 15%;font:18px sans-serif;color:#283954'><h1>{title}</h1><p>{}</p><div data-action='reload' style='color:#1765c6'>다시 시도</div></body>",
+        escape(detail)
+    )
 }

@@ -1,0 +1,15 @@
+[package]
+name="chromium-rust-js"
+version="0.3.0"
+edition="2024"
+
+[dependencies]
+boa_engine = { version = "0.22", default-features = false }
+serde_json="1"
+rustix={version="1",features=["process"]}
+
+[profile.dev]
+debug=0
+
+[profile.release]
+opt-level=1

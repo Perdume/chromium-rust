@@ -1,75 +1,73 @@
-# Chromium Rust
+# Chromium Rust 0.3.0
 
-Linux 데스크톱에서 Chromium을 독립 프로필로 실행합니다. Rust가 프로필, 실행 수명, 세션 복원 요청과 로컬 시작 화면을 관리합니다. 창, 탭, 주소창, 개발자 도구와 웹 렌더링은 **설치된 Chromium**이 담당합니다. Chromium 엔진 자체는 이 패키지에 포함되지 않습니다.
+Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
-## 시작하기
+**신뢰할 수 있는 테스트 문서와 사이트에만 사용하세요.** 브라우저 수준의 샌드박스, 사이트 격리, 권한 관리가 완성되지 않았습니다. 로그인이나 결제에 사용하지 마세요. 스크립트 실행을 꺼도 외부 스타일과 이미지 요청은 발생할 수 있습니다.
 
-그래픽 세션과 최신 Chromium이 필요합니다. Linux x86-64 배포판을 받았다면 압축을 풀고 해당 디렉터리에서 실행하세요.
+## 실행 패키지
+
+Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽니다. 압축을 풀고 다음 명령을 실행하세요. 두 실행 파일은 같은 디렉터리에 두세요.
+
+```sh
+./chromium-rust --file examples/sample.html
+```
+
+한글과 세 칸짜리 Flexbox가 표시되고 JavaScript로 계산한 값이 12가 됩니다. 버튼을 누르면 같은 문서 안에서 클릭 횟수가 증가합니다.
 
 ```sh
 ./chromium-rust
+./chromium-rust --temporary
+./chromium-rust --headless --file examples/sample.html
+./chromium-rust --file examples/sample.html --screenshot page.png --width 1280 --height 800
+./chromium-rust --no-script --headless --file examples/sample.html
 ```
 
-소스에서 빌드하는 경우 안정판 Rust 1.101.0에서 확인한 명령입니다.
+- 주소를 인수로 지정할 때는 `http://` 또는 `https://`를 포함하세요. 창에서는 여러 주소를 탭으로 열 수 있습니다.
+- `--headless`는 창 없이 문서 제목과 본문 텍스트를 출력합니다. `--screenshot`은 현재 문서 영역을 PNG로 저장합니다. 두 모드 모두 디스플레이 연결 없이 동작합니다.
+- `--file`은 지정한 UTF-8 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
+- 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
+- `./install.sh`를 실행하면 사용자 앱 메뉴에 등록하고 두 실행 파일을 `~/.local/bin`에 설치합니다. 같은 이름의 이전 버전을 덮어씁니다. 기본 브라우저 설정은 변경하지 않습니다.
+
+## 탐색과 저장
+
+| 동작 | 단축키 |
+| --- | --- |
+| 주소창 선택, 붙여넣기 | Ctrl+L, Ctrl+V |
+| 새 탭, 탭 닫기, 닫은 탭 복원 | Ctrl+T, Ctrl+W, Ctrl+Shift+T |
+| 탭 전환 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1~9 |
+| 뒤로, 앞으로, 시작 화면 | Alt+←, Alt+→, Alt+Home |
+| 새로고침 | Ctrl+R 또는 F5 |
+| 북마크 전환, 북마크 목록, 방문 기록 | Ctrl+D, Ctrl+B, Ctrl+H |
+| 확대, 축소, 원래 크기 | Ctrl++, Ctrl+-, Ctrl+0 |
+
+시작 화면에서 검색 서비스 이름을 누르면 Google, 네이버, YouTube 순으로 바뀝니다. 주소창에 입력한 검색어도 선택된 서비스로 전송됩니다. 한글 조합 입력에는 제약이 있으므로 한글을 입력할 때는 붙여넣기를 이용하세요.
+
+인수 없이 실행하면 기본 프로필을 엽니다. 정상 종료 시 탭 주소, 선택한 탭, 북마크, 최근 방문 주소 최대 100개, 테마와 검색 설정을 `$XDG_DATA_HOME/chromium-rust/rust-engine/default/session.json`에 평문으로 저장합니다. 기본 데이터 경로는 `~/.local/share`입니다. 기존 Chromium 프로필과는 별개입니다.
+
+`--profile 이름`으로 프로필을 구분할 수 있습니다. URL만 인수로 주거나 `--temporary`, `--file`을 사용하면 세션을 디스크에 저장하지 않습니다. 임시 프로필로 실행해도 사이트 또는 네트워크에는 접속 기록이 남을 수 있습니다.
+
+## 소스에서 빌드
+
+Rust 1.101.0에서 확인했습니다. Boa와 Parley가 서로 다른 ICU4X 버전을 사용하므로 두 Cargo 프로젝트의 잠금 파일을 각각 유지합니다. 최상위에서 `cargo run`만 실행하면 JavaScript 실행 파일이 준비되지 않습니다.
 
 ```sh
-cargo build --release --locked
-./target/release/chromium-rust
-```
-
-두 경우 모두 `./install.sh`로 현재 사용자의 앱 메뉴에 등록할 수 있습니다. 설치 경로는 `~/.local/bin/chromium-rust`이며 기본 브라우저 설정은 그대로 유지합니다. `chromium`이 PATH에 없다면 실행할 때 `--browser /path/to/chromium`을 지정하세요.
-
-## 창과 탭
-
-처음 실행하면 산과 호수가 그려진 시작 화면이 열립니다. 검색창 오른쪽의 아이콘을 눌러 Google, 네이버, YouTube 중 한 곳을 선택하세요. 이 설정은 시작 화면에만 적용됩니다. 주소창의 기본 검색 엔진은 Chromium 설정을 따릅니다.
-
-- 바로가기 위에 마우스를 올리고 점 세 개를 누르면 수정하거나 삭제할 수 있습니다. 삭제 직후에는 실행취소가 가능합니다. 최대 10개를 저장할 수 있습니다.
-- 오른쪽 아래 **Chromium 맞춤설정**에서 시작 화면의 배경과 바로가기 표시 여부를 바꿀 수 있습니다.
-- 주소와 검색어는 입력 후 실행할 때만 해당 사이트로 전달됩니다. 시작 화면은 외부 아이콘이나 배경을 요청하지 않습니다.
-
-| 동작 | 키 |
-| --- | --- |
-| 시작 화면으로 이동 | Alt+Home |
-| 주소창 선택 | Ctrl+L |
-| 뒤로, 앞으로 | Alt+←, Alt+→ |
-| 새로고침 | Ctrl+R |
-| 새 탭, 새 창 | Ctrl+T, Ctrl+N |
-| 탭 닫기, 닫은 탭 복원 | Ctrl+W, Ctrl+Shift+T |
-| 다음 탭, 이전 탭 | Ctrl+Tab, Ctrl+Shift+Tab |
-| 페이지에서 찾기 | Ctrl+F |
-| 다운로드, 방문 기록 | Ctrl+J, Ctrl+H |
-| 북마크 추가 | Ctrl+D |
-
-관리형 브라우저에서는 새 탭, 홈, 확장 프로그램, 북마크, 다운로드 등이 조직 정책을 따릅니다. Ctrl+T는 Chromium의 기본 새 탭을 엽니다. 프로그램은 새 프로필을 만들 때만 홈 버튼과 홈페이지를 설정합니다.
-
-## 프로필과 세션
-
-| 실행 인수 | 동작 |
-| --- | --- |
-| 없음 | 기본 프로필에서 시작하고 이전 세션이 있으면 Chromium에 복원 요청 |
-| `--home` | 로컬 시작 화면 열기 |
-| `--profile 개발` | 별도의 저장 프로필로 실행 |
-| `--profile 개발 --new-window https://docs.rs` | 해당 프로필의 새 창에 주소 열기 |
-| `--temporary` | 임시 프로필에서 시작 화면 열기 |
-| `https://example.org https://docs.rs` | 기존 CLI 방식으로 임시 프로필에 두 탭 열기 |
-| `--headless http://127.0.0.1:3000/` | 임시 프로필에서 웹 주소 하나를 창 없이 열기 |
-
-일반 창은 마지막 창을 닫을 때까지, 헤드리스 모드는 페이지가 닫히거나 Ctrl+C를 누를 때까지 실행됩니다. 종료 코드는 Chromium 프로세스의 결과입니다. 프로세스를 강제 종료하면 임시 파일이 남을 수 있습니다. 이전 탭을 복원하려면 탭을 개별적으로 닫지 말고 창을 닫으세요.
-
-프로필은 `$XDG_DATA_HOME/chromium-rust/profiles/<이름>`에 보관합니다. 기본 위치는 `~/.local/share/chromium-rust/profiles/`입니다. 이 디렉터리에는 쿠키와 방문 기록 등 개인 데이터가 포함될 수 있습니다.
-
-시작 화면은 프로필마다 운영체제가 지정한 루프백 포트에서 실행됩니다. Rust 서버는 내장한 정적 리소스에 대한 GET과 HEAD만 처리합니다. 설정과 바로가기는 해당 브라우저의 로컬 저장소에 저장됩니다. 포트를 다른 프로세스가 사용 중이면 기존 시작 화면의 주소를 보호하기 위해 실행을 중단합니다. 이때는 다른 프로필로 열거나 포트가 비워진 뒤 다시 실행하세요.
-
-## 검증
-
-```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
+./build.sh
+./target/release/chromium-rust --file examples/sample.html
 cargo test --locked
+cargo test --locked --manifest-path script/Cargo.toml
+PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 ```
 
-Python Playwright와 Chromium이 설치되어 있으면 다음 명령으로 시작 화면도 검증할 수 있습니다. 테스트는 임시 브라우저에서 검색 요청을 가로채므로 외부로 검색어를 보내지 않습니다.
+## 구현 범위
 
-```sh
-cargo run --locked -- --temporary --browser ./tests/start_page.py
-```
+| 영역 | 구현 | 주요 제약 |
+| --- | --- | --- |
+| 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
+| HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
+| 글꼴 및 그래픽 | Parley, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
+| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 스크립트, 간단한 클릭 처리만 지원 |
+| 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
+
+`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 픽셀로 그립니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
+
+`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 외부 스크립트, 완전한 실시간 DOM, 이벤트 전파, 타이머, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.

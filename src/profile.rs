@@ -1,85 +1,79 @@
-use std::env;
-use std::fs::{DirBuilder, File};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::PathBuf};
 
-pub enum Profile {
-    Temporary(tempfile::TempDir),
-    Saved(PathBuf),
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub tabs: Vec<String>,
+    pub active: usize,
+    pub dark: bool,
+    pub provider: usize,
+    pub bookmarks: Vec<(String, String)>,
+    pub history: Vec<(String, String)>,
 }
-
-pub fn parse_name(name: &str) -> Result<String, &'static str> {
-    if name.is_empty()
-        || name.chars().count() > 40
-        || !name
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
-    {
-        return Err("프로필 이름은 문자, 숫자, - 또는 _로 구성된 1~40자여야 합니다.");
-    }
-    Ok(name.to_owned())
+pub struct Profile {
+    pub data: Session,
+    file: Option<PathBuf>,
+    _lock: Option<fs::File>,
 }
-
 impl Profile {
-    pub fn open(name: Option<&str>) -> io::Result<Self> {
-        let Some(name) = name else {
-            return tempfile::Builder::new()
-                .prefix("chromium-rust-")
-                .tempdir()
-                .map(Self::Temporary);
-        };
-        let base = env::var_os("XDG_DATA_HOME")
+    pub fn open(name: &str, temporary: bool) -> io::Result<Self> {
+        if temporary {
+            return Ok(Self {
+                data: Session::default(),
+                file: None,
+                _lock: None,
+            });
+        }
+        if name.is_empty()
+            || name.len() > 100
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(io::Error::other(
+                "프로필 이름에는 문자, 숫자, -와 _만 사용할 수 있습니다.",
+            ));
+        }
+        let path = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".local/share"))
-            })
-            .ok_or_else(|| {
-                io::Error::other("프로필을 저장할 HOME 또는 XDG_DATA_HOME이 필요합니다.")
-            })?;
-        let dir = base.join("chromium-rust/profiles").join(name);
-        private_dir(&dir)?;
-        Ok(Self::Saved(dir))
+            .filter(|v| v.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+            .ok_or_else(|| io::Error::other("HOME이 없습니다."))?
+            .join("chromium-rust/rust-engine")
+            .join(name);
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)?;
+        let lock = fs::File::create(path.join("session.lock"))?;
+        lock.try_lock().map_err(|_| {
+            io::Error::other("사용 중인 프로필입니다. --temporary 또는 --profile을 사용하세요.")
+        })?;
+        let file = path.join("session.json");
+        let mut data: Session = match fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Session::default(),
+            Err(e) => return Err(e),
+        };
+        data.provider %= 3;
+        data.tabs.truncate(24);
+        data.bookmarks
+            .retain(|(_, url)| crate::web_url(url).is_ok());
+        data.history.retain(|(_, url)| crate::web_url(url).is_ok());
+        Ok(Self {
+            data,
+            file: Some(file),
+            _lock: Some(lock),
+        })
     }
-
-    pub fn path(&self) -> &Path {
-        match self {
-            Self::Temporary(dir) => dir.path(),
-            Self::Saved(dir) => dir,
-        }
-    }
-
-    // Seed a new browser profile once. Later edits belong to Chromium and the user.
-    pub fn initialize(&self, home: &str) -> io::Result<()> {
-        let dir = self.path().join("Default");
-        private_dir(&dir)?;
-        match File::create_new(dir.join("Preferences")) {
-            Ok(mut file) => write!(
-                file,
-                r#"{{"homepage":"{home}","homepage_is_newtabpage":false,"browser":{{"show_home_button":true}}}}"#
-            ),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-
-    pub fn close(self) -> io::Result<()> {
-        if let Self::Temporary(dir) = self {
-            dir.close()?;
+    pub fn save(&self) -> io::Result<()> {
+        if let Some(path) = &self.file {
+            let temp = path.with_extension("new");
+            fs::write(&temp, serde_json::to_vec(&self.data)?)?;
+            fs::rename(temp, path)?;
         }
         Ok(())
     }
-}
-
-fn private_dir(path: &Path) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.recursive(true).create(path)
 }
