@@ -6,3 +6,6 @@ script/tests/upstream/import-maps/multiple-import-maps/scope-ordering.html white
 script/tests/upstream/import-maps/multiple-import-maps/scope-ordering-reverse.html whitespace=-blank-at-eof
 examples/modules/colors.json text eol=lf
 examples/modules/contrast.js text eol=lf
+script/tests/upstream/url/urlsearchparams-delete.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/webidl/ecmascript-binding/es-exceptions/DOMException-custom-bindings.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any-expected.txt whitespace=-blank-at-eof

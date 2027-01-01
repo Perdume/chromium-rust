@@ -474,21 +474,6 @@ fn throwing_a_caught_fetch_rejection_is_an_execution_error() {
     assert_eq!(title, "true load");
 }
 
-#[test]
-fn upstream_url_bindings() {
-    super::events::run_wpt(
-        "url",
-        &[
-            ("url-statics-parse.any.js", 8),
-            ("url-statics-canparse.any.js", 8),
-            ("url-tojson.any.js", 1),
-            ("url-setters-stripping.any.js", 260),
-        ],
-        &[],
-        277,
-    );
-}
-
 fn import_map_resource(path: &str) -> Response {
     if path.starts_with("/resources/") {
         return upstream(path);

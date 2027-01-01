@@ -55,10 +55,10 @@ fn tokens(name: &str, v: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResu
     }
     for word in &words {
         if word.is_empty() {
-            return Err(event::exception("SyntaxError", 12, cx)?);
+            return Err(event::exception("SyntaxError", cx)?);
         }
         if word.contains([' ', '\n', '\r', '\t', '\x0c']) {
-            return Err(event::exception("InvalidCharacterError", 5, cx)?);
+            return Err(event::exception("InvalidCharacterError", cx)?);
         }
     }
     let mut result = JsValue::undefined();
@@ -298,7 +298,7 @@ pub(super) fn namespaced(
         None
     };
     if key != qualified && ns.is_empty() {
-        return Err(event::exception("NamespaceError", 14, cx)?);
+        return Err(event::exception("NamespaceError", cx)?);
     }
     let pair = (ns.clone(), key.clone());
     let old = if ns.is_empty() {

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주말 산책 지도</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3e9;color:#122f29;font:16px sans-serif}
+main{max-width:900px;margin:auto;padding:5vw 7vw}
+header,section,nav,footer{display:flex;align-items:center;justify-content:space-between}
+header,code,small{font:14px monospace}
+header{color:#476256;padding-bottom:17px;border-bottom:1px solid #bfc9bc}
+strong{letter-spacing:2px;color:#12634a}
+h1{margin:27px 0 7px;font-size:33px;letter-spacing:-1px}
+p{margin:0;color:#53665e;line-height:1.6}
+nav{gap:10px;flex-wrap:wrap;justify-content:flex-start;margin:22px 0}
+button{border:1px solid #b8c7bc;background:#fffef8;color:#153f35;font:bold 16px sans-serif;border-radius:24px;padding:11px 20px}
+button.on{background:#d4edaa;border-color:#81a478}
+article{background:#104b40;border-radius:17px;padding:25px 29px;color:white}
+small{color:#bee497;letter-spacing:1px}
+b{font-size:15px;color:#ddf7bc}
+h2{font-size:29px;margin:18px 0 22px}
+code{display:block;padding-top:17px;border-top:1px solid #518074;color:#e4f3e8;overflow-wrap:anywhere}
+footer{margin-top:20px;color:#57675f;font-size:14px}
+#reset{background:transparent;border:0;font-size:14px;padding:8px 0;text-decoration:underline}
+@media(max-width:560px){main{padding:7vw 5vw}header,code{font-size:12px}button{padding:10px 13px}article{padding:20px}h2{font-size:23px}footer{flex-wrap:wrap}}
+</style>
+<main>
+<header><strong>SEOUL WALKS</strong><span>CHROMIUM RUST 0.19</span></header>
+<h1>주말 산책 지도</h1>
+<p>들르고 싶은 곳을 골라 보세요. 고른 순서대로 산책 주소가 바뀝니다.</p>
+<nav>
+<button id="park">공원</button><button id="book">책방</button>
+<button id="cafe">카페</button><button id="river">강변</button>
+</nav>
+<article>
+<section><small>MY ROUTE</small><b id="count"></b></section>
+<h2 id="places"></h2>
+<code id="address"></code>
+</article>
+<footer><span>이 페이지에서만 사용하는 예시 주소입니다.</span><button id="reset">처음으로</button></footer>
+</main>
+<script>
+const url = new URL("https://walk.example/seoul");
+const params = url.searchParams;
+const names = {park:"공원",book:"책방",cafe:"카페",river:"강변"};
+const element = id => document.getElementById(id);
+function render() {
+  const stops = params.getAll("via");
+  element("count").textContent = stops.length + "곳 선택";
+  element("places").textContent = stops.map(id => names[id]).join("  →  ") || "장소를 골라 주세요";
+  element("address").textContent = url.href;
+  for (const id of Object.keys(names)) {
+    const active = params.has("via",id);
+    element(id).className = active ? "on" : "";
+    element(id).setAttribute("aria-pressed",String(active));
+  }
+}
+function reset() {
+  url.search = "?via=park&via=book&via=river";
+  render();
+}
+for (const id of Object.keys(names)) {
+  element(id).addEventListener("click", () => {
+    if (params.has("via",id)) params.delete("via",id);
+    else params.append("via",id);
+    render();
+  });
+}
+element("reset").addEventListener("click", reset);
+reset();
+</script>
+</html>

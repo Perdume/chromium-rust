@@ -4,6 +4,7 @@ mod abort;
 mod bindings;
 pub mod dom;
 mod event;
+mod exception;
 use bindings::handler;
 pub use bindings::install;
 pub use dom::{connect, document, elements};
@@ -36,7 +37,6 @@ struct State {
     window_data: JsObject,
     trusted: JsFunction,
     prototypes: dom::Prototypes,
-    exception_proto: JsObject,
     active: Option<JsObject>,
     reporting: bool,
 }
@@ -303,7 +303,7 @@ fn dispatch(
         let e = object.downcast_ref::<Event>().unwrap();
         if !e.initialized || e.phase != 0 {
             drop(e);
-            return Err(event::exception("InvalidStateError", 11, cx)?);
+            return Err(event::exception("InvalidStateError", cx)?);
         }
         (e.bubbles, e.name == js_string!("load"))
     };

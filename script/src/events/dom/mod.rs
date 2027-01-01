@@ -225,7 +225,7 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
 #[allow(clippy::mutable_key_type)] // GC object identity remains stable.
 fn copy_node(o: &JsObject, deep: bool, cx: &mut Context) -> JsResult<JsValue> {
     if kind(o) == 9 {
-        return Err(event::exception("NotSupportedError", 9, cx)?);
+        return Err(event::exception("NotSupportedError", cx)?);
     }
     let result = shallow(o, cx);
     if deep {
@@ -234,7 +234,7 @@ fn copy_node(o: &JsObject, deep: bool, cx: &mut Context) -> JsResult<JsValue> {
         while let Some((from, to)) = stack.pop() {
             if let Some(content) = get(&from, |n| n.content.clone()) {
                 if !templates.insert(content.clone()) {
-                    return Err(event::exception("HierarchyRequestError", 3, cx)?);
+                    return Err(event::exception("HierarchyRequestError", cx)?);
                 }
                 stack.push((content, parser::contents(&to, cx)));
             }
@@ -406,7 +406,7 @@ fn replace_text(
 ) -> JsResult<()> {
     let mut data = get(o, |n| n.text.iter().collect::<Vec<_>>());
     if start > end || end > data.len() {
-        return Err(event::exception("IndexSizeError", 1, cx)?);
+        return Err(event::exception("IndexSizeError", cx)?);
     }
     range::text_edit(o, start, end - start, text.len(), cx);
     data.splice(start..end, text.iter());
@@ -450,7 +450,7 @@ fn character_data(
     let data = get(o, |n| n.text.iter().collect::<Vec<_>>());
     let start = offset.unwrap_or(data.len());
     if start > data.len() {
-        return Err(event::exception("IndexSizeError", 1, cx)?);
+        return Err(event::exception("IndexSizeError", cx)?);
     }
     let end = start.saturating_add(count).min(data.len());
     if name == "substringData" {
@@ -527,7 +527,14 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         "createElement" => {
             let tag = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
             if tag.is_empty() || tag.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '\0']) {
-                return Err(event::exception("InvalidCharacterError", 5, cx)?);
+                let detail = format!(
+                    "Failed to execute 'createElement' on 'Document': The tag name provided ('{tag}') is not a valid name."
+                );
+                return Err(exception::with_message(
+                    "InvalidCharacterError",
+                    Some(&detail),
+                    cx,
+                )?);
             }
             Ok(element(&tag, owner(o), cx).into())
         }
@@ -571,7 +578,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
                 if key.is_empty()
                     || key.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '=', '\0'])
                 {
-                    return Err(event::exception("InvalidCharacterError", 5, cx)?);
+                    return Err(event::exception("InvalidCharacterError", cx)?);
                 }
                 Some(text)
             } else {

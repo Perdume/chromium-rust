@@ -44,7 +44,8 @@ pub(super) fn attach(signal: &JsObject, data: JsObject, serial: u64) -> Gc<Hook>
 
 fn reason(arg: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
     if arg.is_undefined() {
-        event::exception("AbortError", 20, cx)?.into_opaque(cx)
+        exception::with_message("AbortError", Some("signal is aborted without reason"), cx)?
+            .into_opaque(cx)
     } else {
         Ok(arg.clone())
     }

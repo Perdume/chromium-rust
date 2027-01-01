@@ -11,11 +11,11 @@ pub(super) fn link(p: &JsObject, child: &JsObject) {
     update(p, |n| n.children.push(child.clone()));
 }
 fn hierarchy(cx: &mut Context) -> JsResult<()> {
-    Err(event::exception("HierarchyRequestError", 3, cx)?)
+    Err(event::exception("HierarchyRequestError", cx)?)
 }
 fn require_child(p: &JsObject, child: &JsObject, cx: &mut Context) -> JsResult<()> {
     if parent(child).as_ref() != Some(p) {
-        return Err(event::exception("NotFoundError", 8, cx)?);
+        return Err(event::exception("NotFoundError", cx)?);
     }
     Ok(())
 }

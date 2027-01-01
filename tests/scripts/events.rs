@@ -58,7 +58,7 @@ add_completion_callback((tests,h) => {
 
 // JS-only fixtures use the window environment and a running clock. WPT
 // constructor tests require a positive timestamp at script evaluation.
-fn window_script(source: &str) -> String {
+pub(super) fn window_script(source: &str) -> String {
     let mut child = Command::new(binary().with_file_name("chromium-rust-js"))
         .env_clear()
         .stdin(Stdio::piped())
@@ -155,4 +155,90 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
         fs::remove_file(file).unwrap();
     }
     assert_eq!(cases.iter().map(|(_, n)| n).sum::<usize>(), expected);
+}
+
+pub(super) fn check_baseline(source: &str, count: usize, expected: &str) {
+    use std::fmt::Write as _;
+    let result: serde_json::Value = serde_json::from_str(&window_script(source)).unwrap();
+    assert_eq!(result["status"], 0);
+    assert_eq!(result["count"], count);
+    let mut observed = String::from("This is a testharness.js-based test.\n");
+    for failure in result["failures"].as_array().unwrap() {
+        writeln!(
+            observed,
+            "[FAIL] {}\n  {}",
+            failure[0].as_str().unwrap(),
+            failure[1].as_str().unwrap()
+        )
+        .unwrap();
+    }
+    observed.push_str("Harness: the test ran to completion.\n\n");
+    assert_eq!(observed, expected);
+}
+
+#[test]
+fn upstream_dom_exception() {
+    const SUITE: &str = "webidl/ecmascript-binding/es-exceptions";
+    run_wpt(
+        SUITE,
+        &[
+            ("DOMException-constants.any.js", 51),
+            ("DOMException-constructor-and-prototype.any.js", 3),
+            ("DOMException-constructor-behavior.any.js", 46),
+            ("DOMException-is-error.any.js", 1),
+        ],
+        &[
+            "DOMException-custom-bindings.any.js",
+            "DOMException-custom-bindings.any-expected.txt",
+            "DOMException-stack-accessor.any.js",
+            "DOMException-stack-accessor.any-expected.txt",
+        ],
+        101,
+    );
+    let read =
+        |name: &str| fs::read_to_string(format!("script/tests/upstream/{SUITE}/{name}")).unwrap();
+    check_baseline(
+        &read("DOMException-custom-bindings.any.js"),
+        15,
+        &read("DOMException-custom-bindings.any-expected.txt"),
+    );
+    // Boa implements Error.prototype.stack, Chromium 156 does not. Track
+    // exactly which two additional WPT cases pass, without claiming parity.
+    let result: serde_json::Value =
+        serde_json::from_str(&window_script(&read("DOMException-stack-accessor.any.js"))).unwrap();
+    assert_eq!(result["status"], 0);
+    assert_eq!(result["count"], 9);
+    let baseline = read("DOMException-stack-accessor.any-expected.txt");
+    let remaining = baseline.lines().filter_map(|s|s.strip_prefix("[FAIL] ")).filter(|&name| !matches!(name,
+        "Error.prototype.stack is an accessor property with correct attributes" |
+        "Error.prototype.stack setter installs own data property on DOMException instances")).collect::<Vec<_>>();
+    assert_eq!(remaining.len(), 4);
+    let actual = result["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| pair[0].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, remaining);
+}
+
+#[test]
+fn error_check_uses_native_brand() {
+    let result = window_script(
+        r#"
+    test(() => {
+        assert_true(Error.isError(new TypeError()));
+        assert_true(Error.isError(new DOMException()));
+        assert_false(Error.isError(Object.create(DOMException.prototype)));
+        assert_false(Error.isError(Object.create(Error.prototype)));
+        assert_false(Error.isError(new Proxy(new Error(), {})));
+        assert_false(Error.isError({[Symbol.toStringTag]: "Error"}));
+        assert_false(Error.isError());
+    }, "Error.isError ignores prototype, proxy and tag");
+    "#,
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result).unwrap(),
+        serde_json::json!({"status":0,"count":1,"failures":[]})
+    );
 }

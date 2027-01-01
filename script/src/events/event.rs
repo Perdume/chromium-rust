@@ -1,6 +1,6 @@
 // Blink core/dom/events/event.cc and custom_event.cc. See upstream/NOTICES.
 use super::*;
-use boa_engine::{JsError, object::builtins::JsArray};
+use boa_engine::object::builtins::JsArray;
 
 #[derive(Trace, Finalize, JsData)]
 pub(super) struct Event {
@@ -288,7 +288,7 @@ pub(super) fn create(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResul
     if custom {
         e.detail = Some(JsValue::null());
     } else if !matches!(name.as_str(), "event" | "events" | "htmlevents") {
-        return Err(exception("NotSupportedError", 9, cx)?);
+        return Err(exception("NotSupportedError", cx)?);
     }
     let object = Event::from_data(e, cx)?;
     if custom {
@@ -297,12 +297,4 @@ pub(super) fn create(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResul
     Ok(object.into())
 }
 
-pub(super) fn exception(name: &'static str, code: i32, cx: &mut Context) -> JsResult<JsError> {
-    let proto = cx.get_data::<State>().unwrap().exception_proto.clone();
-    let object = JsObject::with_object_proto(cx.intrinsics());
-    object.set_prototype(Some(proto));
-    object.create_data_property_or_throw(js_string!("name"), JsString::from(name), cx)?;
-    object.create_data_property_or_throw(js_string!("code"), code, cx)?;
-    object.create_data_property_or_throw(js_string!("message"), JsString::from(name), cx)?;
-    Ok(JsError::from_opaque(object.into()))
-}
+pub(super) use super::exception::create as exception;

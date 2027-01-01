@@ -100,7 +100,7 @@ fn index(p: &JsObject, o: &JsObject) -> usize {
 }
 fn around(o: &JsObject, after: bool, cx: &mut Context) -> JsResult<Point> {
     let Some(p) = parent(o) else {
-        return Err(event::exception("InvalidNodeTypeError", 24, cx)?);
+        return Err(event::exception("InvalidNodeTypeError", cx)?);
     };
     let offset = index(&p, o) + usize::from(after);
     Ok(Point {
@@ -110,10 +110,10 @@ fn around(o: &JsObject, after: bool, cx: &mut Context) -> JsResult<Point> {
 }
 fn boundary(o: JsObject, offset: usize, cx: &mut Context) -> JsResult<Point> {
     if kind(&o) == 10 {
-        return Err(event::exception("InvalidNodeTypeError", 24, cx)?);
+        return Err(event::exception("InvalidNodeTypeError", cx)?);
     }
     if offset > length(&o) {
-        return Err(event::exception("IndexSizeError", 1, cx)?);
+        return Err(event::exception("IndexSizeError", cx)?);
     }
     Ok(Point {
         container: o,
@@ -163,7 +163,7 @@ pub(super) fn merge(left: &JsObject, right: &JsObject, len: usize, cx: &mut Cont
 pub(super) fn split(o: &JsObject, at: usize, cx: &mut Context) -> JsResult<JsObject> {
     let text = get(o, |n| n.text.iter().collect::<Vec<_>>());
     if at > text.len() {
-        return Err(event::exception("IndexSizeError", 1, cx)?);
+        return Err(event::exception("IndexSizeError", cx)?);
     }
     let tail = chars(3, JsString::from(&text[at..]), owner(o), cx);
     let p = parent(o);
@@ -200,11 +200,11 @@ fn insert(range: &GcRefCell<[Point; 2]>, item: JsObject, cx: &mut Context) -> Js
     let o = &a.container;
     if item == *o || contains(&item, o) || matches!(kind(o), 7 | 8) || matches!(kind(&item), 9 | 10)
     {
-        return Err(event::exception("HierarchyRequestError", 3, cx)?);
+        return Err(event::exception("HierarchyRequestError", cx)?);
     }
     let (p, before) = if matches!(kind(o), 3 | 4) {
         let Some(p) = parent(o) else {
-            return Err(event::exception("HierarchyRequestError", 3, cx)?);
+            return Err(event::exception("HierarchyRequestError", cx)?);
         };
         (p, Some(split(o, a.offset, cx)?))
     } else {
@@ -256,7 +256,7 @@ fn process(range: &GcRefCell<[Point; 2]>, action: &str, cx: &mut Context) -> JsR
             }
             if l >= left && r <= right {
                 if kind(&o) == 10 {
-                    return Err(event::exception("HierarchyRequestError", 3, cx)?);
+                    return Err(event::exception("HierarchyRequestError", cx)?);
                 }
                 parts.push(Part::Whole(o, dest));
                 continue;
@@ -387,10 +387,10 @@ fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsR
                 }
             };
             if container(&a.container) != container(&b.container) {
-                return Err(event::exception("InvalidStateError", 11, cx)?);
+                return Err(event::exception("InvalidStateError", cx)?);
             }
             if kind(&wrapper) != 1 {
-                return Err(event::exception("InvalidNodeTypeError", 24, cx)?);
+                return Err(event::exception("InvalidNodeTypeError", cx)?);
             }
             let frag = process(&r, "extractContents", cx)?;
             edit::replace_all(&wrapper, vec![], cx)?;

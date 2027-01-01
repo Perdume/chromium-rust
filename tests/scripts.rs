@@ -152,6 +152,8 @@ mod modules;
 mod paint;
 #[path = "scripts/parser.rs"]
 mod parser;
+#[path = "scripts/url.rs"]
+mod url;
 
 #[test]
 fn page_uses_v8_numeric_conversions() {

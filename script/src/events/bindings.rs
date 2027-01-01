@@ -72,59 +72,7 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
     custom
         .constructor()
         .set_prototype(Some(event.constructor()));
-    let mut builder = boa_engine::object::ConstructorBuilder::new(
-        cx,
-        NativeFunction::from_fn_ptr(|new_target, args, cx| {
-            if new_target.is_undefined() {
-                return Err(invalid("Expected new DOMException"));
-            }
-            let text = |i, cx: &mut Context, default: &str| -> JsResult<JsString> {
-                if args.get_or_undefined(i).is_undefined() {
-                    Ok(JsString::from(default))
-                } else {
-                    args[i].to_string(cx)
-                }
-            };
-            let message = text(0, cx, "")?;
-            let name = text(1, cx, "Error")?;
-            let code = match name.to_std_string_escaped().as_str() {
-                "HierarchyRequestError" => 3,
-                "InvalidCharacterError" => 5,
-                "NotFoundError" => 8,
-                "AbortError" => 20,
-                "InvalidStateError" => 11,
-                "NotSupportedError" => 9,
-                _ => 0,
-            };
-            let obj = JsObject::with_object_proto(cx.intrinsics());
-            obj.set_prototype(Some(
-                cx.get_data::<State>().unwrap().exception_proto.clone(),
-            ));
-            obj.create_data_property_or_throw(js_string!("message"), message, cx)?;
-            obj.create_data_property_or_throw(js_string!("name"), name, cx)?;
-            obj.create_data_property_or_throw(js_string!("code"), code, cx)?;
-            Ok(obj.into())
-        }),
-    );
-    builder
-        .name("DOMException")
-        .static_property(
-            js_string!("HIERARCHY_REQUEST_ERR"),
-            3,
-            Attribute::ENUMERABLE,
-        )
-        .static_property(js_string!("NOT_FOUND_ERR"), 8, Attribute::ENUMERABLE)
-        .static_property(js_string!("INVALID_STATE_ERR"), 11, Attribute::ENUMERABLE)
-        .static_property(js_string!("NOT_SUPPORTED_ERR"), 9, Attribute::ENUMERABLE);
-    let exception = builder.build();
-    exception
-        .prototype()
-        .set_prototype(Some(cx.intrinsics().constructors().error().prototype()));
-    cx.register_global_property(
-        js_string!("DOMException"),
-        exception.constructor(),
-        Attribute::WRITABLE | Attribute::CONFIGURABLE,
-    )?;
+    exception::install(cx)?;
     let base = cx.get_global_class::<Target>().unwrap().prototype();
     let host = JsObject::with_object_proto(cx.intrinsics());
     host.set_prototype(Some(base));
@@ -200,7 +148,6 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
         window_data,
         prototypes,
         trusted: event::getter("isTrusted", cx),
-        exception_proto: exception.prototype(),
         active: None,
         reporting: false,
     });

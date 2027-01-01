@@ -79,6 +79,15 @@ fn abort_removes_only_its_registration_before_onabort() {
         check(reason===why);
         const failed=AbortSignal.abort();
         check(failed.aborted && failed.reason instanceof DOMException && failed.reason.name==='AbortError');
+        check(failed.reason.message==='signal is aborted without reason');
+        try {
+            document.createElement('a b');
+            check(false);
+        } catch (e) {
+            check(e.code === 5 && e.name === 'InvalidCharacterError');
+            check(e.message === "Failed to execute 'createElement' on 'Document': The tag name provided ('a b') is not a valid name.");
+            check(e.stack.startsWith(e.name + ': ' + e.message));
+        }
     "#,
     );
 }

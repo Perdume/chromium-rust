@@ -24,7 +24,7 @@ fn upstream_script_element() {
         525,
     );
 }
-fn run(name: &str, html: &str) -> String {
+pub(super) fn run(name: &str, html: &str) -> String {
     let dir = std::env::temp_dir().join(format!("rust-parser-{}-{name}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("page.html"), html).unwrap();

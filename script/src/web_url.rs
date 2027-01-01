@@ -9,9 +9,16 @@ use boa_engine::{
 };
 use boa_gc::{Finalize, Trace};
 use url::{Url, quirks};
+mod form;
+mod init;
+mod params;
 
 #[derive(Trace, Finalize, JsData)]
-struct WebUrl(#[unsafe_ignore_trace] Url);
+struct WebUrl {
+    #[unsafe_ignore_trace]
+    url: Url,
+    params: Option<boa_engine::object::JsObject>,
+}
 
 fn invalid() -> JsNativeError {
     JsNativeError::typ().with_message("Invalid URL")
@@ -43,7 +50,7 @@ fn receiver() -> JsNativeError {
 fn read(this: &JsValue, name: &str) -> JsResult<JsValue> {
     let obj = this.as_object().ok_or_else(receiver)?;
     let record = obj.downcast_ref::<WebUrl>().ok_or_else(receiver)?;
-    let url = &record.0;
+    let url = &record.url;
     let text = match name {
         "href" => quirks::href(url),
         "origin" => return Ok(JsString::from(quirks::origin(url)).into()),
@@ -61,6 +68,23 @@ fn read(this: &JsValue, name: &str) -> JsResult<JsValue> {
     Ok(JsString::from(text).into())
 }
 
+// Chromium 156 keeps trailing spaces in an opaque path when the final
+// query or fragment is cleared. rust-url would strip them at that point.
+// See url_canon_pathurl.cc and urlsearchparams-delete.any-expected.txt.
+fn set_suffix(url: &mut Url, component: &str, value: &str) {
+    let path = (url.cannot_be_a_base() && url.path().ends_with(' ')).then(|| url.path().to_owned());
+    match component {
+        "search" => quirks::set_search(url, if value == "?" { "" } else { value }),
+        "hash" => quirks::set_hash(url, value),
+        _ => unreachable!(),
+    }
+    if let Some(path) = path
+        && url.path() != path
+    {
+        url.set_path(&path)
+    }
+}
+
 fn write(this: &JsValue, name: &str, arg: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
     let obj = this
         .as_object()
@@ -69,7 +93,7 @@ fn write(this: &JsValue, name: &str, arg: &JsValue, cx: &mut Context) -> JsResul
     // Conversion can invoke author JS, including setters on this URL.
     let text = arg.to_string(cx)?.to_std_string_lossy();
     let mut record = obj.downcast_mut::<WebUrl>().ok_or_else(receiver)?;
-    let url = &mut record.0;
+    let url = &mut record.url;
     match name {
         "href" => quirks::set_href(url, &text).map_err(|_| invalid())?,
         "protocol" => {
@@ -91,18 +115,26 @@ fn write(this: &JsValue, name: &str, arg: &JsValue, cx: &mut Context) -> JsResul
             let _ = quirks::set_port(url, &text);
         }
         "pathname" => quirks::set_pathname(url, &text),
-        "search" => quirks::set_search(url, &text),
-        "hash" => quirks::set_hash(url, &text),
+        "search" | "hash" => set_suffix(url, name, &text),
         _ => unreachable!(),
+    }
+    match name {
+        "href" => params::refresh(&record, record.url.query().unwrap_or_default()),
+        "search" => params::refresh(&record, text.strip_prefix('?').unwrap_or(&text)),
+        _ => {}
     }
     Ok(JsValue::undefined())
 }
 
 impl Class for WebUrl {
+    const ATTRIBUTES: Attribute = Attribute::WRITABLE.union(Attribute::CONFIGURABLE);
     const NAME: &'static str = "URL";
     const LENGTH: usize = 1;
     fn data_constructor(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<Self> {
-        Ok(Self(parse(args, cx)??))
+        Ok(Self {
+            url: parse(args, cx)??,
+            params: None,
+        })
     }
 
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
@@ -116,10 +148,26 @@ impl Class for WebUrl {
                 js_string!("parse"),
                 1,
                 NativeFunction::from_fn_ptr(|_, args, cx| match parse(args, cx)? {
-                    Ok(url) => Ok(Self::from_data(Self(url), cx)?.into()),
+                    Ok(url) => Ok(Self::from_data(Self { url, params: None }, cx)?.into()),
                     Err(_) => Ok(JsValue::null()),
                 }),
             );
+        let getter = FunctionObjectBuilder::new(
+            class.context().realm(),
+            NativeFunction::from_fn_ptr(params::search_params),
+        )
+        .build();
+        class.accessor(
+            js_string!("searchParams"),
+            Some(getter),
+            None,
+            Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
+        );
+        class.property(
+            boa_engine::JsSymbol::to_string_tag(),
+            js_string!("URL"),
+            Attribute::CONFIGURABLE,
+        );
         for name in ["toString", "toJSON"] {
             class.method(
                 JsString::from(name),
@@ -159,6 +207,7 @@ impl Class for WebUrl {
 }
 
 pub fn install(cx: &mut Context) -> JsResult<()> {
+    params::install(cx)?;
     cx.register_global_class::<WebUrl>()?;
     let url = cx.global_object().get(js_string!("URL"), cx)?;
     cx.register_global_property(

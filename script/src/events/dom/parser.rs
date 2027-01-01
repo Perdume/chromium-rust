@@ -189,7 +189,7 @@ pub(super) fn replace(
     let p = if outer {
         let Some(p) = parent(o) else { return Ok(()) };
         if kind(&p) == 9 {
-            return Err(event::exception("NoModificationAllowedError", 7, cx)?);
+            return Err(event::exception("NoModificationAllowedError", cx)?);
         }
         p
     } else {

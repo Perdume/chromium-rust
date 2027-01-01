@@ -34,6 +34,9 @@
 | Blink script/import_map.cc, pending_import_map.cc, document_modulator_impl.cc | script/src/modules/import_map.rs, script/src/modules.rs, script/src/modules/graph.rs | JSON 구조 검사, URL 정규화, 범위별 최장 일치, 경로 이탈 차단, 여러 맵 병합과 이미 해석한 이름 보호 |
 | Blink script_loader.cc, document.cc의 ProcessBaseElement | src/blink/loader.rs, src/blink/base.rs, script/src/events/dom/scripts.rs | 인라인 모듈 준비와 평가 분리, 삽입 시점에 맵 등록, 문서에서 첫 번째 base[href]의 주소 사용 |
 | Blink core/url/url.cc, url.idl, url_utils.cc, url_utils_read_only.cc | script/src/web_url.rs | URL 생성, parse, canParse, 문자열 변환, origin 및 주소 구성 요소. 실제 파싱과 변경은 rust-url 사용 |
+| Blink core/url/url_search_params.cc, url_search_params.idl, url.cc, url_utils.cc, platform/weborigin/kurl.cc, url/url_canon_pathurl.cc | script/src/web_url.rs, script/src/web_url/{params,init}.rs | 주소에 연결된 목록과 독립 목록, 문자열 및 순회 가능한 입력과 레코드 변환, 중복 처리, UTF-16 순서의 안정 정렬, 변경이 반영되는 반복자 |
+| Blink platform/network/form_data_encoder.cc, core/html/forms/form_data.cc | script/src/web_url/{form,params}.rs | 폼 문자열 항목, UTF-8 쿼리 해석, 개행을 보존하는 폼 인코딩 |
+| Blink core/dom/dom_exception.cc, dom_exception.idl, bindings/core/v8/v8_throw_dom_exception.cc, platform/bindings/exception_messages.cc, V8 src/builtins/builtins-error.cc | script/src/events/exception.rs | DOMException 이름과 코드, 25개 상수, DOM API 오류의 스택 기록, Error.isError의 내장 오류와 DOM 예외 구별 |
 | Blink platform/loader/subresource_integrity.cc | src/blink/integrity.rs, src/network.rs | 해시 알고리즘 선택, 표준 및 URL용 Base64 처리, 내용 디코딩 전 가장 강한 알고리즘의 해시 중 하나와 일치하는지 확인 |
 | Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 최종 연결과 평가는 Boa의 Module로 실행 |
 | Blink module_tree_linker.cc의 FindFirstParseError | script/src/modules/graph.rs | 진입점별 깊이 우선 탐색, 구문 오류 객체 공유, 파일 요청 실패 우선 처리 |
@@ -98,7 +101,7 @@ done
 for file in script/tests/upstream/dom-events/*; do
     cmp "$file" "$wpt/dom/events/${file##*/}"
 done
-find script/tests/upstream/import-maps script/tests/upstream/url -type f | while read -r file; do
+find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
 done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
@@ -120,6 +123,7 @@ done
 ./upstream/compare-events.sh ../reference
 ./upstream/compare-mutations.sh ../reference
 ./upstream/compare-modules.sh ../reference
+./upstream/compare-form.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -138,6 +142,9 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- `tests/scripts/url.rs`는 아래 URL 기본 항목에 더해 원본 WPT 12개에서 URLSearchParams 관련 94개 항목을 Window 환경으로 검사합니다. 92개가 표준 기대값과 같습니다. 나머지 2개는 `data:space    ?test`처럼 경로 끝에 공백이 있는 주소에서 쿼리와 프래그먼트를 지우는 경우입니다. Chromium 156은 공백을 유지하고 WPT는 마지막 공백을 `%20`으로 바꾸길 기대합니다. `urlsearchparams-delete.any-expected.txt`와 실패 메시지 전체를 비교합니다.
+- `compare-form.sh`는 Blink FormDataEncoder의 원본 함수 4개를 추출해 유니코드 스칼라 값 1,112,064개를 각각 키와 값에 넣습니다. 256쌍씩 묶어서 구분자를 포함한 모든 출력 바이트를 대조하고 다시 파싱해 원래 목록과 비교합니다. 텍스트 폼의 개행 정규화와 multipart는 이 검사에 포함되지 않습니다.
+- `tests/scripts/events.rs`는 Web IDL의 DOMException WPT 6개에서 125개 항목을 Window 환경으로 검사합니다. 120개가 통과합니다. custom-bindings의 실패 1건은 원본 기대 파일과 일치하고 stack-accessor의 실패 4건은 원본 실패 6건의 일부입니다. Boa에 있는 `Error.prototype.stack` 접근자가 이 버전의 V8에는 없어서 속성 설명자 및 대입 결과를 검사하는 두 항목은 Rust에서만 통과합니다. 이 차이를 테스트에서 명시적으로 확인합니다.
 - 별도로 WPT url-statics-parse, url-statics-canparse, url-tojson, url-setters-stripping 원본 네 파일에서 277개 항목을 JS 실행 프로세스의 Window 환경에서 검사합니다. 추가 HTTP 테스트는 base 요소의 교체, JSON 모듈 매핑, 동적 스크립트의 해시와 이벤트, HTML의 명시적 integrity 속성이 맵보다 우선하는 경우를 확인합니다.
 - `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 41개 문서, 85개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
 - 0.16에서 실패한 `choice-of-error-1.html`과 `instantiation-error-3.html`부터 `instantiation-error-5.html`까지 4개 문서를 기본 검사로 옮겼습니다. 추가 회귀 검사는 경로가 다른 별칭으로 같은 변수를 공유하는 경우, 세미콜론 없이 끝나는 export 목록, 오류 파일과 메시지, 파일 요청 실패와 구문 오류가 함께 발생하는 경우, 동적 import 예외를 다시 던지는 경우를 다룹니다.
@@ -157,7 +164,7 @@ done
 - 한 문서에서 화면 너비와 배율을 6가지로 바꾸며 Stylo 스타일시트와 matchMedia 리스너가 각각 그린 띠의 색과 이벤트 횟수를 확인합니다. 별도 테스트에서 중복 등록과 해제, 한 번만 호출하는 옵션, 객체의 handleEvent, 콜백 순서, 숨겨진 탭에서의 프레임 처리를 검사합니다.
 - CSSOM View의 matchMedia.html, MediaQueryListEvent.html 및 MediaQueryList-addListener-removeListener.html에서 iframe을 사용하기 전 동기 검사 9개를 실행합니다. 원본 HTML을 저장하고 테스트할 때 첫 promise_test 이후와 iframe 생성 도우미를 제외합니다. 애니메이션 프레임 검사와 같은 원본 WPT 실행기를 사용합니다. 세 파일 전체의 통과를 의미하지 않습니다.
 - `compare-media.sh`는 미디어 조건 판정 중 HandleNegativeMediaFeatureValue, CompareValue, CompareDoubleValue와 LayoutUnit의 Epsilon을 추출합니다. 26.6 고정소수점 분모와 연산자 열거형을 제공하고 동일 입력 10만 쌍에 대해 정밀도 보정 전후의 판정 총 20만 건을 비교합니다. 일반 테스트에서 제외되는 compare_media를 이 스크립트가 별도로 실행합니다.
-- 선택적 비교 스크립트 아홉 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- 선택적 비교 스크립트 열 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
 - `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 및 전체 문자열 숫자 변환 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - `compare-format.sh`는 원본 V8의 다섯 문자열 출력 함수와 DoubleToAscii, FastDtoa, BignumDtoa, FastFixedDtoa, Dragonbox를 임시 실행 파일로 컴파일합니다. 메모리 복사와 해제, 정수 변환 및 나머지 계산에 표준 함수를 사용하고 비정규수를 유지합니다. 유한한 binary64 값 10만 건에 대해 10진수, 고정 소수점, 유효 자릿수, 자릿수를 지정하거나 생략한 지수 표기, 10진수 이외의 진법 출력을 비교합니다. 총 60만 문자열을 검사하며 일반 테스트에서 제외되는 `v8_format_differential`을 실행합니다.
@@ -184,11 +191,11 @@ Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기
 
 import-maps에서 추가로 살펴본 `multiple-import-maps/already-resolved-dropped.html`은 기존 주소로 요청하지만 동적 가져오기가 너무 일찍 실행돼 기록 순서가 다릅니다. `resolution-consistency-in-module-tree*.html`에서 지연 응답 중 타이머로 맵을 등록하는 흐름은 구현하지 못했습니다. worker, iframe, 이미지 로드 이벤트, modulepreload에 의존하는 문서와 전체 dynamic-integrity 및 nonimport-integrity 문서는 통과 수에서 제외했습니다.
 
-import map의 integrity 항목은 요청할 모듈의 최종 URL에 적용합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. URLSearchParams와 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
+import map의 integrity 항목은 요청할 모듈의 최종 URL에 적용합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. FormData는 문자열 항목만 지원합니다. 폼 요소로 초기화하거나 Blob, File을 담을 수 없습니다. 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
 
 오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 모듈 그래프 검사에서 발견한 구문 오류와 이름 연결 오류는 해당 소스 파일을 보고합니다. 여러 줄에 코드가 걸치거나 의존 모듈 실행 중에 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
 
-섀도 DOM, iframe, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOMException은 일부 이름과 코드에 한정됩니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
+섀도 DOM, iframe, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOM API가 만드는 예외에는 Blink의 기본 메시지를 사용합니다. 잘못된 태그 이름과 이유 없는 중단에는 별도 메시지를 적용합니다. 다른 메서드의 상세 문구와 V8의 스택 형식은 아직 재현하지 않았습니다. 스택에는 최대 10개의 JS 프레임을 기록합니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
 
 공용 blink-media 모듈은 HTML 이미지 선택과 JS에 사용합니다. CSS 스타일시트의 미디어 조건은 별도 Stylo 구현이 처리합니다. 모든 CSS 단위와 사용자 정의 미디어, 복잡한 계산식의 직렬화 및 브라우저별 기능을 지원하지 않습니다. 현재 화면을 마우스 입력, 밝은 색상 테마, sRGB 및 채널당 8비트로 가정합니다. 실제 모니터 대신 문서 뷰포트를 기기 크기의 근사값으로 씁니다. 브라우저 자체의 시작 화면 테마는 웹 콘텐츠의 prefers-color-scheme에 연결되지 않습니다.
 

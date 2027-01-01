@@ -1,4 +1,4 @@
-# Chromium Rust 0.18.0
+# Chromium Rust 0.19.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -33,6 +33,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.17.0에서는 순환 참조가 있는 모듈의 구문 오류를 진입점마다 다시 선택합니다. 이름을 가져오지 못했을 때 오류 메시지에 요청한 경로와 이름을 표시합니다. 여러 경로에서 같은 변수를 내보내는 경우와 서로 다른 변수를 같은 이름으로 내보내는 경우를 구분합니다.
 
 0.18.0에서는 인라인 `<script type="importmap">`으로 모듈 이름과 URL을 연결합니다. [글자색 고르기](examples/modules/index.html)는 `palette`와 `contrast`라는 이름으로 JSON과 JavaScript를 가져옵니다. 두 파일의 SHA-384 해시를 확인한 다음 색상 버튼을 만듭니다. 예제 파일을 수정할 때는 HTML의 `integrity` 값도 갱신해야 합니다.
+
+0.19.0에서는 `URL.searchParams`와 주소의 쿼리가 양방향으로 갱신됩니다. [주말 산책 지도](examples/query.html)에서 공원이나 책방을 누르면 같은 이름의 `via` 항목을 추가하거나 선택한 장소만 지웁니다. 처음으로 버튼은 주소의 쿼리를 바꾸고 기존 목록으로 화면을 다시 그립니다. 인터넷 연결 없이 실행할 수 있습니다.
 
 ## 실행 패키지
 
@@ -133,7 +135,9 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `document.currentScript`와 `document.scripts`를 지원합니다. 문서에 추가한 인라인 일반 스크립트는 동기적으로 실행하며, `innerHTML`로 추가한 스크립트는 실행하지 않습니다. 모듈 스크립트는 기본적으로 HTML 파싱 뒤에 실행합니다. 정적 import와 재수출, 동적 `import()`, `import.meta.url`, `import.meta.resolve()`와 JSON 가져오기의 `with { type: "json" }`을 지원합니다. 외부 모듈은 문서와 같은 HTTP(S) 출처로 제한하며 문서당 최대 32번 요청합니다. 응답은 파일당 최대 1 MB이며 MIME 유형을 확인하고 UTF-8로 디코딩합니다. 스크립트 실행 프로세스에 파일이나 네트워크 접근 API를 제공하지 않습니다.
 
-정적 및 동적 모듈 가져오기와 `import.meta.resolve()`에 같은 규칙을 사용합니다. `imports`에서 개별 이름과 경로 접두사를 매핑하고 `scopes`에서 참조하는 스크립트 URL에 따라 규칙을 지정할 수 있습니다. `URL` 생성자와 `URL.parse()`, `URL.canParse()`, 주소 구성 요소의 조회와 변경을 지원합니다. `URLSearchParams`는 아직 지원하지 않습니다.
+정적 및 동적 모듈 가져오기와 `import.meta.resolve()`에 같은 규칙을 사용합니다. `imports`에서 개별 이름과 경로 접두사를 매핑하고 `scopes`에서 참조하는 스크립트 URL에 따라 규칙을 지정할 수 있습니다. `URL` 생성자와 `URL.parse()`, `URL.canParse()`, 주소 구성 요소의 조회와 변경을 지원합니다. `URLSearchParams`는 중복 키, 값으로 한정한 검색과 삭제, 정렬, 반복 중 변경, 폼 인코딩을 지원합니다. `FormData`는 빈 객체를 만들고 문자열 항목을 추가하거나 읽는 기능을 제공합니다. HTML 폼에서 값을 자동으로 가져오거나 파일을 포함하는 기능은 없습니다.
+
+`DOMException`의 이름과 메시지, 기존 오류 코드 및 상수와 `Error.isError()`를 지원합니다. 쿼리를 지울 때 일부 주소의 끝 공백 처리와 예외 스택에서 웹 표준 테스트의 기대값과 다른 결과가 있습니다. [검증 결과](upstream/README.md#검증)에서 Chromium과의 차이를 확인할 수 있습니다.
 
 문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 스크립트 요청은 리디렉션을 따라가지 않습니다. 외부 스크립트의 `integrity` 속성과 모듈의 import map에 지정한 SHA-256, SHA-384, SHA-512 해시를 디코딩 전에 확인합니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
 

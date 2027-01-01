@@ -1,10 +1,11 @@
 [package]
 name="chromium-rust-js"
-version = "0.18.0"
+version = "0.19.0"
 edition="2024"
 
 [dependencies]
 url="2"
+percent-encoding = "2"
 blink-media = { path = "../media" }
 boa_gc = "0.22"
 boa_ast = "0.22"
