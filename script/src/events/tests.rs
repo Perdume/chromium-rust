@@ -200,7 +200,7 @@ fn compare_event_paths() {
         log.stop = fields.next().unwrap();
         log.entries.clear();
         let object = Event::from_data(e, &mut cx).unwrap();
-        dispatch(target, target, &object, false, None, &mut cx).unwrap();
+        dispatch(target, target, &object, false, &mut cx).unwrap();
         assert_eq!(
             cx.get_data::<Log>().unwrap().entries,
             fields.collect::<Vec<_>>(),
@@ -373,6 +373,60 @@ fn class_tokens_namespace_filters_and_detached_attribute_nodes() {
         check(!e.hasAttribute("class"));
         const records=obs.takeRecords();
         check(records.length===3 && records[1].oldValue==="a b" && records[2].oldValue==="b");
+    "#,
+    );
+}
+
+#[test]
+fn error_event_dictionary_and_special_window_handler() {
+    verify(
+        r#"
+        let init=[], value={};
+        let e=new ErrorEvent('error',new Proxy({cancelable:true,error:value,message:123,filename:null,lineno:-1,colno:5.9},{
+            get:(obj,k)=>{init.push(k);return obj[k]}
+        }));
+        check(e instanceof ErrorEvent && e instanceof Event && !e.isTrusted);
+        check(init.join()==='bubbles,cancelable,composed,colno,error,filename,lineno,message');
+        check(e.error===value && e.message==='123' && e.filename==='null' && e.lineno===4294967295 && e.colno===5);
+        check(Object.prototype.toString.call(e)==='[object ErrorEvent]');
+        check(!Object.hasOwn(e,'error') && !Object.getOwnPropertyDescriptor(ErrorEvent.prototype,'error').set);
+        check(new ErrorEvent('x').error===undefined);
+        check(new ErrorEvent('x',{error:null}).error===null);
+        let received;
+        window.onerror=(...args)=>{received=args;return true};
+        check(!dispatchEvent(e) && e.defaultPrevented);
+        check(received.length===5 && received[0]==='123' && received[4]===value);
+        const ordinary=new Event('error',{cancelable:true});
+        check(dispatchEvent(ordinary) && received.length===1 && received[0]===ordinary);
+        const x=document.createElement('script');
+        x.onerror=(...args)=>{received=args;return false};
+        const dom=new ErrorEvent('error',{cancelable:true});
+        check(!x.dispatchEvent(dom) && received.length===1 && received[0]===dom);
+        document.body.append(x);
+        let first;
+        x.onerror=(...args)=>{first=args};
+        const bubbling=new ErrorEvent("error",{bubbles:true,cancelable:true,error:value});
+        check(!x.dispatchEvent(bubbling) && first.length===1 && first[0]===bubbling);
+        check(received.length===5 && received[4]===value);
+    "#,
+    );
+}
+
+#[test]
+fn reporting_preserves_values_without_executing_user_code() {
+    verify(
+        r#"
+        const delivered=[];
+        let read=false;
+        const obj={get name(){read=true},get message(){read=true},toString(){read=true}};
+        const err=new TypeError("sample");
+        window.onerror=(m,f,l,c,e)=>{delivered.push([m,e]);reportError('nested');return true};
+        reportError(err);
+        reportError(obj);
+        Object.defineProperty(err,'message',{get(){read=true}});
+        reportError(err);
+        check(delivered.length===3 && delivered[0][0]==='Uncaught TypeError: sample');
+        check(delivered[1][1]===obj && delivered[2][1]===err && !read);
     "#,
     );
 }

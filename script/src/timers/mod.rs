@@ -32,7 +32,21 @@ impl Action {
         match self {
             Self::Function(callback, args) => callback.call(&cx.global_object().into(), args, cx),
             Self::Host(task) => task(cx),
-            Self::Script(code) => cx.eval(Source::from_utf16(&code.iter().collect::<Vec<_>>())),
+            Self::Script(code) => {
+                // ScheduledAction::Execute compiles strings as a fresh
+                // unmuted script in the target window.
+                let file = if cx.downcast_module_loader::<crate::modules::Map>().is_some() {
+                    crate::modules::document_url(cx)
+                } else {
+                    String::new()
+                };
+                let units = code.iter().collect::<Vec<_>>();
+                let source = Source::from_utf16(&units).with_path(std::path::Path::new(&file));
+                if let Err(e) = cx.eval(source) {
+                    crate::events::report_at(e, &file, 1, cx);
+                }
+                Ok(JsValue::undefined())
+            }
         }
     }
 }

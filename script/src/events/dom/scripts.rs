@@ -73,17 +73,19 @@ fn run(
     });
     let src = boa_engine::Source::from_bytes(source).with_path(std::path::Path::new(url));
     let muted = origin.as_ref().is_some_and(|o| o.muted);
-    let result = if let Some(origin) = origin {
-        let mut metadata: boa_engine::HostDefined = Default::default();
+    let mut metadata: boa_engine::HostDefined = Default::default();
+    metadata.insert(boa_engine::script::ScriptOrigin {
+        line_offset: line.saturating_sub(1),
+        muted,
+    });
+    if let Some(origin) = origin {
         metadata.insert(origin);
-        boa_engine::Script::parse_with_host_defined(src, None, metadata, cx)
-            .and_then(|s| s.evaluate(cx))
-    } else {
-        cx.eval(src)
-    };
+    }
+    let result = boa_engine::Script::parse_with_host_defined(src, None, metadata, cx)
+        .and_then(|s| s.evaluate(cx));
     update(doc, |n| n.current_script = prev);
     if let Err(e) = result {
-        if muted {
+        if muted && e.source_position().is_none() {
             crate::events::report_muted(cx);
         } else {
             crate::events::report_at(e, url, crate::events::source_line(source, line), cx);

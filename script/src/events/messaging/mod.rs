@@ -149,7 +149,7 @@ fn schedule(obj: JsObject, cx: &mut Context) {
         let next = obj.downcast_mut::<Port>().unwrap().queue.pop_front();
         if let Some(message) = next {
             let event = payload::message(message.value.clone(), &message.ports, cx)?;
-            dispatch(&obj, &obj, &event, true, None, cx)?;
+            dispatch(&obj, &obj, &event, true, cx)?;
         }
         Ok(JsValue::undefined())
     });

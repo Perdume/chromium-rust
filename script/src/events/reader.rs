@@ -30,7 +30,7 @@ fn fire(
     cx: &mut Context,
 ) -> JsResult<()> {
     let event = payload::progress(key, loaded, total, cx)?;
-    dispatch(obj, obj, &event, true, None, cx)?;
+    dispatch(obj, obj, &event, true, cx)?;
     Ok(())
 }
 

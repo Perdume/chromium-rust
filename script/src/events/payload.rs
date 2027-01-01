@@ -1,13 +1,17 @@
-// MessageEvent and ProgressEvent share the Event dispatch state.
+// ErrorEvent, MessageEvent and ProgressEvent share the Event dispatch state.
 use super::*;
 use boa_engine::{
     JsSymbol,
     object::{IntegrityLevel, builtins::JsArray},
 };
 
+const MESSAGE: u8 = 0;
+const PROGRESS: u8 = 1;
+const ERROR: u8 = 2;
+
 #[derive(Trace, Finalize)]
 pub(super) struct Fields {
-    progress: bool,
+    kind: u8,
     values: Vec<JsValue>,
 }
 
@@ -18,10 +22,14 @@ fn ports(list: &[JsObject], cx: &mut Context) -> JsResult<JsValue> {
 }
 
 #[derive(Trace, Finalize, JsData)]
-struct Subclass<const PROGRESS: bool>;
+struct Subclass<const KIND: u8>;
 
-impl<const P: bool> Class for Subclass<P> {
-    const NAME: &'static str = if P { "ProgressEvent" } else { "MessageEvent" };
+impl<const P: u8> Class for Subclass<P> {
+    const NAME: &'static str = match P {
+        PROGRESS => "ProgressEvent",
+        ERROR => "ErrorEvent",
+        _ => "MessageEvent",
+    };
     const LENGTH: usize = 1;
     const ATTRIBUTES: Attribute = Attribute::WRITABLE.union(Attribute::CONFIGURABLE);
     fn construct(target: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsObject> {
@@ -31,7 +39,23 @@ impl<const P: bool> Class for Subclass<P> {
             Some(o) => o.get(JsString::from(key), cx),
             None => Ok(JsValue::undefined()),
         };
-        let values = if P {
+        let values = if P == ERROR {
+            // ErrorEventInit dictionary members are read in lexical order.
+            let col = get("colno", cx)?.to_u32(cx)?;
+            let error = get("error", cx)?;
+            let string = |key: &str, cx: &mut Context| -> JsResult<JsString> {
+                let value = get(key, cx)?;
+                if value.is_undefined() {
+                    Ok(js_string!())
+                } else {
+                    value.to_string(cx)
+                }
+            };
+            let file = string("filename", cx)?;
+            let line = get("lineno", cx)?.to_u32(cx)?;
+            let message = string("message", cx)?;
+            vec![message.into(), file.into(), line.into(), col.into(), error]
+        } else if P == PROGRESS {
             let number = |name: &str, cx: &mut Context| -> JsResult<JsValue> {
                 let v = get(name, cx)?;
                 if v.is_undefined() {
@@ -92,10 +116,7 @@ impl<const P: bool> Class for Subclass<P> {
                 JsValue::null(),
             ]
         };
-        event.downcast_mut::<Event>().unwrap().fields = Some(Fields {
-            progress: P,
-            values,
-        });
+        event.downcast_mut::<Event>().unwrap().fields = Some(Fields { kind: P, values });
         Ok(event)
     }
     fn data_constructor(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<Self> {
@@ -107,7 +128,9 @@ impl<const P: bool> Class for Subclass<P> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
-        let keys: &[&str] = if P {
+        let keys: &[&str] = if P == ERROR {
+            &["message", "filename", "lineno", "colno", "error"]
+        } else if P == PROGRESS {
             &["lengthComputable", "loaded", "total"]
         } else {
             &[
@@ -132,7 +155,7 @@ impl<const P: bool> Class for Subclass<P> {
                     let fields = event
                         .fields
                         .as_ref()
-                        .filter(|f| f.progress == P)
+                        .filter(|f| f.kind == P)
                         .ok_or_else(|| invalid("Wrong event type"))?;
                     Ok(fields.values[i].clone())
                 }),
@@ -144,20 +167,28 @@ impl<const P: bool> Class for Subclass<P> {
     }
 }
 
-fn create<const P: bool>(name: &str, values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
+fn create<const P: u8>(name: &str, values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
     let mut e = Event::new(JsString::from(name), cx);
-    e.fields = Some(Fields {
-        progress: P,
-        values,
-    });
+    e.cancelable = P == ERROR;
+    e.fields = Some(Fields { kind: P, values });
     let obj = Event::from_data(e, cx)?;
     obj.set_prototype(Some(
         cx.get_global_class::<Subclass<P>>().unwrap().prototype(),
     ));
     Ok(obj)
 }
+pub(super) fn error(values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
+    create::<ERROR>("error", values, cx)
+}
+
+pub(super) fn error_args(object: &JsObject) -> Option<Vec<JsValue>> {
+    let e = object.downcast_ref::<Event>()?;
+    let fields = e.fields.as_ref()?;
+    (fields.kind == ERROR && e.name == js_string!("error")).then(|| fields.values.clone())
+}
+
 pub(super) fn message(data: JsValue, list: &[JsObject], cx: &mut Context) -> JsResult<JsObject> {
-    create::<false>(
+    create::<MESSAGE>(
         "message",
         vec![
             data,
@@ -176,7 +207,7 @@ pub(super) fn progress(
     total: Option<usize>,
     cx: &mut Context,
 ) -> JsResult<JsObject> {
-    create::<true>(
+    create::<PROGRESS>(
         name,
         vec![
             total.is_some().into(),
@@ -186,7 +217,7 @@ pub(super) fn progress(
         cx,
     )
 }
-fn register<const P: bool>(cx: &mut Context) -> JsResult<()> {
+fn register<const P: u8>(cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<Subclass<P>>()?;
     let class = cx.get_global_class::<Subclass<P>>().unwrap();
     let base = cx.get_global_class::<Event>().unwrap();
@@ -195,6 +226,7 @@ fn register<const P: bool>(cx: &mut Context) -> JsResult<()> {
     Ok(())
 }
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
-    register::<true>(cx)?;
-    register::<false>(cx)
+    register::<ERROR>(cx)?;
+    register::<PROGRESS>(cx)?;
+    register::<MESSAGE>(cx)
 }

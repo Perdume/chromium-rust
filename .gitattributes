@@ -32,3 +32,5 @@ script/tests/upstream/fetch/api/request/request-headers.any-expected.txt whitesp
 script/tests/upstream/fetch/api/request/request-init-stream.any.js whitespace=-blank-at-eof
 script/tests/upstream/fetch/api/basic/mode-no-cors.sub.any.js whitespace=-blank-at-eof
 script/tests/upstream/modules/module/import-meta/import-meta-url-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/errors/scripting/processing-model-2/compile-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/errors/scripting/processing-model-2/runtime-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof

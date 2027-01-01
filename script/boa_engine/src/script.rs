@@ -25,6 +25,15 @@ use crate::{
     vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
 };
 
+/// Optional host-defined origin of a classic script.
+#[derive(Debug, Trace, Finalize, crate::JsData)]
+pub struct ScriptOrigin {
+    /// Zero-based offset of the first source line in a document.
+    pub line_offset: u32,
+    /// True when the host must sanitize uncaught errors from this script.
+    pub muted: bool,
+}
+
 /// ECMAScript's [**Script Record**][spec].
 ///
 /// [spec]: https://tc39.es/ecma262/#sec-script-records
@@ -147,6 +156,15 @@ impl Script {
 
             let spanned_source_text = SpannedSourceText::new_source_only(self.get_source());
 
+            let path = match (self.path(), self.host_defined().get::<ScriptOrigin>()) {
+                (Some(path), Some(origin)) => crate::vm::SourcePath::Script {
+                    path: path.into(),
+                    line_offset: origin.line_offset,
+                    muted: origin.muted,
+                },
+                (path, _) => path.map(Path::to_owned).into(),
+            };
+
             let mut compiler = ByteCompiler::new(
                 js_string!("<main>"),
                 source.strict(),
@@ -158,7 +176,7 @@ impl Script {
                 context.interner_mut(),
                 false,
                 spanned_source_text,
-                self.path().map(Path::to_owned).into(),
+                path,
             );
 
             #[cfg(feature = "annex-b")]

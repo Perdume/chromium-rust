@@ -80,7 +80,7 @@ fn run(no_script: bool) -> (String, Vec<String>) {
                             window.onload=()=>{ if(document.readyState==='complete') document.title+='I'; };
                         </script>"#),
                     "/js/slow.js"=>{thread::sleep(Duration::from_millis(120));("text/javascript","log+=document.currentScript.id==='blocking' && !document.querySelector('#after')?'C':'X'")},
-                    "/js/end.js"=>("application/javascript","document.title=log+(document.readyState==='interactive'&&document.currentScript.src==='end.js'&&document.querySelector('#after')?'F':'X');document.getElementById('text').textContent=decodeURIComponent('%ED%95%9C%EA%B8%80')"),
+                    "/js/end.js"=>("application/javascript","document.title=log+(document.readyState==='interactive'&&document.currentScript.src===new URL('/js/end.js',location.href).href&&document.currentScript.getAttribute('src')==='end.js'&&document.querySelector('#after')?'F':'X');document.getElementById('text').textContent=decodeURIComponent('%ED%95%9C%EA%B8%80')"),
                     "/js/module.js"=>("text/javascript","document.title+=document.currentScript===null&&document.readyState==='interactive'?'M':'X'"),
                     "/js/async.js"=>("text/javascript","document.getElementById('text').style.color='red';"),
                     "/js/bad.js"=>("text/plain","log+='bad'"),
@@ -154,6 +154,8 @@ mod clone;
 mod cors;
 #[path = "scripts/dom.rs"]
 mod dom;
+#[path = "scripts/errors.rs"]
+mod errors;
 #[path = "scripts/events.rs"]
 mod events;
 #[path = "scripts/fetch.rs"]

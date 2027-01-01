@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,201개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,242개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -80,6 +80,8 @@
 | Blink module_tree_linker.cc의 FindFirstParseError | script/src/modules/graph.rs | 진입점별 깊이 우선 탐색, 구문 오류 객체 공유, 파일 요청 실패 우선 처리 |
 | V8 src/objects/source-text-module.cc의 FinishInstantiate, ResolveExport, ResolveExportUsingStarExports 및 src/common/message-template.h | script/src/modules/graph.rs | 의존 모듈부터 이름 확인, 별칭 추적, 순환 참조와 이름 누락 및 충돌 진단. V8의 셀은 모듈과 지역 이름 쌍으로 표현 |
 | Blink cross_origin_attribute.cc, html_script_element.idl, script_loader.cc, fetch_parameters.cc, module_script_loader.cc, module_tree_linker.cc, dynamic_module_resolver.cc, window.idl | src/network/script.rs, src/network/cors.rs, src/blink/loader.rs, src/script.rs, script/src/{main,modules,modules/graph,events/dom/mod,events/dom/scripts}.rs | 모듈별 자격 증명 모드, 문서 출처에 대한 CORS 검사, 상위 모듈 URL과 응답 정책 상속, crossOrigin·referrerPolicy 속성 및 window.origin |
+| V8 api.cc의 Message::IsSharedCrossOrigin과 isolate.cc의 ComputeLocation, Blink classic_script.cc와 v8_initializer.cc | script/boa_engine/src/{script,error/mod,vm/source_info/mod,builtins/eval/mod,builtins/function/mod}.rs, script/src/events/{dom/scripts,reporting}.rs | 컴파일한 코드의 출처 및 줄 오프셋 보존, 예외 발생 프레임의 위치와 오류 공개 여부 확인 |
+| Blink universal_global_scope.cc, v8_script_runner.cc, execution_context.cc, error_event.cc, error_event.idl, error_event_init.idl, js_event_handler.cc, scheduled_action.cc | script/src/events/{bindings,mod,payload,reporting}.rs, script/src/timers/mod.rs | reportError, ErrorEvent 생성, 창의 onerror에 인수 5개 전달, 중복 보고 방지, 문자열 타이머의 오류 처리 |
 | Blink classic_script.cc, script_fetch_options.cc, referrer_script_info.cc, error_event.cc | src/network/script.rs, src/blink/loader.rs, script/src/{modules,events/mod,events/dom/scripts}.rs, script/boa_engine/src/script.rs | 일반 스크립트의 CORS 모드, 리디렉션과 참조 정책, 오류에 표시할 최초 주소와 동적 import에 사용할 최종 주소 분리, 직접 실행 오류 정보 제한 |
 | Blink selector_query.cc의 SelectorQueryCache::Add | script/src/events/dom/mod.rs | DOM 순회 전에 선택자 목록의 빈 항목과 일부 잘못된 클래스 및 의사 선택자 구문을 검사 |
 | Blink module_script_fetcher.cc, document_module_script_fetcher.cc, module_script_loader.cc | src/network.rs, src/blink/loader.rs, src/script.rs, src/engine.rs | HTTP 성공 상태와 JS·JSON MIME 확인, UTF-8 디코딩, 요청 중 문서별 실행 일시 정지. 출처와 응답 검사는 Rust 호스트에서 시행 |
@@ -146,6 +148,9 @@ find script/tests/upstream/import-maps script/tests/upstream/url script/tests/up
      script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
      script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/html script/tests/upstream/xhr script/tests/upstream/fetch -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
+done
+find script/tests/upstream/errors -type f | while read -r file; do
+    cmp "$file" "$wpt/html/webappapis/${file#script/tests/upstream/errors/}" || exit 1
 done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
 for file in script/tests/upstream/script-element/*.html script/tests/upstream/script-element-network/*.html; do
@@ -260,6 +265,7 @@ done
 - 자체 통합 검사는 다른 포트의 JS·JSON 그래프, 자격 증명 모드 상속, 동적 삽입과 import, 탐색 쿠키 분리, 중복 응답 헤더와 무결성·MIME 불일치 차단을 확인합니다. 호스트는 검증한 응답에만 문서별 번호를 발급하고, 번호가 가리키는 상위 모듈에서 URL과 정책을 가져옵니다. 스크립트가 표시용 window.origin 값을 바꿔도 요청의 출처는 문서 URL에서 정합니다.
 - `compare-modules.sh`는 고정된 Blink에서 FindFirstParseError 함수를 추출합니다. 모듈 6개로 구성한 그래프 512개에 진입점 4개씩을 적용해 구문 오류가 없거나 두 오류 중 어느 것을 먼저 선택하는지 총 2,048건을 비교합니다. C++ 쪽에서는 URL을 정수로 나타내고 파일 요청은 모두 성공한 것으로 두며 오류 두 개를 미리 지정합니다. Rust 쪽은 import 문과 구문 오류가 있는 코드를 실제로 파싱합니다. 이 비교에는 V8의 모듈 연결 및 실행이 포함되지 않습니다.
 - 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 허용되지 않은 출처로의 리디렉션과 잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
+- `tests/scripts/errors.rs`는 WPT의 창 환경 25개 문서에서 50개 항목을 검사합니다. 48개는 통과하며 `compile-error-same-origin-with-hash.html`과 `runtime-error-same-origin-with-hash.html`의 각 1건은 Chromium의 예상 실패 파일과 대조합니다. 오류 파일명에 빈 URL 조각이 남지 않아 발생하는 차이입니다. 테스트 서버는 www1 하위 도메인을 localhost로 대체하고 any.js를 창에서 실행합니다. 추가 검사에서 같은 URL의 공개·비공개 스크립트가 만든 콜백과 중첩 호출, eval, Function, MutationObserver, requestAnimationFrame에서 예외 정보가 노출되는지 확인합니다.
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
@@ -306,7 +312,7 @@ MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽�
 
 Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기 이름을 얻기 위해 임시 스코프에서 한 번 더 파싱합니다. Rust에서 그래프를 검사한 뒤 Boa가 최종 연결과 실행을 담당합니다. 동일 모듈 안에서 오류가 여러 개일 때의 진단 순서, 모든 구문 오류 메시지 및 스택 추적의 일치는 검증하지 않았습니다.
 
-일반 스크립트의 교차 출처 no-cors 응답은 JavaScript MIME 유형을 요구합니다. Chromium의 ORB 전체 판정을 구현하지 않아 일부 파일을 더 엄격하게 거부합니다. 무결성 정보가 있는 요청은 불투명 응답이 될 목적지로 보내지 않습니다. 오류 정보 제한은 외부 일반 스크립트 파싱과 직접 실행에 적용하며 타이머와 이벤트 콜백의 예외 처리에는 아직 차이가 있습니다. CSS 선택자 문법 검사와 매칭도 일부만 지원합니다.
+일반 스크립트의 교차 출처 no-cors 응답은 JavaScript MIME 유형을 요구합니다. Chromium의 ORB 전체 판정을 구현하지 않아 일부 파일을 더 엄격하게 거부합니다. 무결성 정보가 있는 요청은 불투명 응답이 될 목적지로 보내지 않습니다. 오류 정보 제한은 파싱과 직접 실행 및 소스 위치가 보존된 콜백에 적용합니다. CSS 선택자 문법 검사와 매칭도 일부만 지원합니다.
 
 모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON 모듈은 Fetch와 같은 호스트 제한과 CORS 응답 검사를 적용합니다. 모듈 하나의 요청에 리디렉션을 최대 20회 허용하며 전체 요청의 제한 시간은 14초입니다. 리디렉션은 문서별 모듈 요청 횟수에 따로 더하지 않습니다. 교차 출처 모듈에는 탐색 쿠키를 전달하지 않습니다. 일반 스크립트도 같은 호스트 범위와 리디렉션 제한을 따릅니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, 모든 호스트에 대한 CORS와 쿠키 처리, CSP, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic, module, importmap에 참을 반환합니다.
 
@@ -314,9 +320,9 @@ import-maps에서 추가로 살펴본 `multiple-import-maps/already-resolved-dro
 
 import map의 integrity 항목은 리디렉션 전 요청 URL로 찾고 최종 응답의 바이트를 검증합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. FormData를 HTML 폼에서 초기화하는 기능과 multipart 전송은 지원하지 않습니다. 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
 
-오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 모듈 그래프 검사에서 발견한 구문 오류와 이름 연결 오류는 해당 소스 파일을 보고합니다. 여러 줄에 코드가 걸치거나 의존 모듈 실행 중에 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
+일반 스크립트의 실행 오류에는 Boa가 보존한 안쪽 JS 프레임의 소스 위치와 인라인 스크립트의 시작 줄을 사용합니다. 구문 오류에는 코드가 한 줄에만 있으면 파서의 줄 번호를 사용합니다. 위치를 모를 때는 0을 반환합니다. 여러 줄의 구문 오류, HTML 안에서 시작하는 첫 줄의 열 오프셋, 동적으로 생성한 함수, 의존 모듈 실행 오류와 Promise 거부 처리에는 차이가 남아 있습니다. 임의 객체의 오류 메시지를 만들 때 사용자 정의 getter와 toString을 호출하지 않습니다. V8과의 모든 메시지 문구 일치, 중첩 예외의 콘솔 전달과 다른 창으로 오류를 전달하는 동작은 검증하지 못했습니다.
 
-섀도 DOM, iframe, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOM API가 만드는 예외에는 Blink의 기본 메시지를 사용합니다. 잘못된 태그 이름과 이유 없는 중단에는 별도 메시지를 적용합니다. 다른 메서드의 상세 문구와 V8의 스택 형식은 아직 재현하지 않았습니다. 스택에는 최대 10개의 JS 프레임을 기록합니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
+섀도 DOM, iframe, 동적 대상 재지정, 일부 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOM API가 만드는 예외에는 Blink의 기본 메시지를 사용합니다. 잘못된 태그 이름과 이유 없는 중단에는 별도 메시지를 적용합니다. 다른 메서드의 상세 문구와 V8의 스택 형식은 아직 재현하지 않았습니다. 스택에는 최대 10개의 JS 프레임을 기록합니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
 
 공용 blink-media 모듈은 HTML 이미지 선택과 JS에 사용합니다. CSS 스타일시트의 미디어 조건은 별도 Stylo 구현이 처리합니다. 모든 CSS 단위와 사용자 정의 미디어, 복잡한 계산식의 직렬화 및 브라우저별 기능을 지원하지 않습니다. 현재 화면을 마우스 입력, 밝은 색상 테마, sRGB 및 채널당 8비트로 가정합니다. 실제 모니터 대신 문서 뷰포트를 기기 크기의 근사값으로 씁니다. 브라우저 자체의 시작 화면 테마는 웹 콘텐츠의 prefers-color-scheme에 연결되지 않습니다.
 

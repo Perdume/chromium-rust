@@ -271,6 +271,10 @@ impl Eval {
 
         let in_with = context.vm.frame().environments.has_object_environment();
 
+        let path = match context.vm.frame().code_block().path() {
+            path @ SourcePath::Script { muted: true, .. } => path.clone(),
+            _ => SourcePath::Eval,
+        };
         let source_text = SourceText::new(source);
         let spanned_source_text = SpannedSourceText::new_source_only(source_text);
 
@@ -285,8 +289,7 @@ impl Eval {
             context.interner_mut(),
             in_with,
             spanned_source_text,
-            // TODO: Could give more information from previous shadow stack.
-            SourcePath::Eval,
+            path,
         );
 
         // Increments the number of open environments to

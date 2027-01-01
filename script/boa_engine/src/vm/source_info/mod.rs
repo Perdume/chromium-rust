@@ -156,6 +156,15 @@ pub enum SourcePath {
     /// The source is from a file or module. This contains the [`Path`] of the
     /// module (e.g. the absolute file path).
     Path(Rc<Path>),
+    /// Host script metadata propagated to nested functions at compile time.
+    Script {
+        /// Resource name used in diagnostics.
+        path: Rc<Path>,
+        /// Zero-based offset of the first script line in the document.
+        line_offset: u32,
+        /// Whether this script's exceptions must be sanitized by the host.
+        muted: bool,
+    },
 }
 
 impl From<Option<PathBuf>> for SourcePath {
@@ -182,7 +191,9 @@ impl Display for SourcePath {
             SourcePath::None => f.write_str("unknown at "),
             SourcePath::Eval => f.write_str("eval at "),
             SourcePath::Json => f.write_str("json at "),
-            SourcePath::Path(path) => write!(f, "{}", path.display()),
+            SourcePath::Path(path) | SourcePath::Script { path, .. } => {
+                write!(f, "{}", path.display())
+            }
         }
     }
 }

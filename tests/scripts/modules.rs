@@ -135,6 +135,8 @@ pub(super) fn serve_listeners(
     let expected_exception = cors_exception
         || path.ends_with("/muted-errors.sub.html")
         || path == "/visible-errors"
+        || path.starts_with("/html/webappapis/")
+        || path == "/callback-errors"
         || path.starts_with("/module/") && path.contains("error-")
         || path == "/module/specifier-error.html"
         || path == "/import-maps/multiple-import-maps/with-errors.html"

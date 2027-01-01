@@ -364,6 +364,17 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         }
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
+        "src" if get(o, |n| n.name == "SCRIPT") => {
+            let Some(src) = attr(o, "src") else {
+                return Ok(js_string!().into());
+            };
+            owner(o)
+                .and_then(|doc| url::Url::parse(&scripts::base_uri(&doc, cx)).ok())
+                .and_then(|base| base.join(&src.to_std_string_lossy()).ok())
+                .map(|url| JsString::from(url.as_str()))
+                .unwrap_or(src)
+                .into()
+        }
         "src" | "language" | "charset" | "integrity" => attr(o, key).unwrap_or_default().into(),
         "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
         "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),

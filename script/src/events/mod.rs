@@ -8,9 +8,11 @@ mod exception;
 pub(crate) mod messaging;
 mod payload;
 mod reader;
+mod reporting;
 use bindings::handler;
 pub use bindings::install;
 pub use dom::{connect, document, elements};
+pub use reporting::{report, report_at, report_muted};
 #[cfg(test)]
 mod tests;
 use boa_engine::{
@@ -214,7 +216,7 @@ impl Class for Target {
                         .as_object()
                         .filter(|e| e.is::<Event>())
                         .ok_or_else(|| invalid("Expected Event"))?;
-                    Ok(dispatch(&obj, &obj, &event, false, None, c)?.into())
+                    Ok(dispatch(&obj, &obj, &event, false, c)?.into())
                 }),
             );
         Ok(())
@@ -228,7 +230,6 @@ fn invoke(
     object: &JsObject,
     phase: u8,
     capture: Option<bool>,
-    error_args: Option<&[JsValue]>,
     cx: &mut Context,
 ) {
     let name = {
@@ -239,6 +240,14 @@ fn invoke(
         e.phase = phase;
         e.current = Some(current.clone());
         e.name.clone()
+    };
+    // JSEventHandler::InvokeInternal uses the current target. A bubbling
+    // ErrorEvent can reach both a one-argument element handler and the
+    // five-argument Window handler in the same dispatch.
+    let error_args = if name == "error" && current == &cx.global_object() {
+        payload::error_args(object)
+    } else {
+        None
     };
     let data = storage(current, cx).unwrap();
     let ids: Vec<_> = data
@@ -275,7 +284,7 @@ fn invoke(
             .replace(object.clone());
         let result = if callback.is_callable() {
             let params = if attribute {
-                error_args.unwrap_or(&args)
+                error_args.as_deref().unwrap_or(&args)
             } else {
                 &args
             };
@@ -306,7 +315,6 @@ fn dispatch(
     target: &JsObject,
     object: &JsObject,
     trusted: bool,
-    error: Option<&[JsValue]>,
     cx: &mut Context,
 ) -> JsResult<bool> {
     let (bubbles, load) = {
@@ -342,17 +350,17 @@ fn dispatch(
     }
     if node {
         for item in path.iter().skip(1).rev() {
-            invoke(item, object, 1, Some(true), error, cx);
+            invoke(item, object, 1, Some(true), cx);
         }
-        invoke(receiver, object, 2, Some(true), error, cx);
-        invoke(receiver, object, 2, Some(false), error, cx);
+        invoke(receiver, object, 2, Some(true), cx);
+        invoke(receiver, object, 2, Some(false), cx);
         if bubbles {
             for item in path.iter().skip(1) {
-                invoke(item, object, 3, Some(false), error, cx);
+                invoke(item, object, 3, Some(false), cx);
             }
         }
     } else {
-        invoke(receiver, object, 2, None, error, cx);
+        invoke(receiver, object, 2, None, cx);
     }
     let mut e = object.downcast_mut::<Event>().unwrap();
     e.current = None;
@@ -370,12 +378,8 @@ pub fn emit(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context
         "DOMContentLoaded" | "visibilitychange" | "webkitvisibilitychange"
     );
     let object = Event::from_data(e, cx)?;
-    dispatch(receiver, target, &object, true, None, cx)?;
+    dispatch(receiver, target, &object, true, cx)?;
     Ok(())
-}
-
-pub fn report(error: JsError, cx: &mut Context) {
-    report_at(error, "", 0, cx)
 }
 
 // Boa does not always expose a source position. Use the parser's line
@@ -394,66 +398,13 @@ pub fn source_line(source: &str, first: u32) -> u32 {
     }
 }
 
-pub fn report_at(error: JsError, file: &str, line: u32, cx: &mut Context) {
-    eprintln!("script: {error}");
-    report_error(Some(error), file, line, cx);
-}
-
-pub fn report_muted(cx: &mut Context) {
-    report_error(None, "", 0, cx);
-}
-
-fn report_error(error: Option<JsError>, file: &str, line: u32, cx: &mut Context) {
-    let Some(state) = cx.host_defined_mut().get_mut::<State>() else {
-        return;
-    };
-    if state.reporting {
-        return;
-    }
-    state.reporting = true;
-    let result = (|| -> JsResult<()> {
-        // Never invoke a value's toString when the script has muted errors.
-        let (error, message) = if let Some(e) = error {
-            let error = e.into_opaque(cx)?;
-            let message = error
-                .to_string(cx)
-                .unwrap_or(js_string!("Uncaught exception"));
-            (error, message)
-        } else {
-            (JsValue::null(), js_string!("Script error."))
-        };
-        let window = cx.global_object();
-        let mut e = Event::new(js_string!("error"), cx);
-        e.cancelable = true;
-        let object = Event::from_data(e, cx)?;
-        object.create_data_property_or_throw(js_string!("error"), error.clone(), cx)?;
-        object.create_data_property_or_throw(js_string!("message"), message.clone(), cx)?;
-        object.create_data_property_or_throw(js_string!("filename"), JsString::from(file), cx)?;
-        object.create_data_property_or_throw(js_string!("lineno"), line, cx)?;
-        object.create_data_property_or_throw(js_string!("colno"), 0, cx)?;
-        let args = [
-            message.into(),
-            JsString::from(file).into(),
-            line.into(),
-            0.into(),
-            error,
-        ];
-        dispatch(&window, &window, &object, true, Some(&args), cx)?;
-        Ok(())
-    })();
-    cx.host_defined_mut().get_mut::<State>().unwrap().reporting = false;
-    if let Err(e) = result {
-        eprintln!("error event: {e}");
-    }
-}
-
 pub fn click(node: &JsObject, trusted: bool, cx: &mut Context) -> JsResult<bool> {
     let mut e = Event::new(js_string!("click"), cx);
     e.bubbles = true;
     e.cancelable = true;
     e.composed = true;
     let object = Event::from_data(e, cx)?;
-    dispatch(node, node, &object, trusted, None, cx)
+    dispatch(node, node, &object, trusted, cx)
 }
 
 pub fn listens(obj: &JsObject, cx: &Context) -> bool {

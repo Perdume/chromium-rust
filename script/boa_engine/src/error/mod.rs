@@ -395,6 +395,19 @@ impl EngineError {
 }
 
 impl JsError {
+    /// Return the innermost JavaScript position captured before unwinding.
+    /// Native frames are transparent. This does not read user properties.
+    #[must_use]
+    pub fn source_position(&self) -> Option<(crate::vm::SourcePath, Option<boa_ast::Position>)> {
+        self.backtrace.as_ref()?.iter().rev().find_map(|entry| {
+            let ShadowEntry::Bytecode { pc, source_info } = entry else {
+                return None;
+            };
+            let map = source_info.map();
+            Some((map.path().clone(), map.find(*pc)))
+        })
+    }
+
     /// Creates a new `JsError` from a native error `err`.
     ///
     /// # Examples

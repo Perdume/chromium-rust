@@ -656,7 +656,12 @@ impl BuiltInFunctionObject {
         let in_with = context.vm.frame().environments.has_object_environment();
         let spanned_source_text = SpannedSourceText::new_empty();
 
+        let path = match context.vm.frame().code_block().path() {
+            path @ crate::vm::SourcePath::Script { muted: true, .. } => path.clone(),
+            _ => crate::vm::SourcePath::None,
+        };
         let code = FunctionCompiler::new(spanned_source_text)
+            .source_path(path)
             .name(js_string!("anonymous"))
             .generator(generator)
             .r#async(r#async)

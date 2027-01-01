@@ -79,6 +79,11 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
     exception::install(cx)?;
     messaging::install(cx)?;
     payload::install(cx)?;
+    cx.register_global_builtin_callable(
+        js_string!("reportError"),
+        1,
+        NativeFunction::from_fn_ptr(reporting::report_value),
+    )?;
     reader::install(cx)?;
     let base = cx.get_global_class::<Target>().unwrap().prototype();
     let host = JsObject::with_object_proto(cx.intrinsics());
