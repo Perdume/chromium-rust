@@ -1,5 +1,6 @@
 use crate::Realm;
 use boa_engine::Source;
+use boa_engine::class::Class;
 use serde_json::json;
 
 fn verify(source: &str) {
@@ -125,9 +126,7 @@ fn nested_events_restore_window_event_and_report_errors() {
 #[ignore = "requires pinned Blink traversal from upstream/compare-events.sh"]
 fn compare_event_paths() {
     use super::{Target, dispatch, event::Event, listen};
-    use boa_engine::{
-        JsValue, NativeFunction, class::Class, js_string, object::FunctionObjectBuilder,
-    };
+    use boa_engine::{JsValue, NativeFunction, js_string, object::FunctionObjectBuilder};
     #[derive(Default)]
     struct Log {
         entries: Vec<usize>,
@@ -139,10 +138,9 @@ fn compare_event_paths() {
     cx.insert_data(Log::default());
     let mut targets = vec![cx.global_object()];
     for _ in 0..16 {
-        let node = Target::from_data(Target::default(), &mut cx).unwrap();
+        let node = super::dom::element("div", None, &mut cx);
         {
             let mut t = node.downcast_mut::<Target>().unwrap();
-            t.node = true;
             t.parent = targets.last().cloned();
         }
         targets.push(node);
@@ -201,4 +199,62 @@ fn compare_event_paths() {
         );
     }
     println!("Blink matched 2496 event dispatch sequences");
+}
+
+#[test]
+fn detached_subtrees_keep_identity_but_update_queries_and_collections() {
+    verify(
+        r#"
+        const box = document.body;
+        const p = document.createElement("div");
+        const a = document.createElement("a");
+        const b = document.createElement("a");
+        a.id=b.id="same";
+        const live = box.getElementsByTagName("a");
+        const kids = p.children;
+        const text=new Text("middle");
+        box.append(p);
+        p.append(a,text,b);
+        const frozen = box.querySelectorAll("a");
+        check(frozen instanceof NodeList && live instanceof HTMLCollection);
+        check(document.getElementById("same")===a && live.length===2);
+        p.insertBefore(b,a);
+        check(document.getElementById("same")===b && kids[0]===b && frozen[0]===a);
+        check(text.nodeValue==="middle" && p.textContent==="middle");
+        let hit=0;
+        a.addEventListener("ping",()=>hit++);
+        p.remove();
+        check(!a.isConnected && p.contains(a) && !document.contains(a));
+        check(live.length===0 && kids.length===2 && frozen.length===2);
+        const copy=p.cloneNode(true);
+        box.append(copy,p);
+        copy.lastElementChild.dispatchEvent(new Event("ping"));
+        a.dispatchEvent(new Event("ping"));
+        check(hit===1 && live.length===4);
+        check(a.ownerDocument===document && a.getRootNode()===document);
+        p.textContent="end";
+        check(!a.parentNode && !text.parentNode && text.data==="middle");
+        check(live.length===2 && kids.length===0 && p.textContent==="end");
+    "#,
+    );
+}
+
+#[test]
+fn failed_insertion_preserves_fragment_order_and_parents() {
+    verify(
+        r#"
+        const a=document.createElement('a'), b=document.createElement('b');
+        const f=new DocumentFragment();
+        f.append(a, b);
+        a.append("keep");
+        try { a.insertBefore(f, b); check(false); }
+        catch(e){ check(e.name==="HierarchyRequestError" && e.code===3); }
+        check(a.parentNode===f && b.parentNode===f && a.nextSibling===b);
+        try { document.body.insertBefore(f, b); check(false); }
+        catch(e){ check(e.name==="NotFoundError" && e.code===8); }
+        check(f.firstChild===a && f.lastChild===b && f.textContent==="keep");
+        document.body.append(f);
+        check(f.childNodes.length===0 && document.body.firstChild===a);
+    "#,
+    );
 }

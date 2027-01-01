@@ -69,6 +69,7 @@ pub struct Page {
     pub images: Images,
     pub title: String,
     pub internal: bool,
+    pub doctype: Option<String>,
     pub scripts: crate::script::Mode,
     pub worker: Option<crate::script::Worker>,
     queue: crate::blink::loader::Queue,
@@ -94,11 +95,12 @@ impl Page {
             ..Default::default()
         };
         let mut doc = BaseDocument::new(cfg);
-        if internal {
+        let doctype = if internal {
             blitz_html::DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), source);
+            None
         } else {
-            tree::parse(&mut doc, source, scripts != crate::script::Mode::Disabled);
-        }
+            tree::parse(&mut doc, source, scripts != crate::script::Mode::Disabled)
+        };
         let mut images = Images::new(net.clone());
         images.update(&mut doc);
         let title = doc
@@ -111,6 +113,7 @@ impl Page {
             images,
             title,
             internal,
+            doctype,
             scripts,
             worker: None,
             queue: Default::default(),
@@ -271,15 +274,6 @@ impl Page {
         });
         None
     }
-    pub fn replace_text(&mut self, id: NodeId, value: &str) {
-        if self.doc.get_node(id).is_none() {
-            return;
-        }
-        let mut dom = self.doc.mutate();
-        dom.remove_and_drop_all_children(id);
-        let text = dom.create_text_node(value);
-        dom.append_children(id, &[text]);
-    }
     pub fn click(&mut self, x: f32, y: f32) -> Option<String> {
         self.doc.clear_focus();
         let scale = self.doc.viewport().scale();
@@ -351,6 +345,61 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_subtree_keeps_handlers_and_moves_pixels_between_parents() {
+        let html = r#"<!doctype html><style>
+          body{margin:0}section{height:60px}button{display:block;width:120px;height:50px;border:0}
+          #left button{background:red}#right .moved{background:blue}
+          </style><section id="left">old</section><section id="right"></section>
+          <script>
+          const a=document.getElementById("left"), b=document.getElementById("right");
+          const part=new DocumentFragment(), btn=document.createElement("button");
+          btn.id="go";
+          btn.append("go",document.createComment("skip"),"!");
+          part.append(btn);
+          a.replaceChildren(part);
+          let log=[];
+          btn.onclick=()=>{
+            log.push(btn.parentElement.id);
+            if(btn.parentElement===a){
+              btn.className="moved";
+              b.prepend(btn);
+            }else{
+              btn.remove();
+              b.textContent="done";
+            }
+          };
+          for(const p of [a,b])p.onclick=e=>{
+            if(e.target===btn && e.isTrusted)log.push(p.id);
+            document.title=log.join("/");
+          };
+          document.title=[a.textContent,part.childNodes.length,btn.isConnected].join("/");
+          </script>"#;
+        let mut page = Page::parse(
+            html,
+            "https://example.test/",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(300, 180, 1., Default::default()),
+        );
+        let pixel = |page: &mut Page, y: usize| {
+            let buf = page.render(300, 180, 1.);
+            let offset = (y * 300 + 10) * 4;
+            buf[offset..offset + 3].to_vec()
+        };
+        assert_eq!(page.title, "go!/0/true");
+        assert_eq!(pixel(&mut page, 10), [255, 0, 0]);
+        page.click(10., 10.);
+        assert_eq!(page.title, "left/left");
+        assert_eq!(pixel(&mut page, 70), [0, 0, 255]);
+        assert_ne!(pixel(&mut page, 10), [255, 0, 0]);
+        page.click(10., 70.);
+        assert_eq!(page.title, "left/left/right/right");
+        assert_ne!(pixel(&mut page, 70), [0, 0, 255]);
+        assert_eq!(page.text().trim(), "done");
+    }
 
     #[test]
     fn hit_testing_dispatches_once_and_only_canceled_clicks_block_links() {

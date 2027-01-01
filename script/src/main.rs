@@ -1,63 +1,17 @@
 mod events;
+use events::{emit as dispatch, report as report_exception};
 mod media;
 mod numbers;
 mod timers;
 mod uri;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
-    Context, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
-    object::{JsObject, builtins::JsArray},
+    Context, JsResult, JsString, JsValue, Source, js_string,
+    object::JsObject,
     property::{Attribute, PropertyDescriptor},
 };
 use serde_json::{Value, json};
 use std::io::{self, BufRead};
-
-fn lookup(this: &JsValue, args: &[JsValue], cx: &mut Context, by_id: bool) -> JsResult<JsValue> {
-    let Some(doc) = this.as_object() else {
-        return Ok(JsValue::null());
-    };
-    let Some(arg) = args.first() else {
-        return Ok(JsValue::null());
-    };
-    let key = arg.to_string(cx)?.to_std_string_escaped();
-    let selector = if by_id { format!("#{key}") } else { key };
-    let map = doc.get(js_string!("_selectors"), cx)?.to_object(cx)?;
-    let idx = map.get(JsString::from(selector), cx)?;
-    let Some(n) = idx.as_number() else {
-        return Ok(JsValue::null());
-    };
-    doc.get(js_string!("_nodes"), cx)?
-        .to_object(cx)?
-        .get(n as u32, cx)
-}
-
-// The worker currently mirrors a bounded, static list of elements.
-fn by_tag(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
-    let name = args
-        .first()
-        .ok_or_else(|| boa_engine::JsNativeError::typ().with_message("Missing tag name"))?
-        .to_string(cx)?
-        .to_std_string_escaped()
-        .to_ascii_uppercase();
-    let all = name == "*";
-    let key = JsString::from(name);
-    let nodes = JsArray::from_object(
-        this.to_object(cx)?
-            .get(js_string!("_nodes"), cx)?
-            .to_object(cx)?,
-    )?;
-    let result = JsArray::new(cx)?;
-    for i in 0..nodes.length(cx)?.min(2048) {
-        if let Some(node) = nodes.get(i as u32, cx)?.as_object()
-            && (all || node.get(js_string!("tagName"), cx)?.as_string().as_ref() == Some(&key))
-        {
-            result.push(node, cx)?;
-        }
-    }
-    Ok(result.into())
-}
-
-use events::{emit as dispatch, report as report_exception};
 
 // Keep lexical bindings, element identity and callbacks alive for this document only.
 struct Realm {
@@ -76,19 +30,12 @@ impl Realm {
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
         cx.runtime_limits_mut().set_recursion_limit(96);
         let elements = events::elements(data, &mut cx)?;
-        let nodes = JsArray::from_iter(elements.iter().cloned().map(JsValue::from), &mut cx);
-        let selectors = JsValue::from_json(&data["selectors"], &mut cx)?;
         let title = JsString::from(data["title"].as_str().unwrap_or_default());
         let timeline = timers::frames::timeline(&mut cx);
         let visible = data["visible"] != false;
         timers::frames::set_visible(&mut cx, visible);
         let doc = events::document(&mut cx)
             .property(js_string!("timeline"), timeline, Attribute::ENUMERABLE)
-            .function(
-                NativeFunction::from_fn_ptr(by_tag),
-                js_string!("getElementsByTagName"),
-                1,
-            )
             .property(js_string!("hidden"), !visible, Attribute::CONFIGURABLE)
             .property(
                 js_string!("visibilityState"),
@@ -100,18 +47,6 @@ impl Realm {
                 Attribute::CONFIGURABLE,
             )
             .property(js_string!("title"), title, Attribute::all())
-            .property(js_string!("_nodes"), nodes.clone(), Attribute::empty())
-            .property(js_string!("_selectors"), selectors, Attribute::empty())
-            .function(
-                NativeFunction::from_fn_ptr(|t, a, c| lookup(t, a, c, true)),
-                js_string!("getElementById"),
-                1,
-            )
-            .function(
-                NativeFunction::from_fn_ptr(|t, a, c| lookup(t, a, c, false)),
-                js_string!("querySelector"),
-                1,
-            )
             .build();
         events::connect(data, &elements, &doc, &mut cx)?;
         doc.define_property_or_throw(
@@ -260,18 +195,12 @@ impl Realm {
             .get(js_string!("title"), cx)?
             .to_string(cx)?
             .to_std_string_escaped();
-        let mut nodes = Vec::new();
+        let nodes = events::dom::snapshot(&self.doc, &mut self.nodes, cx)?;
         let mut clicks = Vec::new();
         for (idx, node) in self.nodes.iter().enumerate() {
             if events::listens(node, cx) {
                 clicks.push(idx);
             }
-            let mut item = json!({});
-            for key in ["textContent", "innerText", "style"] {
-                let v = node.get(JsString::from(key), cx)?;
-                item[key] = v.to_json(cx)?.unwrap_or(Value::Null);
-            }
-            nodes.push(item);
         }
         let global_click =
             events::listens(&self.doc, cx) || events::listens(&cx.global_object(), cx);
@@ -335,27 +264,27 @@ mod tests {
     #[test]
     fn reads_and_updates_an_element() {
         let result=evaluate(json!({
-            "selectors":{"#answer":0}, "nodes":[{"textContent":"hello","style":{}}],
+            "selectors":{"#answer":0}, "nodes":[{"id":"answer","textContent":"hello","style":{}}],
             "scripts":["document.title = document.getElementById('answer').textContent.toUpperCase()",
                        "document.querySelector('#answer').textContent = String(6 * 7)"]
         })).unwrap();
         assert_eq!(result["title"], "HELLO");
-        assert_eq!(result["nodes"][0]["textContent"], "42");
+        assert_eq!(result["nodes"][0]["children"][0], "42");
     }
     #[test]
     fn click_preserves_bindings_and_element_identity() {
-        let input = json!({"selectors":{"#btn":0}, "nodes":[{"textContent":"0","style":{}}],
+        let input = json!({"selectors":{"#btn":0}, "nodes":[{"id":"btn","textContent":"0","style":{}}],
             "onclick":["document.title = this.textContent"],
             "scripts":["let n = 11; const btn = document.querySelector('#btn'); btn.addEventListener('click', e => { if (e.target === btn) btn.textContent = String(++n) })"]});
         let mut page = Realm::new(&input).unwrap();
         page.execute(&input).unwrap();
         assert_eq!(page.snapshot().unwrap()["clicks"], json!([0]));
         page.click(0).unwrap();
-        assert_eq!(page.snapshot().unwrap()["nodes"][0]["textContent"], "12");
+        assert_eq!(page.snapshot().unwrap()["nodes"][0]["children"][0], "12");
         page.click(0).unwrap();
         let result = page.snapshot().unwrap();
         assert_eq!(result["title"], "12");
-        assert_eq!(result["nodes"][0]["textContent"], "13");
+        assert_eq!(result["nodes"][0]["children"][0], "13");
     }
     #[test]
     fn click_can_restart_timer_after_an_initial_run() {
@@ -368,10 +297,10 @@ mod tests {
             page.click(0).unwrap();
             let snapshot = page.snapshot().unwrap();
             assert_eq!(snapshot["nextWakeUs"], 10_000);
-            assert_eq!(snapshot["nodes"][0]["textContent"], (i - 1).to_string());
+            assert_eq!(snapshot["nodes"][0]["children"][0], (i - 1).to_string());
             timers::pump(&mut page.cx, i * 10).unwrap();
             assert_eq!(
-                page.snapshot().unwrap()["nodes"][0]["textContent"],
+                page.snapshot().unwrap()["nodes"][0]["children"][0],
                 i.to_string()
             );
         }

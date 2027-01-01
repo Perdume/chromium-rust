@@ -1,7 +1,8 @@
+mod tree;
 use crate::engine::Page;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     process::{Child, ChildStdout, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -95,7 +96,6 @@ impl Worker {
     }
 
     fn start(page: &Page, scripts: Vec<Value>) -> Result<(Self, Value)> {
-        let mut selectors = serde_json::Map::new();
         let mut elements = Vec::new();
         let mut ids = Vec::new();
         let mut indices = std::collections::HashMap::new();
@@ -116,34 +116,20 @@ impl Worker {
                 continue;
             };
             let tag = el.name.local.to_string();
-            if matches!(tag.as_str(), "script" | "style" | "link" | "head") {
+            if matches!(tag.as_str(), "script" | "style" | "link") {
                 continue;
             }
             let idx = ids.len();
-            let key = el.attr(web_atoms::LocalName::from("id")).unwrap_or("");
-            selectors.entry(&tag).or_insert(json!(idx));
-            if !key.is_empty() {
-                selectors.insert(format!("#{key}"), json!(idx));
+            let mut attrs = serde_json::Map::new();
+            for a in el.attrs.iter() {
+                let key: &str = a.name.local.as_ref();
+                let Some(left) = remaining.checked_sub(key.len() + a.value.len()) else {
+                    continue;
+                };
+                remaining = left;
+                attrs.insert(key.into(), json!(a.value));
             }
-            for class in el
-                .attr(web_atoms::LocalName::from("class"))
-                .unwrap_or("")
-                .split_whitespace()
-            {
-                selectors.entry(format!(".{class}")).or_insert(json!(idx));
-            }
-            // Keep the html ancestor without duplicating the full document
-            // (including all script and style sources) in the IPC budget.
-            let text = if tag == "html" {
-                String::new()
-            } else {
-                node.text_content()
-            };
-            let Some(left) = remaining.checked_sub(text.len()) else {
-                break;
-            };
-            remaining = left;
-            let mut item = json!({"id":key,"tagName":tag.to_ascii_uppercase(),"textContent":text,"innerText":text,"style":{}});
+            let mut item = json!({"attrs":attrs,"tagName":tag.to_ascii_uppercase(),"style":{}});
             if el.is_html_img() {
                 for name in ["srcset", "sizes"] {
                     let value = el.attr(web_atoms::LocalName::from(name)).unwrap_or("");
@@ -173,6 +159,33 @@ impl Worker {
             elements.push(item);
             ids.push(id);
         }
+        for (i, &id) in ids.iter().enumerate() {
+            let mut list = Vec::new();
+            for &child in &page.doc.get_node(id).unwrap().children {
+                if let Some(slot) = indices.get(&child) {
+                    list.push(json!(slot));
+                    continue;
+                }
+                let Some(n) = page.doc.get_node(child) else {
+                    continue;
+                };
+                let (text, comment): (&str, bool) = match &n.data {
+                    blitz_dom::NodeData::Text(data) => (&data.content, false),
+                    blitz_dom::NodeData::Comment { contents } => (contents, true),
+                    _ => continue,
+                };
+                let Some(left) = remaining.checked_sub(text.len()) else {
+                    continue;
+                };
+                remaining = left;
+                list.push(if comment {
+                    json!({"comment":text})
+                } else {
+                    json!(text)
+                });
+            }
+            elements[i]["children"] = Value::Array(list);
+        }
         #[cfg(test)]
         let worker = support::worker();
         #[cfg(not(test))]
@@ -183,7 +196,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
-        let input = json!({"virtualTime":page.scripts == Mode::Virtual,"scripts":scripts,"selectors":selectors,"nodes":elements,"parents":parents,"onclick":onclick,"title":page.title});
+        let input = json!({"virtualTime":page.scripts == Mode::Virtual,"scripts":scripts,"doctype":page.doctype,"nodes":elements,"parents":parents,"onclick":onclick,"title":page.title});
         Ok((
             Self {
                 wake_at: None,
@@ -222,7 +235,15 @@ impl Worker {
         stdin.write_all(&serde_json::to_vec(&request)?)?;
         stdin.write_all(b"\n")?;
         let mut line = String::new();
-        if self.reader.read_line(&mut line)? == 0 {
+        // Never parse a truncated frame or allow an unbounded line allocation.
+        if self
+            .reader
+            .by_ref()
+            .take(16 * 1024 * 1024)
+            .read_line(&mut line)?
+            == 0
+            || !line.ends_with('\n')
+        {
             return Err("script execution stopped".into());
         }
         let received = Instant::now();
@@ -230,7 +251,7 @@ impl Worker {
         self.wake_at = data["nextWakeUs"]
             .as_u64()
             .and_then(|us| received.checked_add(Duration::from_micros(us)));
-        let mut changed = false;
+        let mut changed = tree::apply(page, &mut self.ids, &self.previous, &data["nodes"])?;
         self.global_click = data["globalClick"] == true;
         self.click_allowed = data["clickAllowed"] == true;
         self.clicks = data["clicks"]
@@ -241,27 +262,13 @@ impl Worker {
             .collect();
         if let Some(title) = data["title"].as_str() {
             let new_title: String = crate::blink::title(title).chars().take(512).collect();
-            changed = new_title != page.title;
+            changed |= new_title != page.title;
             page.title = new_title;
         }
         for (i, id) in self.ids.iter().copied().enumerate() {
             let result = &data["nodes"][i];
             if result.is_null() || page.doc.get_node(id).is_none() {
                 continue;
-            }
-            for property in ["textContent", "innerText"] {
-                if result[property] != self.previous[i][property] {
-                    let value = &result[property];
-                    let text = match value {
-                        Value::Number(n) if n.is_f64() => n.as_f64().unwrap().to_string(),
-                        Value::String(s) => s.clone(),
-                        Value::Null => String::new(),
-                        _ => value.to_string(),
-                    };
-                    changed = true;
-                    page.replace_text(id, &text);
-                    break;
-                }
             }
             if result["style"] != self.previous[i]["style"]
                 && let Some(style) = result["style"].as_object()

@@ -2,9 +2,11 @@
 // event_dispatcher,event_path}.cc. See upstream/NOTICES and LGPL-2.1.
 mod abort;
 mod bindings;
+pub mod dom;
 mod event;
 use bindings::handler;
-pub use bindings::{connect, document, elements, install};
+pub use bindings::install;
+pub use dom::{connect, document, elements};
 #[cfg(test)]
 mod tests;
 use boa_engine::{
@@ -33,7 +35,7 @@ fn nullable(obj: Option<JsObject>) -> JsValue {
 struct State {
     window_data: JsObject,
     trusted: JsFunction,
-    element_proto: JsObject,
+    prototypes: dom::Prototypes,
     exception_proto: JsObject,
     active: Option<JsObject>,
     reporting: bool,
@@ -41,7 +43,7 @@ struct State {
 
 #[derive(Trace, Finalize, JsData, Default)]
 struct Target {
-    node: bool,
+    dom: Option<dom::Node>,
     parent: Option<JsObject>,
     serial: u64,
     listeners: Vec<Listener>,
@@ -308,7 +310,7 @@ fn dispatch(
     let mut path = vec![receiver.clone()];
     let node = receiver
         .downcast_ref::<Target>()
-        .is_some_and(|data| data.node);
+        .is_some_and(|data| data.dom.is_some());
     if node {
         while let Some(parent) = path
             .last()

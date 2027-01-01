@@ -1,0 +1,711 @@
+// Blink core/dom/{node,container_node,document_fragment,character_data}.cc.
+// See upstream/NOTICES. JS wrappers and dispatch share a single parent edge.
+mod bridge;
+mod edit;
+mod lists;
+use super::*;
+use boa_engine::object::ConstructorBuilder;
+pub use bridge::{connect, elements, snapshot};
+
+#[derive(Trace, Finalize)]
+pub(in crate::events) struct Node {
+    kind: u8,
+    name: JsString,
+    text: JsString,
+    attrs: Vec<(String, JsString)>,
+    children: Vec<JsObject>,
+    lists: [Option<JsObject>; 2],
+    owner: Option<JsObject>,
+}
+
+pub(super) struct Prototypes {
+    node: JsObject,
+    node_list: JsObject,
+    html_collection: JsObject,
+    pub(super) element: JsObject,
+    fragment: JsObject,
+    text: JsObject,
+    comment: JsObject,
+    doc: JsObject,
+}
+
+fn get<R>(o: &JsObject, f: impl FnOnce(&Node) -> R) -> R {
+    let t = o.downcast_ref::<Target>().unwrap();
+    f(t.dom.as_ref().unwrap())
+}
+fn update<R>(o: &JsObject, f: impl FnOnce(&mut Node) -> R) -> R {
+    let mut t = o.downcast_mut::<Target>().unwrap();
+    f(t.dom.as_mut().unwrap())
+}
+fn node(v: &JsValue) -> JsResult<JsObject> {
+    v.as_object()
+        .filter(|o| o.downcast_ref::<Target>().is_some_and(|t| t.dom.is_some()))
+        .ok_or_else(|| invalid("Expected Node"))
+}
+fn kind(o: &JsObject) -> u8 {
+    get(o, |n| n.kind)
+}
+fn parent(o: &JsObject) -> Option<JsObject> {
+    if kind(o) == 9 {
+        None
+    } else {
+        o.downcast_ref::<Target>().unwrap().parent.clone()
+    }
+}
+fn children(o: &JsObject) -> Vec<JsObject> {
+    get(o, |n| n.children.clone())
+}
+fn owner(o: &JsObject) -> Option<JsObject> {
+    if kind(o) == 9 {
+        Some(o.clone())
+    } else {
+        get(o, |n| n.owner.clone())
+    }
+}
+fn root(o: &JsObject) -> JsObject {
+    let mut r = o.clone();
+    while let Some(p) = parent(&r) {
+        r = p
+    }
+    r
+}
+fn contains(o: &JsObject, other: &JsObject) -> bool {
+    let mut p = Some(other.clone());
+    while let Some(cur) = p {
+        if cur == *o {
+            return true;
+        }
+        p = parent(&cur);
+    }
+    false
+}
+fn descendants(o: &JsObject) -> impl Iterator<Item = JsObject> {
+    let mut stack = children(o);
+    stack.reverse();
+    std::iter::from_fn(move || {
+        let cur = stack.pop()?;
+        get(&cur, |n| stack.extend(n.children.iter().rev().cloned()));
+        Some(cur)
+    })
+}
+fn attr(o: &JsObject, key: &str) -> Option<JsString> {
+    get(o, |n| {
+        n.attrs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    })
+}
+fn set_attr(o: &JsObject, key: String, value: Option<JsString>) {
+    update(o, |n| {
+        if let Some(value) = value {
+            if let Some((_, v)) = n.attrs.iter_mut().find(|(k, _)| k == &key) {
+                *v = value
+            } else {
+                n.attrs.push((key, value))
+            }
+        } else {
+            n.attrs.retain(|(k, _)| k != &key)
+        }
+    })
+}
+
+fn target(
+    kind: u8,
+    name: &str,
+    text: JsString,
+    owner: Option<JsObject>,
+    parent: Option<JsObject>,
+) -> Target {
+    Target {
+        dom: Some(Node {
+            kind,
+            name: JsString::from(name),
+            text,
+            attrs: vec![],
+            children: vec![],
+            lists: [None, None],
+            owner,
+        }),
+        parent,
+        serial: 0,
+        listeners: vec![],
+        clicking: false,
+    }
+}
+fn make(
+    kind: u8,
+    name: &str,
+    text: JsString,
+    owner: Option<JsObject>,
+    cx: &mut Context,
+) -> JsObject {
+    let p = &cx.get_data::<State>().unwrap().prototypes;
+    let proto = match kind {
+        1 => &p.element,
+        3 => &p.text,
+        8 => &p.comment,
+        11 => &p.fragment,
+        _ => &p.node,
+    }
+    .clone();
+    let mut builder = ObjectInitializer::with_native_data_and_proto(
+        target(kind, name, text, owner, None),
+        proto,
+        cx,
+    );
+    if kind == 1 {
+        let o = builder.build();
+        let style = JsObject::with_object_proto(cx.intrinsics());
+        o.create_data_property_or_throw(js_string!("style"), style, cx)
+            .expect("new element");
+        return o;
+    }
+    builder.build()
+}
+fn chars(kind: u8, text: JsString, owner: Option<JsObject>, cx: &mut Context) -> JsObject {
+    make(
+        kind,
+        match kind {
+            3 => "#text",
+            8 => "#comment",
+            _ => "#document-fragment",
+        },
+        text,
+        owner,
+        cx,
+    )
+}
+pub(super) fn element(tag: &str, owner: Option<JsObject>, cx: &mut Context) -> JsObject {
+    make(1, &tag.to_ascii_uppercase(), JsString::default(), owner, cx)
+}
+fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
+    let (name, text, attrs) = get(o, |n| {
+        (
+            n.name.to_std_string_lossy(),
+            n.text.clone(),
+            n.attrs.clone(),
+        )
+    });
+    let new = make(kind(o), &name, text, owner(o), cx);
+    update(&new, |n| n.attrs = attrs);
+    new
+}
+fn copy_node(o: &JsObject, deep: bool, cx: &mut Context) -> JsResult<JsValue> {
+    if kind(o) == 9 {
+        return Err(event::exception("NotSupportedError", 9, cx)?);
+    }
+    let result = shallow(o, cx);
+    if deep {
+        let mut stack = vec![(o.clone(), result.clone())];
+        while let Some((from, to)) = stack.pop() {
+            for child in children(&from) {
+                let new = shallow(&child, cx);
+                edit::link(&to, &new);
+                stack.push((child, new));
+            }
+        }
+    }
+    Ok(result.into())
+}
+
+pub fn document(cx: &mut Context) -> ObjectInitializer<'_> {
+    let data = target(
+        9,
+        "#document",
+        JsString::default(),
+        None,
+        Some(cx.global_object()),
+    );
+    let proto = cx.get_data::<State>().unwrap().prototypes.doc.clone();
+    let mut builder = ObjectInitializer::with_native_data_and_proto(data, proto, cx);
+    builder.function(
+        NativeFunction::from_fn_ptr(event::create),
+        js_string!("createEvent"),
+        1,
+    );
+    builder
+}
+fn secondary_document(title: Option<JsString>, cx: &mut Context) -> JsResult<JsObject> {
+    let doc = document(cx).build();
+    doc.downcast_mut::<Target>().unwrap().parent = None;
+    let create = |tag: &str, cx: &mut Context| element(tag, Some(doc.clone()), cx);
+    let html = create("html", cx);
+    let head = create("head", cx);
+    edit::link(
+        &doc,
+        &make(10, "html", JsString::default(), Some(doc.clone()), cx),
+    );
+    edit::link(&doc, &html);
+    edit::link(&html, &head);
+    edit::link(&html, &create("body", cx));
+    if let Some(title) = title {
+        let t = create("title", cx);
+        edit::link(&head, &t);
+        edit::link(&t, &chars(3, title.clone(), Some(doc.clone()), cx));
+        doc.create_data_property_or_throw(js_string!("title"), title, cx)?;
+    }
+    Ok(doc)
+}
+fn sibling(o: &JsObject, forward: bool, elements: bool) -> Option<JsObject> {
+    let mut list = children(&parent(o)?);
+    if !forward {
+        list.reverse()
+    }
+    let mut iter = list.into_iter();
+    iter.find(|v| v == o)?;
+    iter.find(|v| !elements || kind(v) == 1)
+}
+fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
+    let elem = |v: &JsObject| kind(v) == 1;
+    let k = kind(o);
+    let data = matches!(k, 3 | 4 | 7 | 8);
+    Ok(match key {
+        "nodeName" | "tagName" | "target" => get(o, |n| n.name.clone()).into(),
+        "localName" => JsString::from(get(o, |n| {
+            n.name.to_std_string_lossy().to_ascii_lowercase()
+        }))
+        .into(),
+        "nodeType" => i32::from(k).into(),
+        "isConnected" => (kind(&root(o)) == 9).into(),
+        "ownerDocument" => nullable(get(o, |n| n.owner.clone())),
+        "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
+        "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),
+        "body" | "head" => nullable(
+            descendants(o).find(|v| get(v, |n| n.name == key.to_ascii_uppercase().as_str())),
+        ),
+        "parentNode" => nullable(parent(o)),
+        "parentElement" => nullable(parent(o).filter(elem)),
+        "firstChild" => nullable(get(o, |n| n.children.first().cloned())),
+        "lastChild" => nullable(get(o, |n| n.children.last().cloned())),
+        "lastElementChild" => nullable(children(o).into_iter().rfind(elem)),
+        "nextSibling" | "previousSibling" | "nextElementSibling" | "previousElementSibling" => {
+            nullable(sibling(o, key.starts_with("next"), key.contains("Element")))
+        }
+        "childElementCount" => get(o, |n| n.children.iter().filter(|v| elem(v)).count()).into(),
+        "childNodes" => lists::live(o, false, cx)?,
+        "children" => lists::live(o, true, cx)?,
+        "innerHTML" => JsString::from(edit::markup(o)).into(),
+        "data" | "nodeValue" | "textContent" | "innerText" if data => {
+            get(o, |n| n.text.clone()).into()
+        }
+        "nodeValue" | "data" => JsValue::null(),
+        "textContent" | "innerText" if matches!(k, 9 | 10) => JsValue::null(),
+        "textContent" | "innerText" => {
+            let mut units = Vec::new();
+            for t in descendants(o).filter(|v| matches!(kind(v), 3 | 4)) {
+                get(&t, |n| units.extend(n.text.iter()))
+            }
+            JsString::from(units.as_slice()).into()
+        }
+        "id" | "className" => attr(o, if key == "id" { "id" } else { "class" })
+            .unwrap_or_default()
+            .into(),
+        _ => JsValue::undefined(),
+    })
+}
+fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    let text = if v.is_null_or_undefined() && matches!(key, "nodeValue" | "textContent") {
+        JsString::default()
+    } else {
+        v.to_string(cx)?
+    };
+    match key {
+        "id" | "className" => set_attr(
+            o,
+            if key == "id" { "id" } else { "class" }.into(),
+            Some(text),
+        ),
+        _ if matches!(kind(o), 3 | 4 | 7 | 8) => update(o, |n| n.text = text),
+        "textContent" | "innerText" if matches!(kind(o), 1 | 11) => {
+            let nodes = if text.is_empty() {
+                vec![]
+            } else {
+                vec![chars(3, text, owner(o), cx)]
+            };
+            edit::replace_all(o, nodes, cx)?;
+        }
+        _ => (),
+    }
+    Ok(JsValue::undefined())
+}
+fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let first = args.get_or_undefined(0);
+    match name {
+        "contains" => {
+            Ok((!required(args, 0)?.is_null_or_undefined() && contains(o, &node(first)?)).into())
+        }
+        "getRootNode" => Ok(root(o).into()),
+        "hasChildNodes" => Ok(get(o, |n| !n.children.is_empty()).into()),
+        "cloneNode" => copy_node(o, first.to_boolean(), cx),
+        "createElement" => {
+            let tag = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
+            if tag.is_empty() || tag.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '\0']) {
+                return Err(event::exception("InvalidCharacterError", 5, cx)?);
+            }
+            Ok(element(&tag, owner(o), cx).into())
+        }
+        "createTextNode" | "createComment" => Ok(chars(
+            if name == "createTextNode" { 3 } else { 8 },
+            required(args, 0)?.to_string(cx)?,
+            owner(o),
+            cx,
+        )
+        .into()),
+        "createCDATASection" => Ok(make(
+            4,
+            "#cdata-section",
+            required(args, 0)?.to_string(cx)?,
+            owner(o),
+            cx,
+        )
+        .into()),
+        "createDocumentFragment" => Ok(chars(11, JsString::default(), owner(o), cx).into()),
+        "createProcessingInstruction" => {
+            let key = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
+            let data = required(args, 1)?.to_string(cx)?;
+            Ok(make(7, &key, data, owner(o), cx).into())
+        }
+        "setAttribute" | "removeAttribute" | "getAttribute" | "hasAttribute" => {
+            let key = required(args, 0)?
+                .to_string(cx)?
+                .to_std_string_lossy()
+                .to_ascii_lowercase();
+            if name == "getAttribute" {
+                return Ok(attr(o, &key).map(Into::into).unwrap_or_else(JsValue::null));
+            }
+            if name == "hasAttribute" {
+                return Ok(attr(o, &key).is_some().into());
+            }
+            let value = if name == "setAttribute" {
+                let text = required(args, 1)?.to_string(cx)?;
+                if key.is_empty()
+                    || key.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '=', '\0'])
+                {
+                    return Err(event::exception("InvalidCharacterError", 5, cx)?);
+                }
+                Some(text)
+            } else {
+                None
+            };
+            set_attr(o, key, value);
+            Ok(JsValue::undefined())
+        }
+        "querySelector" | "getElementById" | "querySelectorAll" | "getElementsByTagName" => {
+            let query = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
+            if name == "getElementsByTagName" {
+                return lists::tags(o, query, cx);
+            }
+            let mut results = descendants(o).filter(|item| {
+                if kind(item) != 1 {
+                    return false;
+                }
+                if name == "getElementById" {
+                    return !query.is_empty()
+                        && attr(item, "id").is_some_and(|s| s == query.as_str());
+                }
+                query.split(',').any(|q| {
+                    let q = q.trim();
+                    if let Some(id) = q.strip_prefix('#') {
+                        return attr(item, "id").is_some_and(|s| s == id);
+                    }
+                    if let Some(class) = q.strip_prefix('.') {
+                        return attr(item, "class").is_some_and(|s| {
+                            s.to_std_string_lossy()
+                                .split_ascii_whitespace()
+                                .any(|c| c == class)
+                        });
+                    }
+                    q == "*"
+                        || get(item, |n| {
+                            n.name.to_std_string_lossy().eq_ignore_ascii_case(q)
+                        })
+                })
+            });
+            if matches!(name, "querySelector" | "getElementById") {
+                Ok(nullable(results.next()))
+            } else {
+                lists::snapshot(results.collect(), cx)
+            }
+        }
+        _ => edit::mutate(name, o, args, cx),
+    }
+}
+
+fn bind(
+    proto: &JsObject,
+    methods: &[(&'static str, usize)],
+    keys: &[&'static str],
+    cx: &mut Context,
+) -> JsResult<()> {
+    for &(name, len) in methods {
+        let func = FunctionObjectBuilder::new(
+            cx.realm(),
+            NativeFunction::from_copy_closure(move |this, args, cx| {
+                method(name, &node(this)?, args, cx)
+            }),
+        )
+        .name(name)
+        .length(len)
+        .build();
+        proto.define_property_or_throw(
+            JsString::from(name),
+            PropertyDescriptor::builder()
+                .value(func)
+                .configurable(true)
+                .enumerable(true)
+                .writable(true),
+            cx,
+        )?;
+    }
+    for &key in keys {
+        let getter = FunctionObjectBuilder::new(
+            cx.realm(),
+            NativeFunction::from_copy_closure(move |this, _, cx| read(&node(this)?, key, cx)),
+        )
+        .build();
+        let mut d = PropertyDescriptor::builder()
+            .get(getter)
+            .enumerable(true)
+            .configurable(true);
+        if matches!(
+            key,
+            "textContent" | "innerText" | "nodeValue" | "data" | "id" | "className"
+        ) {
+            let setter = FunctionObjectBuilder::new(
+                cx.realm(),
+                NativeFunction::from_copy_closure(move |this, args, cx| {
+                    write(&node(this)?, key, args.get_or_undefined(0), cx)
+                }),
+            )
+            .length(1)
+            .build();
+            d = d.set(setter);
+        }
+        proto.define_property_or_throw(JsString::from(key), d, cx)?;
+    }
+    Ok(())
+}
+fn prototype(
+    name: &'static str,
+    kind: u8,
+    base: &JsObject,
+    cx: &mut Context,
+) -> JsResult<JsObject> {
+    let mut b = ConstructorBuilder::new(
+        cx,
+        NativeFunction::from_copy_closure(move |target, args, cx| {
+            if !target.is_undefined() && kind == 9 {
+                let doc = document(cx).build();
+                doc.downcast_mut::<Target>().unwrap().parent = None;
+                bind(&doc, &[("createCDATASection", 1)], &[], cx)?;
+                return Ok(doc.into());
+            }
+            if target.is_undefined() || !matches!(kind, 3 | 8 | 11) {
+                return Err(invalid("Illegal constructor"));
+            }
+            let doc = cx
+                .global_object()
+                .get(js_string!("document"), cx)?
+                .as_object();
+            let text = if kind != 11 && !args.get_or_undefined(0).is_undefined() {
+                args[0].to_string(cx)?
+            } else {
+                JsString::default()
+            };
+            Ok(chars(kind, text, doc, cx).into())
+        }),
+    );
+    b.name(name);
+    if kind == 0 {
+        for (key, num) in [
+            ("ELEMENT_NODE", 1),
+            ("TEXT_NODE", 3),
+            ("PROCESSING_INSTRUCTION_NODE", 7),
+            ("COMMENT_NODE", 8),
+            ("DOCUMENT_NODE", 9),
+            ("DOCUMENT_TYPE_NODE", 10),
+            ("DOCUMENT_FRAGMENT_NODE", 11),
+        ] {
+            b.static_property(JsString::from(key), num, Attribute::ENUMERABLE)
+                .property(JsString::from(key), num, Attribute::ENUMERABLE);
+        }
+    }
+    let class = b.build();
+    class.prototype().set_prototype(Some(base.clone()));
+    cx.register_global_property(
+        JsString::from(name),
+        class.constructor(),
+        Attribute::WRITABLE | Attribute::CONFIGURABLE,
+    )?;
+    Ok(class.prototype())
+}
+pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> {
+    let node = prototype("Node", 0, &host, cx)?;
+    let element = prototype("Element", 1, &node, cx)?;
+    let doc = prototype("Document", 9, &node, cx)?;
+    let fragment = prototype("DocumentFragment", 11, &node, cx)?;
+    let text = prototype("Text", 3, &node, cx)?;
+    let comment = prototype("Comment", 8, &node, cx)?;
+    bind(
+        &node,
+        &[
+            ("appendChild", 1),
+            ("insertBefore", 2),
+            ("replaceChild", 2),
+            ("removeChild", 1),
+            ("contains", 1),
+            ("getRootNode", 0),
+            ("cloneNode", 0),
+            ("hasChildNodes", 0),
+        ],
+        &[
+            "nodeName",
+            "nodeType",
+            "nodeValue",
+            "ownerDocument",
+            "parentNode",
+            "parentElement",
+            "nextSibling",
+            "previousSibling",
+            "firstChild",
+            "lastChild",
+            "childNodes",
+            "textContent",
+            "isConnected",
+        ],
+        cx,
+    )?;
+    for p in [&element, &fragment, &doc] {
+        bind(
+            p,
+            &[
+                ("append", 0),
+                ("prepend", 0),
+                ("replaceChildren", 0),
+                ("querySelector", 1),
+                ("querySelectorAll", 1),
+            ],
+            &[
+                "children",
+                "childElementCount",
+                "firstElementChild",
+                "lastElementChild",
+            ],
+            cx,
+        )?;
+    }
+    for p in [&fragment, &doc] {
+        bind(p, &[("getElementById", 1)], &[], cx)?;
+    }
+    for p in [&element, &doc] {
+        bind(p, &[("getElementsByTagName", 1)], &[], cx)?;
+    }
+    bind(
+        &node,
+        &[
+            ("before", 0),
+            ("after", 0),
+            ("replaceWith", 0),
+            ("remove", 0),
+        ],
+        &[
+            "nextElementSibling",
+            "previousElementSibling",
+            "data",
+            "target",
+        ],
+        cx,
+    )?;
+    bind(
+        &element,
+        &[
+            ("getAttribute", 1),
+            ("setAttribute", 2),
+            ("hasAttribute", 1),
+            ("removeAttribute", 1),
+        ],
+        &[
+            "tagName",
+            "localName",
+            "id",
+            "className",
+            "innerText",
+            "innerHTML",
+        ],
+        cx,
+    )?;
+    bind(
+        &doc,
+        &[
+            ("createElement", 1),
+            ("createTextNode", 1),
+            ("createDocumentFragment", 0),
+            ("createComment", 1),
+            ("createProcessingInstruction", 2),
+        ],
+        &["body", "head", "documentElement", "doctype"],
+        cx,
+    )?;
+    let implementation = ObjectInitializer::new(cx)
+        .function(
+            NativeFunction::from_fn_ptr(|_, args, cx| {
+                let name = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
+                required(args, 2)?;
+                let doc = cx
+                    .global_object()
+                    .get(js_string!("document"), cx)?
+                    .as_object();
+                Ok(make(10, &name, JsString::default(), doc, cx).into())
+            }),
+            js_string!("createDocumentType"),
+            3,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, args, cx| {
+                let q = required(args, 1)?;
+                let tag = if q.is_null_or_undefined() {
+                    String::new()
+                } else {
+                    q.to_string(cx)?.to_std_string_lossy()
+                };
+                let doc = document(cx).build();
+                doc.downcast_mut::<Target>().unwrap().parent = None;
+                bind(&doc, &[("createCDATASection", 1)], &[], cx)?;
+                if let Some(dt) = args.get(2).filter(|v| !v.is_null_or_undefined()) {
+                    let dt = self::node(dt)?;
+                    if kind(&dt) != 10 {
+                        return Err(invalid("Expected DocumentType"));
+                    }
+                    edit::replace_all(&doc, vec![dt], cx)?;
+                }
+                if !tag.is_empty() {
+                    edit::link(&doc, &self::element(&tag, Some(doc.clone()), cx));
+                }
+                Ok(doc.into())
+            }),
+            js_string!("createDocument"),
+            2,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, args, cx| {
+                let title = args.first().map(|v| v.to_string(cx)).transpose()?;
+                Ok(secondary_document(title, cx)?.into())
+            }),
+            js_string!("createHTMLDocument"),
+            0,
+        )
+        .build();
+    doc.create_data_property_or_throw(js_string!("implementation"), implementation, cx)?;
+    let (node_list, html_collection) = lists::install(cx)?;
+    Ok(Prototypes {
+        node_list,
+        html_collection,
+        node,
+        element,
+        fragment,
+        text,
+        comment,
+        doc,
+    })
+}

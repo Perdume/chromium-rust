@@ -1,0 +1,255 @@
+// ContainerNode::EnsurePreInsertionValidity, InsertBefore, ReplaceChild,
+// CollectChildrenAndRemoveFromOldParent and Node's ChildNode algorithms.
+use super::*;
+use std::collections::HashSet;
+
+fn set_parent(child: &JsObject, p: Option<JsObject>) {
+    child.downcast_mut::<Target>().unwrap().parent = p;
+}
+pub(super) fn link(p: &JsObject, child: &JsObject) {
+    set_parent(child, Some(p.clone()));
+    update(p, |n| n.children.push(child.clone()));
+}
+fn hierarchy(cx: &mut Context) -> JsResult<()> {
+    Err(event::exception("HierarchyRequestError", 3, cx)?)
+}
+fn require_child(p: &JsObject, child: &JsObject, cx: &mut Context) -> JsResult<()> {
+    if parent(child).as_ref() != Some(p) {
+        return Err(event::exception("NotFoundError", 8, cx)?);
+    }
+    Ok(())
+}
+pub(super) fn replace_all(p: &JsObject, nodes: Vec<JsObject>, cx: &mut Context) -> JsResult<()> {
+    splice(p, nodes, None, None, true, cx)
+}
+// Build the final order before detaching any node. A reference which is
+// itself being inserted is advanced to the first surviving sibling.
+#[allow(clippy::mutable_key_type)] // JsObject equality and hashing use identity.
+fn splice(
+    p: &JsObject,
+    inputs: Vec<JsObject>,
+    anchor: Option<JsObject>,
+    remove: Option<JsObject>,
+    clear: bool,
+    cx: &mut Context,
+) -> JsResult<()> {
+    if !matches!(kind(p), 1 | 9 | 11) || inputs.iter().any(|v| contains(v, p)) {
+        return hierarchy(cx);
+    }
+    for r in anchor.iter().chain(&remove) {
+        require_child(p, r, cx)?;
+    }
+    let mut moving = Vec::new();
+    let mut fragments = HashSet::new();
+    for child in inputs {
+        if kind(&child) == 11 {
+            if fragments.insert(child.clone()) {
+                moving.extend(children(&child))
+            }
+        } else {
+            moving.push(child)
+        }
+    }
+    let mut seen = HashSet::new();
+    moving.reverse();
+    moving.retain(|v| seen.insert(v.clone()));
+    moving.reverse();
+    if moving
+        .iter()
+        .any(|v| kind(v) == 9 || kind(v) == 10 && kind(p) != 9)
+    {
+        return hierarchy(cx);
+    }
+    let old = children(p);
+    let mut next = Vec::new();
+    let mut at = None;
+    if !clear {
+        for child in &old {
+            if anchor.as_ref() == Some(child) {
+                at = Some(next.len());
+            }
+            if !seen.contains(child) && remove.as_ref() != Some(child) {
+                next.push(child.clone());
+            }
+        }
+    }
+    let pos = at.unwrap_or(next.len());
+    next.splice(pos..pos, moving.iter().cloned());
+    if kind(p) == 9 {
+        let (mut doctype, mut html) = (false, false);
+        for item in &next {
+            match kind(item) {
+                1 if !html => html = true,
+                10 if !doctype && !html => doctype = true,
+                7 | 8 => (),
+                _ => return hierarchy(cx),
+            }
+        }
+        // The top-level render root is owned by the HTML parser.
+        if p.downcast_ref::<Target>().unwrap().parent.is_some()
+            && old.iter().find(|o| kind(o) == 1) != next.iter().find(|o| kind(o) == 1)
+        {
+            return hierarchy(cx);
+        }
+    }
+    if moving.iter().any(|c| {
+        kind(c) == 1
+            && parent(c).is_some_and(|old| {
+                old != *p
+                    && kind(&old) == 9
+                    && old.downcast_ref::<Target>().unwrap().parent.is_some()
+            })
+    }) {
+        return hierarchy(cx);
+    }
+    for child in &moving {
+        if let Some(prev) = parent(child)
+            && prev != *p
+        {
+            update(&prev, |n| n.children.retain(|v| v != child));
+        }
+    }
+    for child in old {
+        if clear || remove.as_ref() == Some(&child) {
+            set_parent(&child, None)
+        }
+    }
+    let doc = owner(p);
+    for child in moving {
+        set_parent(&child, Some(p.clone()));
+        if owner(&child) != doc {
+            for item in std::iter::once(child.clone()).chain(descendants(&child)) {
+                update(&item, |n| n.owner = doc.clone());
+            }
+        }
+    }
+    update(p, |n| n.children = next);
+    Ok(())
+}
+
+pub(super) fn mutate(
+    name: &str,
+    o: &JsObject,
+    args: &[JsValue],
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    match name {
+        "appendChild" | "insertBefore" | "replaceChild" | "removeChild" => {
+            let item = node(required(args, 0)?)?;
+            let mut anchor = None;
+            let mut remove = None;
+            if name == "insertBefore" && !required(args, 1)?.is_null_or_undefined() {
+                anchor = Some(node(&args[1])?)
+            }
+            if name == "replaceChild" {
+                remove = Some(node(required(args, 1)?)?);
+                anchor = remove.clone();
+            }
+            let mut nodes = vec![];
+            if name == "removeChild" {
+                remove = Some(item.clone())
+            } else {
+                nodes.push(item.clone())
+            }
+            splice(o, nodes, anchor, remove.clone(), false, cx)?;
+            return Ok(remove.unwrap_or(item).into());
+        }
+        _ => (),
+    }
+    let mut nodes = Vec::new();
+    if name != "remove" {
+        for value in args {
+            nodes.push(match node(value) {
+                Ok(n) => n,
+                Err(_) => chars(3, value.to_string(cx)?, owner(o), cx),
+            });
+        }
+    }
+    match name {
+        "replaceChildren" => replace_all(o, nodes, cx)?,
+        "append" | "prepend" => {
+            let first = if name == "prepend" {
+                get(o, |n| n.children.first().cloned())
+            } else {
+                None
+            };
+            splice(o, nodes, first, None, false, cx)?;
+        }
+        _ => {
+            if let Some(p) = parent(o) {
+                let anchor = if name == "after" {
+                    sibling(o, true, false)
+                } else {
+                    Some(o.clone())
+                };
+                let remove = matches!(name, "remove" | "replaceWith").then(|| o.clone());
+                splice(&p, nodes, anchor, remove, false, cx)?;
+            }
+        }
+    }
+    Ok(JsValue::undefined())
+}
+
+pub(super) fn markup(o: &JsObject) -> String {
+    let mut out = String::new();
+    let mut stack = children(o)
+        .into_iter()
+        .rev()
+        .map(|c| (c, false))
+        .collect::<Vec<_>>();
+    while let Some((child, close)) = stack.pop() {
+        get(&child, |n| {
+            let text = n.text.to_std_string_lossy();
+            let tag = n.name.to_std_string_lossy().to_ascii_lowercase();
+            if close {
+                out.push_str(&format!("</{tag}>"));
+                return;
+            }
+            match n.kind {
+                1 => {
+                    out.push('<');
+                    out.push_str(&tag);
+                    for (key, value) in &n.attrs {
+                        let value = value
+                            .to_std_string_lossy()
+                            .replace('&', "&amp;")
+                            .replace('"', "&quot;")
+                            .replace('\u{a0}', "&nbsp;");
+                        out.push_str(&format!(" {key}=\"{value}\""));
+                    }
+                    out.push('>');
+                    if !matches!(
+                        tag.as_str(),
+                        "area"
+                            | "base"
+                            | "br"
+                            | "col"
+                            | "embed"
+                            | "hr"
+                            | "img"
+                            | "input"
+                            | "link"
+                            | "meta"
+                            | "param"
+                            | "source"
+                            | "track"
+                            | "wbr"
+                    ) {
+                        stack.push((child.clone(), true));
+                        stack.extend(n.children.iter().rev().cloned().map(|c| (c, false)));
+                    }
+                }
+                8 => out.push_str(&format!("<!--{text}-->")),
+                7 => out.push_str(&format!("<?{tag} {text}>")),
+                _ => out.push_str(
+                    &text
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;")
+                        .replace('\u{a0}', "&nbsp;"),
+                ),
+            }
+        })
+    }
+    out
+}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>오늘의 책장</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f3eb;color:#2e302b;font:16px sans-serif}
+main{max-width:880px;padding:5vw 6vw;margin:auto}
+header,footer,article,h2{display:flex;justify-content:space-between;align-items:center}
+header{padding-bottom:13px;border-bottom:2px solid #2e302b}
+small{font:bold 13px monospace;letter-spacing:2px;color:#924229}
+code{font:13px monospace}
+h1{font-size:36px;margin:24px 0 5px;letter-spacing:-1.5px}
+p{margin:0;color:#68665f;line-height:1.6}
+article{gap:24px;align-items:stretch;margin:28px 0 18px;flex-wrap:wrap}
+section{flex:1;min-width:220px}
+h2{font-size:17px;margin:0 0 13px}
+b{background:#e4dcd0;border-radius:20px;min-width:30px;text-align:center;font:14px monospace;padding:4px}
+div{min-height:224px;border-top:1px solid #cabfae;padding:14px 0 0}
+button{font:bold 16px sans-serif;border:0;cursor:pointer}
+div button{display:flex;width:100%;text-align:left;border-radius:4px 9px 9px 4px;margin-bottom:10px;height:62px;padding:0 17px 0 13px;background:#fffdf7;align-items:center;border:1px solid #ded6c8;border-left:8px solid #a04630}
+div button.green{border-left-color:#246556}
+div button.gold{border-left-color:#cb8630}
+div button.blue{border-left-color:#466485}
+i{font:13px monospace;color:#827869;margin-right:15px}
+span{flex:1}
+em{font:20px sans-serif;color:#9e492f}
+#read em{color:#246556}
+footer{border-top:1px solid #cabfae;padding-top:17px;gap:10px;flex-wrap:wrap}
+footer p{color:#246556;font-size:15px}
+footer button{font-size:14px;border-radius:6px;padding:10px 18px;background:#2e3933;color:#fffdf7}
+</style>
+<main>
+<header><small>READING LOG</small><code>CHROMIUM RUST / 13</code></header>
+<h1>오늘의 책장</h1>
+<p>책을 누르면 두 책장 사이로 옮길 수 있습니다.</p>
+<article>
+<section><h2>읽을 책<b id="laterCount"></b></h2><div id="later"></div></section>
+<section><h2>다 읽은 책<b id="readCount"></b></h2><div id="read"></div></section>
+</article>
+<footer><p id="status"></p><button id="reset">처음으로</button></footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const left = byId('later'), right = byId('read');
+const books = ['한밤의 식물원','지도 밖의 도시','작은 빛의 기록','바다를 걷는 법','느린 오후의 편지'];
+const items = books.map((name, i) => {
+    const book = document.createElement('button');
+    book.className = ['', 'green', 'gold', 'blue', ''][i];
+    const number = document.createElement('i');
+    number.textContent = '0' + (i + 1);
+    const title = document.createElement('span');
+    title.textContent = name;
+    const arrow = document.createElement('em');
+    book.append(number, title, arrow);
+    book.onclick = () => {
+        const next = book.parentElement === left ? right : left;
+        next.prepend(book);
+        refresh();
+    };
+    return book;
+});
+function refresh() {
+    for (const book of items) book.lastChild.textContent = book.parentElement === left ? '→' : '←';
+    byId('laterCount').textContent = left.childElementCount;
+    byId('readCount').textContent = right.childElementCount;
+    byId('status').textContent = '다섯 권 중 ' + right.children.length + '권을 읽었습니다.';
+}
+function reset() {
+    const fragment = new DocumentFragment();
+    fragment.append(...items.slice(0,3));
+    left.replaceChildren(fragment);
+    right.replaceChildren(...items.slice(3));
+    refresh();
+}
+byId('reset').onclick = reset;
+reset();
+</script>
+</html>

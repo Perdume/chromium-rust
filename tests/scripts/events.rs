@@ -23,6 +23,8 @@ const CASES: &[(&str, usize)] = &[
     ("Event-dispatch-multiple-stopPropagation.html", 1),
     ("Event-dispatch-omitted-capture.html", 1),
     ("Event-dispatch-order-at-target.html", 1),
+    ("Event-dispatch-target-moved.html", 1),
+    ("Event-dispatch-target-removed.html", 1),
     ("Event-dispatch-order.html", 1),
     ("Event-dispatch-propagation-stopped.html", 1),
     ("Event-dispatch-reenter.html", 1),
@@ -74,15 +76,22 @@ fn window_script(source: &str) -> String {
 
 #[test]
 fn upstream_dom_events() {
-    let dir = "script/tests/upstream/dom-events";
-    let file = std::env::temp_dir().join(format!("dom-events-{}.html", std::process::id()));
-    assert_eq!(fs::read_dir(dir).unwrap().count(), CASES.len());
-    for &(name, count) in CASES {
+    run_wpt("dom-events", CASES, &[], 127);
+}
+
+pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], expected: usize) {
+    let dir = format!("script/tests/upstream/{suite}");
+    let file = std::env::temp_dir().join(format!("{suite}-{}.html", std::process::id()));
+    assert_eq!(
+        fs::read_dir(&dir).unwrap().count(),
+        cases.len() + helpers.len()
+    );
+    for &(name, count) in cases {
         let source = fs::read_to_string(format!("{dir}/{name}")).unwrap();
         let result = if name.ends_with(".js") {
             window_script(&source)
         } else {
-            let html = source
+            let mut html = source
                 .replace(
                     r#"<script src="/resources/testharness.js"></script>"#,
                     &format!("<script>{HARNESS}</script>"),
@@ -98,6 +107,13 @@ fn upstream_dom_events() {
                         include_str!("../../script/tests/upstream/dom-constants.js")
                     ),
                 );
+            for helper in helpers {
+                let js = fs::read_to_string(format!("{dir}/{helper}")).unwrap();
+                html = html.replace(
+                    &format!(r#"<script src="{helper}"></script>"#),
+                    &format!("<script>{js}</script>"),
+                );
+            }
             assert!(!html.contains("<script src="), "{name}");
             fs::write(&file, html).unwrap();
             let out = Command::new(binary())
@@ -119,5 +135,5 @@ fn upstream_dom_events() {
         );
     }
     fs::remove_file(file).unwrap();
-    assert_eq!(CASES.iter().map(|(_, n)| n).sum::<usize>(), 125);
+    assert_eq!(cases.iter().map(|(_, n)| n).sum::<usize>(), expected);
 }

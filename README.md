@@ -1,4 +1,4 @@
-# Chromium Rust 0.12.0
+# Chromium Rust 0.13.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -22,6 +22,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.12.0에서는 Blink의 이벤트 리스너 등록과 이벤트 전달 코드를 이식했습니다. `examples/events.html`에서 버튼을 누르면 캡처, 대상, 버블링 순서를 볼 수 있습니다. 버블링 중단을 누르면 버튼에서 `stopPropagation()`을 호출합니다.
 
+0.13.0에서는 JavaScript로 만든 요소와 텍스트를 실제 페이지에 추가하고, 옮기거나 지울 수 있습니다. [오늘의 책장](examples/dom.html)에서 책을 누르면 두 목록 사이를 오갑니다. 처음으로 버튼은 같은 요소를 원래 순서로 돌려놓습니다. 요소를 옮겨도 클릭 리스너는 유지됩니다.
+
 ## 실행 패키지
 
 Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽니다. 압축을 풀고 다음 명령을 실행하세요. 두 실행 파일은 같은 디렉터리에 두세요.
@@ -38,6 +40,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/events.html
+./chromium-rust --file examples/dom.html
 ./chromium-rust --file examples/timers.html --screenshot timers.png --virtual-time-budget=1000
 ./chromium-rust --file examples/frames.html
 ./chromium-rust --file examples/frames.html --screenshot frames.png --virtual-time-budget=1000 --width=840 --height=590
@@ -96,11 +99,13 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 및 동일 출처의 일반 스크립트, 제한된 이벤트 지원 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
 
-`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
+`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 처음에는 최대 2,048개 요소를 검사하고 속성과 텍스트 등을 1 MB 한도로 전달합니다. 이후 동기화하는 요소는 분리된 요소까지 문서당 누적 16,384개, 트리 깊이는 512단계로 제한합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 태그·클래스·ID와 이들의 쉼표 목록을 받는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 
-`Event`, `CustomEvent`, `EventTarget`과 `dispatchEvent`를 지원합니다. 문서에 이미 있는 요소는 창, 문서와 상위 요소를 거쳐 이벤트를 전달합니다. `capture`, `once`, `passive`, `signal`을 처리하며 `AbortController.abort()`로 등록한 리스너를 취소할 수 있습니다. 사용자 클릭에서 `preventDefault()`를 호출하거나 인라인 `onclick`에서 `false`를 반환하면 링크 이동과 폼 제출을 취소합니다. 클릭은 기본 Event로 전달하므로 마우스 좌표나 포인터 속성은 제공하지 않습니다. `createElement` 등으로 만든 노드는 분리된 이벤트 대상으로만 동작합니다.
+`Event`, `CustomEvent`, `EventTarget`과 `dispatchEvent`를 지원합니다. 문서에 연결된 요소는 창, 문서와 상위 요소를 거쳐 이벤트를 전달합니다. `capture`, `once`, `passive`, `signal`을 처리하며 `AbortController.abort()`로 등록한 리스너를 취소할 수 있습니다. 사용자 클릭에서 `preventDefault()`를 호출하거나 인라인 `onclick`에서 `false`를 반환하면 링크 이동과 폼 제출을 취소합니다. 클릭은 기본 Event로 전달하므로 마우스 좌표나 포인터 속성은 제공하지 않습니다. 이벤트를 전달하는 도중 대상이 이동하면 현재 이벤트는 이전 경로를 끝까지 따라가고 다음 이벤트부터 새 경로를 사용합니다.
+
+`appendChild`, `insertBefore`, `replaceChild`, `removeChild`, `append`, `prepend`, `replaceChildren`, `before`, `after`, `replaceWith`, `remove`와 `DocumentFragment`를 지원합니다. `children`과 `childNodes`는 기존 참조에서도 변경을 보여 줍니다. `querySelectorAll` 결과는 조회 당시의 목록입니다. 속성 변경 중 화면에 반영되는 범위는 ID, 클래스, 일부 일반 속성과 `style` 객체의 문자열 값입니다. `innerHTML` 대입, `MutationObserver`, 문서 루트 교체와 동적 스크립트 로딩은 지원하지 않습니다.
 
 스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
 

@@ -14,18 +14,21 @@ use std::{
 
 struct Sink<'m, 'doc> {
     inner: DocumentHtmlParser<'m, 'doc>,
+    doctype: RefCell<Option<String>>,
     sources: RefCell<Vec<(NodeId, Attribute)>>,
 }
-pub fn parse(doc: &mut BaseDocument, source: &str, scripts: bool) {
+pub fn parse(doc: &mut BaseDocument, source: &str, scripts: bool) -> Option<String> {
     let mut mutation = doc.mutate();
     let mut opts = ParseOpts::default();
-    opts.tree_builder.drop_doctype = true;
+    opts.tree_builder.drop_doctype = false;
     opts.tree_builder.scripting_enabled = scripts;
     let sink = Sink {
         inner: DocumentHtmlParser::new(&mut mutation),
+        doctype: RefCell::default(),
         sources: RefCell::default(),
     };
-    for (id, attr) in html5ever::parse_document(sink, opts).one(source) {
+    let (sources, doctype) = html5ever::parse_document(sink, opts).one(source);
+    for (id, attr) in sources {
         if let Some(el) = mutation
             .doc
             .get_node_mut(id)
@@ -34,11 +37,12 @@ pub fn parse(doc: &mut BaseDocument, source: &str, scripts: bool) {
             el.attrs.set(attr.name, &attr.value);
         }
     }
+    doctype
 }
 
 impl TreeSink for Sink<'_, '_> {
     type Handle = NodeId;
-    type Output = Vec<(NodeId, Attribute)>;
+    type Output = (Vec<(NodeId, Attribute)>, Option<String>);
     type ElemName<'a>
         = Ref<'a, QualName>
     where
@@ -65,7 +69,7 @@ impl TreeSink for Sink<'_, '_> {
     }
     fn finish(self) -> Self::Output {
         self.inner.finish();
-        self.sources.into_inner()
+        (self.sources.into_inner(), self.doctype.into_inner())
     }
     fn get_document(&self) -> NodeId {
         self.inner.get_document()
@@ -91,8 +95,13 @@ impl TreeSink for Sink<'_, '_> {
     fn append_based_on_parent_node(&self, el: &NodeId, prev: &NodeId, child: NodeOrText<NodeId>) {
         self.inner.append_based_on_parent_node(el, prev, child)
     }
-    fn append_doctype_to_document(&self, name: StrTendril, pub_id: StrTendril, sys_id: StrTendril) {
-        self.inner.append_doctype_to_document(name, pub_id, sys_id)
+    fn append_doctype_to_document(
+        &self,
+        name: StrTendril,
+        _pub_id: StrTendril,
+        _sys_id: StrTendril,
+    ) {
+        self.doctype.replace(Some(name.to_string()));
     }
     fn get_template_contents(&self, id: &NodeId) -> NodeId {
         self.inner.get_template_contents(id)
