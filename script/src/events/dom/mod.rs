@@ -8,6 +8,7 @@ mod edit;
 mod lists;
 mod mutations;
 mod parser;
+pub(crate) mod pictures;
 mod range;
 mod scripts;
 use super::*;
@@ -26,7 +27,8 @@ pub(in crate::events) struct Node {
     lists: [Option<JsObject>; 2],
     classes: Option<JsObject>,
     started: bool,
-    context_2d: Option<JsObject>,
+    image: Option<Box<pictures::Image>>,
+    canvas_context: Option<JsObject>,
     placeholder: bool,
     toggle: Option<(bool, crate::timers::Key)>,
     current_script: Option<JsObject>,
@@ -47,6 +49,7 @@ pub(super) struct Prototypes {
     select: JsObject,
     option: JsObject,
     script: JsObject,
+    image: JsObject,
     canvas: JsObject,
     offscreen: JsObject,
     details: JsObject,
@@ -157,7 +160,8 @@ fn target(
             content: None,
             classes: None,
             started: false,
-            context_2d: None,
+            image: (kind == 1 && name == "IMG").then(Box::default),
+            canvas_context: None,
             placeholder: false,
             toggle: None,
             current_script: None,
@@ -184,6 +188,7 @@ fn make(
         1 if name == "SELECT" => &p.select,
         1 if name == "OPTION" => &p.option,
         1 if name == "BODY" => &p.body,
+        1 if name == "IMG" => &p.image,
         1 if name == "CANVAS" => &p.canvas,
         1 if name == "DETAILS" => &p.details,
         1 if name == "SCRIPT" => &p.script,
@@ -375,11 +380,16 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
                 JsString::default().into()
             }
         }
+        "width" | "height" if pictures::is_image(o) => return pictures::property(o, key),
+        "complete" | "currentSrc" | "naturalWidth" | "naturalHeight" => {
+            return pictures::property(o, key);
+        }
+        "alt" => attr(o, key).unwrap_or_default().into(),
         "width" | "height" => canvas::dimension(o, key).into(),
         "open" => attr(o, "open").is_some().into(),
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
-        "src" if get(o, |n| n.name == "SCRIPT") => {
+        "src" if get(o, |n| n.name == "SCRIPT" || n.name == "IMG") => {
             let Some(src) = attr(o, "src") else {
                 return Ok(js_string!().into());
             };
@@ -470,7 +480,11 @@ fn change_attr(
         }
         let prepare = key == "src" && value.is_some() && get(o, |n| n.name == "SCRIPT");
         let resize = matches!(key.as_str(), "width" | "height") && canvas::is_canvas(o);
+        let load = key == "src" && pictures::is_image(o);
         set_attr(o, key, value);
+        if load {
+            pictures::changed(o, cx)?;
+        }
         if resize {
             canvas::reset(o);
         }
@@ -588,7 +602,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         v.to_string(cx)?
     };
     match key {
-        "type" | "src" | "charset" | "language" | "integrity" => {
+        "type" | "alt" | "src" | "charset" | "language" | "integrity" => {
             change_attr(o, key.into(), Some(text), cx)?
         }
         "id" | "className" | "classList" => change_attr(
@@ -613,6 +627,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
 fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let first = args.get_or_undefined(0);
     match name {
+        "decode" => pictures::decode(o, cx),
         "getContext" => canvas::context(o, args, cx),
         "toDataURL" | "toBlob" => canvas::encode::html(o, args, name == "toBlob", cx),
         "transferControlToOffscreen" => canvas::offscreen::transfer_control(o, cx),
@@ -888,6 +903,7 @@ fn bind(
                 | "className"
                 | "type"
                 | "text"
+                | "alt"
                 | "src"
                 | "integrity"
                 | "crossOrigin"
@@ -1023,6 +1039,25 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     )?;
     let body = prototype("HTMLBodyElement", 1, &element, cx)?;
     let offscreen = canvas::install(&host, cx)?;
+    let image = prototype("HTMLImageElement", 1, &element, cx)?;
+    bind(
+        &image,
+        &[("decode", 0)],
+        &[
+            "src",
+            "alt",
+            "crossOrigin",
+            "referrerPolicy",
+            "width",
+            "height",
+            "currentSrc",
+            "complete",
+            "naturalWidth",
+            "naturalHeight",
+        ],
+        cx,
+    )?;
+    pictures::install(&image, cx)?;
     let canvas = prototype("HTMLCanvasElement", 1, &element, cx)?;
     bind(
         &canvas,
@@ -1256,6 +1291,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         option,
         script,
         details,
+        image,
         canvas,
         offscreen,
         fragment,

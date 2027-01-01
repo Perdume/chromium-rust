@@ -11,7 +11,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
 };
@@ -114,8 +114,9 @@ fn select<'a>(
 
 // Resource completion must be applied against the selected URL. Keep the
 // authored src attribute visible to CSS and scripts outside that operation.
-type Completion = Box<dyn FnOnce() -> Option<String> + Send>;
+type Completion = Box<dyn FnOnce() -> (String, Result<Option<Bytes>, ()>) + Send>;
 struct Delivery {
+    clean: Arc<AtomicBool>,
     requested: String,
     handler: Box<dyn NetHandler>,
     send: mpsc::Sender<Completion>,
@@ -126,17 +127,24 @@ impl NetHandler for Delivery {
             handler,
             send,
             requested,
+            clean,
         } = *self;
+        let source = clean.load(Ordering::Acquire).then(|| bytes.clone());
         let _ = send.send(Box::new(move || {
             handler.bytes(url, bytes);
-            Some(requested)
+            (requested, Ok(source))
         }));
     }
     fn error(self: Box<Self>, url: String, error: String) {
-        let Self { handler, send, .. } = *self;
+        let Self {
+            handler,
+            send,
+            requested,
+            ..
+        } = *self;
         let _ = send.send(Box::new(move || {
             handler.error(url, error);
-            None
+            (requested, Err(()))
         }));
     }
 }
@@ -149,20 +157,22 @@ impl NetProvider for ImageProvider {
     fn fetch(&self, doc: usize, request: Request, handler: Box<dyn NetHandler>) {
         self.pending.fetch_add(1, Ordering::Relaxed);
         let requested = request.url.to_string();
-        self.inner.fetch(
+        let clean = Arc::new(AtomicBool::new(false));
+        self.inner.fetch_resource(
             doc,
             request,
             Box::new(Delivery {
+                clean: clean.clone(),
                 requested,
                 handler,
                 send: self.send.clone(),
             }),
+            Some(clean),
         )
     }
 }
 pub struct Selection {
     pub url: String,
-    pub src: String,
     density: f32,
 }
 impl Selection {
@@ -185,6 +195,9 @@ impl Selection {
 }
 
 pub struct Images {
+    // Retain at most 4 MB of compressed, origin-clean source data per document.
+    readable: HashMap<String, Bytes>,
+    failed: HashSet<String>,
     loaded: HashSet<String>,
     pub current: HashMap<NodeId, Selection>,
     provider: Option<Arc<ImageProvider>>,
@@ -196,6 +209,8 @@ impl Images {
         let (send, receive) = mpsc::channel();
         Self {
             current: HashMap::new(),
+            readable: HashMap::new(),
+            failed: HashSet::new(),
             loaded: HashSet::new(),
             provider: resources.map(|inner| {
                 Arc::new(ImageProvider {
@@ -206,6 +221,12 @@ impl Images {
             }),
             receive,
         }
+    }
+    pub fn source(&self, url: &str) -> Option<&[u8]> {
+        self.readable.get(url).map(AsRef::as_ref)
+    }
+    pub fn failed(&self, url: &str) -> bool {
+        self.failed.contains(url)
     }
     pub fn density(&self, id: NodeId) -> f32 {
         self.current.get(&id).map_or(1., |image| image.density)
@@ -253,10 +274,25 @@ impl Images {
             return;
         }
         for response in responses {
-            if let Some(requested) = response()
-                && !requested.starts_with("data:")
-            {
-                self.loaded.insert(requested);
+            let (requested, result) = response();
+            if !requested.starts_with("data:") {
+                self.readable.remove(&requested);
+                if let Ok(bytes) = result {
+                    self.failed.remove(&requested);
+                    if let Some(bytes) = bytes
+                        && self.readable.values().map(Bytes::len).sum::<usize>() + bytes.len()
+                            <= 4_000_000
+                        && url::Url::parse(&requested).is_ok_and(|u| {
+                            matches!(u.scheme(), "https" | "http")
+                                && u.origin() == doc.base_url().origin()
+                        })
+                    {
+                        self.readable.insert(requested.clone(), bytes);
+                    }
+                    self.loaded.insert(requested);
+                } else {
+                    self.failed.insert(requested);
+                }
             }
             if let Some(provider) = &self.provider {
                 provider.pending.fetch_sub(1, Ordering::Relaxed);
@@ -331,14 +367,6 @@ impl Images {
                 continue;
             }
             let original = attr(node, "src").map(str::to_owned);
-            let src = original
-                .as_deref()
-                .map(|v| {
-                    base.join(v)
-                        .map(String::from)
-                        .unwrap_or_else(|_| v.to_owned())
-                })
-                .unwrap_or_default();
             // Use Blitz's image cache, request cancellation and layout invalidation.
             // Restore the content attribute without sending a second request.
             doc.mutate().set_attribute(id, name.clone(), &url);
@@ -350,7 +378,7 @@ impl Images {
                     }
                 }
             }
-            self.current.insert(id, Selection { url, src, density });
+            self.current.insert(id, Selection { url, density });
         }
         doc.set_net_provider(provider.inner.clone());
     }

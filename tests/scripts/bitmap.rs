@@ -18,10 +18,22 @@ fn upstream(path: &str, count: usize) {
     );
     let (title, requests) = serve_raw(path, |path, _, _, _| {
         // The pinned CSS references a missing checkerboard background.
-        if path.ends_with("/images/background.png") {
+        if path.ends_with("/images/background.png")
+            || matches!(
+                path,
+                "/images/not-found-at-all.png" | "/html/canvas/element/images/red.png"
+            )
+        {
             return ("404 Not Found".into(), "text/plain".into(), vec![]);
         }
         assert!(!path.contains(".."));
+        if path.ends_with(".gif") {
+            return (
+                "200 OK".into(),
+                "image/gif".into(),
+                fs::read(format!("{ROOT}{path}")).unwrap(),
+            );
+        }
         if path.ends_with(".png") {
             let body = fs::read(format!("{ROOT}{path}")).unwrap_or_else(|e| panic!("{path} {e}"));
             return ("200 OK".into(), "image/png".into(), body);
@@ -67,7 +79,11 @@ fn base64() {
 }
 #[test]
 fn bitmap_sources() {
-    for (name, count) in [("blob-invalidtype", 1), ("sizeOverflow", 7)] {
+    for (name, count) in [
+        ("blob-invalidtype", 1),
+        ("sizeOverflow", 7),
+        ("drawImage-closed", 1),
+    ] {
         upstream(
             &format!("/html/canvas/element/manual/imagebitmap/createImageBitmap-{name}.html"),
             count,
@@ -103,7 +119,7 @@ fn image_data() {
 }
 #[test]
 fn draw_image() {
-    generated("drawing-images-to-the-canvas", "2d.drawImage.", 26);
+    generated("drawing-images-to-the-canvas", "2d.drawImage.", 35);
 }
 #[test]
 fn transformations() {
@@ -352,7 +368,7 @@ fn export_formats() {
     group(
         "/html/semantics/embedded-content/the-canvas-element",
         "to",
-        19,
+        24,
     );
 }
 #[test]
@@ -584,4 +600,338 @@ fn offscreen_message_port() {
         .into(),
     ]);
     assert_eq!(result, json!({"status":0,"count":1,"failures":[]}));
+}
+
+#[test]
+fn renderer_ownership_and_readback() {
+    let result = run(vec![
+        r#"
+    function pixel(source){
+        const d=new OffscreenCanvas(1,1).getContext("2d");
+        d.drawImage(source,0,0);
+        return d.getImageData(0,0,1,1).data;
+    }
+    test(()=>{
+        assert_throws_js(TypeError,()=>new ImageBitmapRenderingContext());
+        const a=document.createElement("canvas");
+        const ctx=a.getContext("bitmaprenderer");
+        assert_true(ctx instanceof ImageBitmapRenderingContext);
+        assert_equals(ctx.canvas,a);
+        assert_equals(ctx,a.getContext("bitmaprenderer"));
+        assert_equals(a.getContext("2d"),null);
+        assert_throws_dom("InvalidStateError",()=>a.transferControlToOffscreen());
+        assert_throws_js(TypeError,()=>ctx.transferFromImageBitmap());
+        assert_throws_js(TypeError,()=>ctx.transferFromImageBitmap(a));
+        const b=new OffscreenCanvas(2,2);
+        b.getContext('2d');
+        assert_equals(b.getContext('bitmaprenderer'),null);
+    },'Context identity, ownership and Web IDL');
+    promise_test(async t=>{
+        const a=new OffscreenCanvas(5,3),dest=a.getContext("bitmaprenderer");
+        assert_throws_dom("UnknownError",()=>a.transferToImageBitmap());
+        const src=new OffscreenCanvas(2,1),ctx=src.getContext("2d");
+        ctx.fillStyle="red";ctx.fillRect(0,0,2,1);
+        const b=src.transferToImageBitmap(),copy=structuredClone(b);
+        dest.transferFromImageBitmap(b);
+        assert_equals(b.width,0);assert_equals(b.height,0);
+        assert_equals(a.width,5);assert_equals(a.height,3);
+        assert_array_equals(pixel(copy),[255,0,0,255]);
+        assert_throws_dom("InvalidStateError",()=>dest.transferFromImageBitmap(b));
+        assert_array_equals(pixel(a),[255,0,0,255]);
+        const exported=await createImageBitmap(await a.convertToBlob());
+        assert_equals(exported.width,2);
+        const result=a.transferToImageBitmap();
+        assert_equals(result.width,2);assert_equals(result.height,1);
+        assert_array_equals(pixel(result),[255,0,0,255]);
+        const next=a.transferToImageBitmap();
+        assert_equals(next.width,2);assert_array_equals(pixel(next),[0,0,0,0]);
+        dest.transferFromImageBitmap(null);
+        const blank=a.transferToImageBitmap();
+        assert_equals(blank.width,5);assert_equals(blank.height,3);
+        assert_array_equals(pixel(blank),[0,0,0,0]);
+    },'Bitmap size, move, detached input and reset to transparent black');
+    promise_test(async t=>{
+        const c=document.createElement("canvas");
+        c.width=1;c.height=1;
+        const off=c.transferControlToOffscreen();
+        const ctx=off.getContext("bitmaprenderer");
+        const src=new ImageData(new Uint8ClampedArray([32,60,80,255]),1);
+        ctx.transferFromImageBitmap(await createImageBitmap(src));
+        assert_array_equals(pixel(c),[0,0,0,0]);
+        await createImageBitmap(src);
+        assert_array_equals(pixel(c),[32,60,80,255]);
+    },"Bitmap renderer presents to placeholder in a later task");
+    "#
+        .into(),
+    ]);
+    assert_eq!(result, json!({"status":0,"count":3,"failures":[]}));
+}
+
+#[test]
+fn image_lifecycle() {
+    let result = run(vec![
+        r#"
+    function sample(){
+        const c=document.createElement('canvas');c.width=2;c.height=1;
+        const ctx=c.getContext("2d");ctx.fillStyle="red";ctx.fillRect(0,0,1,1);
+        return c.toDataURL();
+    }
+    promise_test(async t=>{
+        const img=new Image(20,10);
+        assert_true(img instanceof HTMLImageElement);
+        assert_equals(img.ownerDocument,document);
+        assert_equals(Image.prototype,HTMLImageElement.prototype);
+        assert_equals(img.getAttribute("width"),"20");
+        assert_true(img.complete);
+        assert_equals(img.naturalWidth,0);
+        const src=sample();
+        img.src=src;
+        assert_false(img.complete);
+        const events=[];
+        img.onload=e=>events.push([e.type,e.isTrusted,e.target===img].join(','));
+        await Promise.all([img.decode(),img.decode()]);
+        assert_array_equals(events,["load,true,true"]);
+        assert_true(img.complete);
+        assert_equals(img.currentSrc,src);
+        assert_equals(img.width,20);
+        assert_equals(img.naturalWidth,2);
+        img.removeAttribute("width");
+        assert_equals(img.width,2);
+        const b=await createImageBitmap(img);
+        img.removeAttribute("src");
+        assert_equals(b.width,2);
+        assert_equals(img.naturalWidth,0);
+        const g=new OffscreenCanvas(1,1).getContext("2d");
+        g.drawImage(b,0,0);
+        assert_array_equals(g.getImageData(0,0,1,1).data,[255,0,0,255]);
+    },"Image, reflected dimensions, asynchronous decode and immutable bitmap");
+    promise_test(async t=>{
+        const img=document.createElement("img");
+        const log=[];
+        img.onerror=()=>log.push("error");img.onload=()=>log.push("load");
+        const g=new OffscreenCanvas(1,1).getContext("2d");
+        await promise_rejects_dom(t,"EncodingError",img.decode());
+        img.src="data:image/png,invalid";
+        const previous=img.decode();
+        img.setAttribute("src",sample());
+        g.drawImage(img,0,0);
+        await promise_rejects_dom(t,"EncodingError",previous);
+        await img.decode();
+        assert_array_equals(log,["load"]);
+        img.src="data:image/png,invalid";
+        await promise_rejects_dom(t,"EncodingError",img.decode());
+        assert_true(img.complete);
+        assert_array_equals(log,["load","error"]);
+        assert_throws_dom("InvalidStateError",()=>g.drawImage(img,0,0));
+        await promise_rejects_dom(t,"InvalidStateError",createImageBitmap(img));
+    },"Replacement suppresses stale events and broken images reject decoding");
+    "#
+        .into(),
+    ]);
+    assert_eq!(result, json!({"status":0,"count":2,"failures":[]}));
+}
+
+#[test]
+fn image_redirect_cannot_expose_pixels() {
+    use std::net::TcpListener;
+    let main = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = main.local_addr().unwrap();
+    let external = other.local_addr().unwrap();
+    let (title, requests) = super::modules::serve_listeners(
+        "/",
+        "127.0.0.1",
+        vec![main, other],
+        None,
+        move |path, _, _, _| match path {
+            "/" => (
+                "200 OK".into(),
+                "text/html".into(),
+                br#"<!doctype html><title>waiting</title>
+        <img id="raw" src="/cross"><img id="ok" src="/local">
+        <script>
+        window.onload=async ()=>{
+            const g=new OffscreenCanvas(1,1).getContext('2d');
+            let log=[];
+            for(const id of ["ok","raw"]) {
+                const el=document.getElementById(id);
+                log.push(el.naturalWidth);
+                try{g.drawImage(el,0,0);log.push(g.getImageData(0,0,1,1).data[3]);}
+                catch(e){log.push(e.name)}
+            }
+            const el=new Image();
+            el.src="/go";
+            try{await el.decode();log.push("unexpected")}catch(e){log.push(e.name)}
+            document.title=log.join(" ");
+        };
+        </script>"#
+                    .to_vec(),
+            ),
+            "/go" => (
+                format!("302 Found\r\nLocation: http://{external}/private.png"),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/cross" => (
+                format!("302 Found\r\nLocation: http://{external}/back"),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/back" => (
+                format!("302 Found\r\nLocation: http://{origin}/returned.png"),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/local" => (
+                "302 Found\r\nLocation: /allowed.png".into(),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/allowed.png" | "/returned.png" | "/private.png" => (
+                "200 OK".into(),
+                "image/png".into(),
+                include_bytes!("../../script/tests/upstream/images/green-16x16.png").to_vec(),
+            ),
+            _ => panic!("{path}"),
+        },
+        |_, _| false,
+    );
+    let mut requests = requests;
+    requests.sort();
+    assert_eq!(
+        requests,
+        [
+            "/",
+            "/allowed.png",
+            "/back",
+            "/cross",
+            "/go",
+            "/local",
+            "/returned.png"
+        ]
+    );
+    assert_eq!(title, "16 255 16 SecurityError EncodingError");
+}
+
+fn screenshot(path: &std::path::Path, name: &str) -> Vec<u8> {
+    use std::{io::BufReader, process::Command};
+    let png = std::env::temp_dir().join(format!("{name}-{}.png", std::process::id()));
+    let result = Command::new(super::binary())
+        .args([
+            "--width=640",
+            "--height=500",
+            "--virtual-time-budget=500",
+            "--file",
+        ])
+        .arg(path)
+        .arg("--screenshot")
+        .arg(&png)
+        .env("PATH", "")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && result.stderr.is_empty(),
+        "{result:?}"
+    );
+    let mut reader = png::Decoder::new(BufReader::new(fs::File::open(&png).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(
+        (info.width, info.height, info.color_type),
+        (640, 500, png::ColorType::Rgba)
+    );
+    fs::remove_file(png).unwrap();
+    pixels
+}
+
+#[test]
+fn bitmap_renderer_reftests() {
+    let base = format!(
+        "{ROOT}/html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBitmap"
+    );
+    let mut normal = None;
+    for suffix in ["", "-flipped"] {
+        let actual = screenshot(format!("{base}{suffix}.html").as_ref(), "actual");
+        let expected = screenshot(format!("{base}{suffix}-expected.html").as_ref(), "expected");
+        for color in [[255, 0, 0, 255], [0, 128, 0, 255], [0, 0, 255, 255]] {
+            assert!(
+                expected
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| **p == color)
+                    .count()
+                    > 21500,
+                "missing {color:?}"
+            );
+        }
+        assert_eq!(
+            actual.iter().zip(&expected).position(|(x, y)| x != y),
+            None,
+            "{suffix}"
+        );
+        if let Some(first) = &normal {
+            assert!(&actual != first, "flipY should change the frame");
+        } else {
+            normal = Some(actual);
+        }
+    }
+}
+
+#[test]
+fn connected_image_and_bitmap_pixels() {
+    let file = std::env::temp_dir().join(format!("picture-{}.html", std::process::id()));
+    fs::write(
+        &file,
+        r#"<!doctype html><style>body{margin:0}img,canvas{display:block}</style>
+    <body><script>
+    const src=document.createElement("canvas");src.width=200;src.height=70;
+    const ctx=src.getContext("2d");ctx.fillStyle="red";ctx.fillRect(0,0,200,70);
+    const img=new Image();img.src=src.toDataURL();document.body.appendChild(img);
+    img.decode().then(async()=>{
+        const el=document.createElement("canvas");el.width=200;el.height=70;
+        document.body.appendChild(el);
+        el.getContext("bitmaprenderer").transferFromImageBitmap(await createImageBitmap(img));
+    });
+    </script>"#,
+    )
+    .unwrap();
+    let pixels = screenshot(&file, "picture");
+    fs::remove_file(file).unwrap();
+    for (x, y, expected) in [
+        (50, 10, [255, 0, 0]),
+        (50, 120, [255, 0, 0]),
+        (50, 145, [255, 255, 255]),
+        (205, 10, [255, 255, 255]),
+    ] {
+        let start = 4 * (y * 640 + x);
+        assert_eq!(&pixels[start..start + 3], &expected, "at ({x},{y})");
+    }
+}
+
+#[test]
+fn parser_image_is_ready_for_canvas() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let data = BASE64_STANDARD.encode(include_bytes!(
+        "../../script/tests/upstream/images/green-16x16.png"
+    ));
+    let page = format!(
+        r#"<!doctype html><title>waiting</title>
+    <img id="tile" width="8" height="8" src="data:image/png;base64,{data}">
+    <script>
+    const img=document.getElementById("tile");
+    window.onload=async()=>{{
+        await img.decode();
+        const b=await createImageBitmap(img);
+        const g=new OffscreenCanvas(1,1).getContext("2d");
+        g.drawImage(b,0,0);
+        document.title=[img.complete,img.width,img.naturalWidth,b.width,g.getImageData(0,0,1,1).data[3]].join("-");
+    }};
+    </script>"#
+    );
+    let text = super::parser::run("parser-picture", &page);
+    assert!(text.contains("true-8-16-16-255"), "{text}");
 }

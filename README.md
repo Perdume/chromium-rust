@@ -1,4 +1,4 @@
-# Chromium Rust 0.46.0
+# Chromium Rust 0.47.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -120,11 +120,11 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.44.0에서는 [등대가 비치는 바다](examples/bitmap.html)에서 낮, 노을, 밤을 골라 풍경을 바꿀 수 있습니다. Canvas 2D에 그린 등대와 하늘 일부를 `createImageBitmap`으로 잘라 위아래로 뒤집고 물결을 그립니다. 페이지가 직접 만든 픽셀을 브라우저 창과 헤드리스 PNG에 표시합니다.
 
-`ImageData`와 `ImageBitmap`, 창의 `atob`와 `btoa`를 지원합니다. `createImageBitmap`은 Blob, File, ImageData, ImageBitmap, HTMLCanvasElement, OffscreenCanvas를 받을 수 있습니다. Rust 이미지 디코더로 PNG, JPEG, GIF, WebP, BMP의 첫 프레임을 읽습니다.
+`ImageData`와 `ImageBitmap`, 창의 `atob`와 `btoa`를 지원합니다. `createImageBitmap`은 Blob, File, ImageData, ImageBitmap, HTMLImageElement, HTMLCanvasElement, OffscreenCanvas를 받을 수 있습니다. Rust 이미지 디코더로 PNG, JPEG, GIF, WebP, BMP의 첫 프레임을 읽습니다.
 
 0.45.0의 [산을 건너는 케이블카](examples/atlas.html)에서 전경, 설산, 케이블카를 고르면 화면에 표시할 영역이 바뀝니다. Canvas에 그린 1,800 × 900 풍경을 절반 크기로 줄이거나 그중 900 × 450 영역을 실제 픽셀 크기로 보여 줍니다.
 
-Canvas 2D는 HTMLCanvasElement와 OffscreenCanvas, ImageBitmap을 받는 세 가지 `drawImage` 호출 형식을 지원합니다. 같은 캔버스를 원본으로 쓰면 그리기 직전의 픽셀을 복사합니다. `imageSmoothingEnabled`를 끄면 가장 가까운 픽셀을, 켜면 주변 픽셀의 색과 투명도를 보간한 값을 씁니다. 단색 사각형의 채우기·테두리·지우기, 픽셀 읽기·쓰기, 직선 다각형 경로 채우기, 클리핑 영역 교차, 이동·회전·확대와 축소, 그리기 상태 저장과 복원, 전역 투명도 및 합성 연산 12개를 지원합니다.
+Canvas 2D는 HTMLCanvasElement, OffscreenCanvas, HTMLImageElement, ImageBitmap을 받는 세 가지 `drawImage` 호출 형식을 지원합니다. 같은 캔버스를 원본으로 쓰면 그리기 직전의 픽셀을 복사합니다. `imageSmoothingEnabled`를 끄면 가장 가까운 픽셀을, 켜면 주변 픽셀의 색과 투명도를 보간한 값을 씁니다. 단색 사각형의 채우기·테두리·지우기, 픽셀 읽기·쓰기, 직선 다각형 경로 채우기, 클리핑 영역 교차, 이동·회전·확대와 축소, 그리기 상태 저장과 복원, 전역 투명도 및 합성 연산 12개를 지원합니다.
 
 0.46.0의 [연못의 비단잉어](examples/pond.html)는 `OffscreenCanvas`에 그린 그림을 PNG, JPEG, WebP 중 선택한 형식으로 저장합니다. 그 결과를 다시 디코딩해 화면에 표시하고 실제 파일 크기를 보여 줍니다.
 
@@ -132,7 +132,11 @@ HTML Canvas의 `toDataURL()`과 `toBlob()`, OffscreenCanvas의 `convertToBlob()`
 
 현재 창에서 `transferControlToOffscreen()`으로 그리기 제어권을 옮기면 이후 작업에서 화면을 갱신합니다. `transferToImageBitmap()`은 그린 픽셀을 넘기고 그리기 설정을 유지합니다. 그리기 컨텍스트가 없는 OffscreenCanvas는 `structuredClone`과 MessagePort의 전송 목록에 넣어 옮길 수 있습니다. Web Worker와 별도 스레드에서의 그리기, Chromium의 프레임 합성 타이밍은 아직 지원하지 않습니다.
 
-곡선과 일반 경로의 테두리, 글자, 그라디언트, `Path2D`, `DOMMatrix`, 동영상·HTML 이미지 요소를 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas의 RGBA 데이터 합계는 최대 8 MiB입니다.
+0.47.0에서는 [연못 예제](examples/pond.html)의 저장 결과를 FileReader로 읽고 `new Image()`와 `decode()`로 복원합니다. `createImageBitmap`으로 만든 비트맵은 `bitmaprenderer` 컨텍스트의 `transferFromImageBitmap()`을 거쳐 화면에 표시됩니다. 전달한 비트맵은 닫혀서 너비와 높이가 0이 됩니다. `null`을 넘기면 캔버스 크기의 투명한 화면으로 바뀝니다.
+
+Canvas에서 읽을 수 있는 이미지 원본은 지원하는 래스터 형식의 `data:` URL과 같은 출처의 HTTP(S) 이미지입니다. 리디렉션 도중 다른 출처를 거쳤거나 원본을 안전하게 확보하지 못한 경우 픽셀 접근을 차단합니다. HTML에서 읽은 이미지의 원본 보관 한도는 문서당 4 MB이고 스크립트에서 지정한 HTTP(S) 이미지의 다운로드 한도는 요청당 4 MB입니다. 교차 출처 이미지를 캔버스에 그린 뒤 읽기만 제한하는 동작, 이미지 CORS 설정, SVG를 Canvas에 그리기와 애니메이션 재생은 미구현입니다.
+
+곡선과 일반 경로의 테두리, 글자, 그라디언트, `Path2D`, `DOMMatrix`, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
 
 ## 실행 패키지
 

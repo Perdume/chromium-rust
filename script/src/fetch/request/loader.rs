@@ -7,6 +7,13 @@ use boa_engine::builtins::promise::ResolvingFunctions;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+struct PendingImage {
+    element: JsObject,
+    generation: u64,
+    url: String,
+    body: Option<Vec<u8>>,
+}
+
 struct Pending {
     functions: ResolvingFunctions,
     signal: JsObject,
@@ -18,6 +25,7 @@ struct Registry {
     network: bool,
     serial: u64,
     pending: HashMap<u64, Pending>,
+    images: HashMap<u64, PendingImage>,
     transfers: HashMap<u64, JsValue>,
     outgoing: Vec<(usize, Value)>,
 }
@@ -46,7 +54,7 @@ fn fetch(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
 
 fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
     let state = registry(cx);
-    if state.pending.len() + state.transfers.len() >= 32 {
+    if state.full() {
         return Err(failed());
     }
     state.serial += 1;
@@ -220,7 +228,19 @@ pub(crate) fn receive(data: &Value, cx: &mut Context) -> JsResult<()> {
     let Some(id) = frame["id"].as_u64() else {
         return Ok(());
     };
-    if let Some(stream) = registry(cx).transfers.get(&id).cloned() {
+    if let Some(mut image) = registry(cx).images.remove(&id) {
+        if image.receive(frame) {
+            registry(cx).images.insert(id, image);
+        } else {
+            crate::events::dom::pictures::finish(
+                &image.element,
+                image.generation,
+                &image.url,
+                image.body.as_deref(),
+                cx,
+            )?;
+        }
+    } else if let Some(stream) = registry(cx).transfers.get(&id).cloned() {
         let result = if let Some(chunk) = frame["chunk"].as_str() {
             match BASE64_STANDARD.decode(chunk) {
                 Ok(bytes) => network::push(&stream, &bytes, cx),
@@ -254,6 +274,7 @@ pub(crate) fn active(cx: &mut Context) -> Vec<u64> {
         .pending
         .keys()
         .chain(state.transfers.keys())
+        .chain(state.images.keys())
         .copied()
         .collect()
 }
@@ -261,4 +282,75 @@ pub(crate) fn active(cx: &mut Context) -> Vec<u64> {
 pub(crate) fn needs_dispatch(cx: &Context) -> bool {
     cx.get_data::<Registry>()
         .is_some_and(|r| !r.outgoing.is_empty())
+}
+
+impl Registry {
+    fn full(&self) -> bool {
+        self.pending.len() + self.transfers.len() + self.images.len() >= 32
+    }
+}
+// Keep image requests under the same connection and frame limits as fetch().
+// Only the host can authorize the first hop and every subsequent redirect.
+pub(crate) fn request_image(
+    element: &JsObject,
+    generation: u64,
+    url: &str,
+    cx: &mut Context,
+) -> bool {
+    let state = registry(cx);
+    if !state.network || state.full() || url.len() > 65536 {
+        return false;
+    }
+    state.serial += 1;
+    let id = state.serial;
+    let frame = json!({"id":id,"method":"GET","url":url.split('#').next().unwrap(),"mode":"same-origin","headers":[],"redirect":"follow","integrity":""});
+    let size = frame.to_string().len();
+    if size + state.outgoing.iter().map(|(n, _)| n).sum::<usize>() > 5_500_000 {
+        return false;
+    }
+    state.outgoing.push((size, frame));
+    state.images.insert(
+        id,
+        PendingImage {
+            element: element.clone(),
+            generation,
+            url: url.into(),
+            body: None,
+        },
+    );
+    true
+}
+pub(crate) fn cancel_image(element: &JsObject, cx: &mut Context) {
+    let state = registry(cx);
+    if let Some(id) = state
+        .images
+        .iter()
+        .find_map(|(&id, p)| (&p.element == element).then_some(id))
+    {
+        state.images.remove(&id);
+        state.outgoing.retain(|(_, r)| r["id"] != id);
+    }
+}
+impl PendingImage {
+    // Until a valid header frame arrives there is no readable response.
+    fn receive(&mut self, frame: &Value) -> bool {
+        if frame["stream"] == true && frame["type"] == "basic" && self.body.is_none() {
+            self.body = Some(Vec::new());
+            return true;
+        }
+        if let Some(body) = self.body.as_mut() {
+            if frame["done"] == true {
+                return false;
+            }
+            if let Some(s) = frame["chunk"].as_str()
+                && let Ok(chunk) = BASE64_STANDARD.decode(s)
+                && body.len() + chunk.len() <= 4_000_000
+            {
+                body.extend_from_slice(&chunk);
+                return true;
+            }
+        }
+        self.body = None;
+        false
+    }
 }

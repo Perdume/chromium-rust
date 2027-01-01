@@ -83,7 +83,7 @@ fn initialize(
         let source = if name == "click" {
             data["onclick"][i].as_str()
         } else if (name == "toggle" && details)
-            || (name != "toggle" && get(o, |n| n.name == "SCRIPT"))
+            || (name != "toggle" && get(o, |n| n.name == "SCRIPT" || n.name == "IMG"))
         {
             data["nodes"][i]["attrs"][format!("on{name}")].as_str()
         } else {
@@ -271,11 +271,15 @@ pub fn snapshot(
             }));
         }
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
-        if tag == "CANVAS"
-            && root(o) == *doc
-            && let Some(frame) = canvas::frame(o, &mut canvas_bytes)?
-        {
-            row["canvas"] = frame;
+        if (tag == "CANVAS" || tag == "IMG") && root(o) == *doc {
+            let frame = if tag == "CANVAS" {
+                canvas::frame(o, &mut canvas_bytes)?
+            } else {
+                pictures::frame(o, &mut canvas_bytes)?
+            };
+            if let Some(frame) = frame {
+                row["pixels"] = frame;
+            }
         }
         rows.push(row);
     }

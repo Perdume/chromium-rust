@@ -20,7 +20,7 @@ footer{margin-top:16px}
 #status{font:bold 15px sans-serif}
 </style>
 <main>
-<header><b>KOI POND</b><span>CHROMIUM RUST 0.46</span></header>
+<header><b>KOI POND</b><span>CHROMIUM RUST 0.47</span></header>
 <section><h1>연못의 비단잉어</h1>
 <nav><button id="png" class="chosen">PNG</button><button id="jpeg">JPEG</button><button id="webp">WebP</button></nav></section>
 <canvas id="pond" width="900" height="450"></canvas>
@@ -29,7 +29,7 @@ footer{margin-top:16px}
 <script>
 const el=id=>document.getElementById(id);
 const source=new OffscreenCanvas(900,450), g=source.getContext("2d");
-const view=el("pond").transferControlToOffscreen().getContext("2d");
+const view=el("pond").transferControlToOffscreen().getContext("bitmaprenderer");
 function shape(color,points) {
   g.fillStyle=color;g.beginPath();g.moveTo(...points[0]);
   for(let i=1;i<points.length;i++)g.lineTo(...points[i]);
@@ -127,13 +127,21 @@ async function show(kind) {
   for(const id of ["png","jpeg","webp"])el(id).className=id===kind?"chosen":"";
   const file=await source.convertToBlob({type:"image/"+kind,quality:.85});
   if(current!==n)return;
-  const bitmap=await createImageBitmap(file);
+  const img=new Image();
+  img.src=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  await img.decode();
+  if(current!==n)return;
+  const bitmap=await createImageBitmap(img);
   if(current===n) {
-    view.drawImage(bitmap,0,0);
+    view.transferFromImageBitmap(bitmap);
     el("status").textContent=el(kind).textContent+"로 저장한 그림";
     el("size").textContent="900 × 450 px  /  "+(file.size/1024).toFixed(1)+" KiB";
-  }
-  bitmap.close();
+  } else bitmap.close();
 }
 for(const id of ["png","jpeg","webp"])el(id).onclick=()=>show(id);
 show("png");

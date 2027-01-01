@@ -200,23 +200,13 @@ impl Realm {
                 && let Some(node) = self.nodes.get(index as usize)
                 && let Some(src) = pair[1].as_str()
             {
-                node.set(js_string!("currentSrc"), JsString::from(src), false, cx)?;
-                node.set(
-                    js_string!("src"),
-                    JsString::from(pair[2].as_str().unwrap_or_default()),
-                    false,
-                    cx,
-                )?;
-                node.set(
-                    js_string!("naturalWidth"),
-                    pair[3].as_f64().unwrap_or_default(),
-                    false,
-                    cx,
-                )?;
-                node.set(
-                    js_string!("naturalHeight"),
-                    pair[4].as_f64().unwrap_or_default(),
-                    false,
+                events::dom::pictures::selected(
+                    node,
+                    src,
+                    pair[2].as_str(),
+                    pair[5] == true,
+                    pair[3].as_u64().unwrap_or_default() as u32,
+                    pair[4].as_u64().unwrap_or_default() as u32,
                     cx,
                 )?;
             }

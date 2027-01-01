@@ -24,6 +24,7 @@ pub struct Worker {
     reader: BufReader<ChildStdout>,
     ids: Vec<NodeId>,
     clicks: Vec<NodeId>,
+    image_sources: std::collections::HashMap<NodeId, String>,
     global_click: bool,
     click_allowed: bool,
     previous: Value,
@@ -386,6 +387,7 @@ impl Worker {
                 reader,
                 ids,
                 clicks: Vec::new(),
+                image_sources: Default::default(),
                 global_click: false,
                 click_allowed: true,
                 previous,
@@ -413,17 +415,33 @@ impl Worker {
         let (width, height) = viewport.logical_size();
         request["visible"] = json!(page.scripts != Mode::Background);
         request["viewport"] = json!([width, height, viewport.scale()]);
+        use base64::prelude::{BASE64_STANDARD, Engine as _};
         let mut images = Vec::new();
+        let mut input_budget = 5_400_000usize;
         let mut remaining = 1_000_000usize;
         for (index, id) in self.ids.iter().enumerate() {
             if let Some(selected) = page.images.current.get(id) {
-                let Some(rest) = remaining.checked_sub(selected.url.len() + selected.src.len())
-                else {
+                let Some(rest) = remaining.checked_sub(selected.url.len()) else {
                     break;
                 };
                 remaining = rest;
                 let (w, h) = selected.natural_size(&page.doc, *id);
-                images.push(json!([index, selected.url, selected.src, w, h]));
+                let failed = page.images.failed(&selected.url);
+                if failed || self.image_sources.get(id) != Some(&selected.url) {
+                    self.image_sources.remove(id);
+                }
+                let mut source = None;
+                if w != 0
+                    && h != 0
+                    && !self.image_sources.contains_key(id)
+                    && let Some(bytes) = page.images.source(&selected.url)
+                    && let Some(left) = input_budget.checked_sub(bytes.len().div_ceil(3) * 4)
+                {
+                    input_budget = left;
+                    source = Some(BASE64_STANDARD.encode(bytes));
+                    self.image_sources.insert(*id, selected.url.clone());
+                }
+                images.push(json!([index, selected.url, source, w, h, failed]));
             }
         }
         request["images"] = Value::Array(images);

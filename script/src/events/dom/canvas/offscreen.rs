@@ -72,7 +72,7 @@ pub(in crate::events::dom) fn transfer_control(
     if !is_canvas(o) {
         return Err(invalid("Expected HTMLCanvasElement"));
     }
-    if get(o, |n| n.placeholder || n.context_2d.is_some()) {
+    if get(o, |n| n.placeholder || n.canvas_context.is_some()) {
         return Err(event::exception("InvalidStateError", cx)?);
     }
     let target = create(
@@ -114,6 +114,13 @@ fn transfer_bitmap(o: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
     let Some(ctx) = context_object(o) else {
         return Err(event::exception("InvalidStateError", cx)?);
     };
+    if ctx.is::<Renderer>() {
+        let Some(image) = ctx.downcast_mut::<Renderer>().unwrap().take() else {
+            return Err(event::exception("UnknownError", cx)?);
+        };
+        present(o, cx);
+        return Ok(bitmap::Bitmap::from_data(bitmap::Bitmap(Some(image)), cx)?.into());
+    }
     let (w, h) = (dimension(o, "width"), dimension(o, "height"));
     if !pixels::fits(w, h) {
         return Err(event::exception("UnknownError", cx)?);
@@ -171,7 +178,7 @@ pub(super) fn present(o: &JsObject, cx: &mut Context) {
             Some(obj) => obj,
             None => {
                 let obj = make_context(&placeholder, true, cx)?;
-                update(&placeholder, |n| n.context_2d = Some(obj.clone()));
+                update(&placeholder, |n| n.canvas_context = Some(obj.clone()));
                 obj
             }
         };

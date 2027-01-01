@@ -213,6 +213,9 @@ pub(super) fn snapshot(source: &JsObject, cx: &mut Context) -> JsResult<Rc<RgbaI
     if let Some(data) = source.downcast_ref::<ImageData>() {
         return data.pixels(cx).map(Rc::new);
     }
+    if dom::pictures::is_image(source) {
+        return dom::pictures::snapshot(source, cx);
+    }
     dom::canvas::snapshot(source, cx).map(Rc::new)
 }
 
@@ -224,6 +227,7 @@ fn prepare(args: &[JsValue], cx: &mut Context) -> JsResult<JsPromise> {
     if blob.is_none()
         && !source.is::<Bitmap>()
         && !source.is::<ImageData>()
+        && !dom::pictures::is_image(&source)
         && !dom::canvas::is_canvas(&source)
         && !dom::canvas::offscreen::is_offscreen(&source)
     {

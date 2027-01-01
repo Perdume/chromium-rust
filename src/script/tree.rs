@@ -106,9 +106,9 @@ pub(super) fn apply(
     let mut canvas_bytes = 8 * 1024 * 1024;
     let mut frames = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        if let Some(frame) = row.get("canvas") {
-            if row["tagName"] != "CANVAS" {
-                return Err("pixels on non-canvas node".into());
+        if let Some(frame) = row.get("pixels") {
+            if !matches!(row["tagName"].as_str(), Some("CANVAS" | "IMG")) {
+                return Err("pixels on unexpected element".into());
             }
             frames.push((i, canvas_frame(frame, &mut canvas_bytes)?));
         }
@@ -125,7 +125,9 @@ pub(super) fn apply(
         let attrs = rows[i]["attrs"].as_object().unwrap();
         let before = old[i]["attrs"].as_object();
         let reflected = |key: &str| {
-            reflected(key) || (rows[i]["tagName"] == "CANVAS" && matches!(key, "width" | "height"))
+            reflected(key)
+                || (matches!(rows[i]["tagName"].as_str(), Some("CANVAS" | "IMG"))
+                    && matches!(key, "width" | "height"))
         };
         for key in before
             .into_iter()

@@ -1,5 +1,7 @@
 // HTMLCanvasElement and the ImageData methods of BaseRenderingContext2D.
 // See upstream/NOTICES. Surfaces are created lazily and reset on resize.
+mod renderer;
+use renderer::Renderer;
 mod draw;
 pub(super) mod encode;
 pub(in crate::events) mod offscreen;
@@ -38,7 +40,7 @@ fn context_object(o: &JsObject) -> Option<JsObject> {
     if let Some(s) = &target.offscreen {
         s.context.clone()
     } else {
-        target.dom.as_ref()?.context_2d.clone()
+        target.dom.as_ref()?.canvas_context.clone()
     }
 }
 pub(super) fn dimension(o: &JsObject, key: &str) -> u32 {
@@ -47,19 +49,22 @@ pub(super) fn dimension(o: &JsObject, key: &str) -> u32 {
     {
         return if key == "width" { s.width } else { s.height };
     }
-    attr(o, key)
-        .and_then(|s| {
-            let s = s.to_std_string_lossy();
-            let s = s.trim_start_matches([' ', '\t', '\n', '\r', '\u{c}']);
-            let s = s.strip_prefix('+').unwrap_or(s);
-            let len = s.bytes().take_while(u8::is_ascii_digit).count();
-            s[..len].parse::<i32>().ok().map(|v| v as u32)
-        })
-        .unwrap_or(if key == "width" { 300 } else { 150 })
+    attribute_size(o, key).unwrap_or(if key == "width" { 300 } else { 150 })
+}
+pub(super) fn attribute_size(o: &JsObject, key: &str) -> Option<u32> {
+    attr(o, key).and_then(|s| {
+        let s = s.to_std_string_lossy();
+        let s = s.trim_start_matches([' ', '\t', '\n', '\r', '\u{c}']);
+        let s = s.strip_prefix('+').unwrap_or(s);
+        let len = s.bytes().take_while(u8::is_ascii_digit).count();
+        s[..len].parse::<i32>().ok().map(|v| v as u32)
+    })
 }
 pub(super) fn reset(o: &JsObject) {
     if let Some(context) = context_object(o) {
-        let mut state = context.downcast_mut::<Context2D>().unwrap();
+        let Some(mut state) = context.downcast_mut::<Context2D>() else {
+            return;
+        };
         state.pixels = None;
         state.paint = paint::Paint {
             opaque: state.paint.opaque,
@@ -99,18 +104,26 @@ pub(super) fn context(o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
     } else if get(o, |n| n.placeholder) {
         return Err(event::exception("InvalidStateError", cx)?);
     }
-    if id != "2d" {
+    if !matches!(id.as_str(), "2d" | "bitmaprenderer") {
         return Ok(JsValue::null());
     }
     if let Some(context) = context_object(o) {
-        return Ok(context.into());
+        return Ok(if context.is::<Renderer>() == (id == "bitmaprenderer") {
+            context.into()
+        } else {
+            JsValue::null()
+        });
     }
-    let context = make_context(o, alpha, cx)?;
+    let context = if id == "bitmaprenderer" {
+        Renderer::create(o, alpha, cx)?
+    } else {
+        make_context(o, alpha, cx)?
+    };
     if off {
         offscreen::write(o, |s| s.context = Some(context.clone()));
         offscreen::present(o, cx);
     } else {
-        update(o, |n| n.context_2d = Some(context.clone()));
+        update(o, |n| n.canvas_context = Some(context.clone()));
     }
     Ok(context.into())
 }
@@ -152,6 +165,13 @@ pub(in crate::events) fn snapshot(node: &JsObject, cx: &mut Context) -> JsResult
     }
     let (w, h) = dimensions(node, cx)?;
     if let Some(obj) = context_object(node) {
+        if let Some(renderer) = obj.downcast_ref::<Renderer>() {
+            return Ok(renderer
+                .pixels
+                .as_deref()
+                .cloned()
+                .unwrap_or_else(|| RgbaImage::new(w, h)));
+        }
         let state = obj.downcast_ref::<Context2D>().unwrap();
         return Ok(state
             .pixels
@@ -162,10 +182,12 @@ pub(in crate::events) fn snapshot(node: &JsObject, cx: &mut Context) -> JsResult
 }
 // Send each changed backing store once. Do not expose it as a DOM attribute.
 pub(super) fn frame(o: &JsObject, remaining: &mut usize) -> JsResult<Option<serde_json::Value>> {
-    use base64::prelude::{BASE64_STANDARD, Engine as _};
     let Some(context) = context_object(o) else {
         return Ok(None);
     };
+    if let Some(mut renderer) = context.downcast_mut::<Renderer>() {
+        return renderer.frame(remaining);
+    }
     let mut state = context.downcast_mut::<Context2D>().unwrap();
     if !state.dirty {
         return Ok(None);
@@ -176,7 +198,16 @@ pub(super) fn frame(o: &JsObject, remaining: &mut usize) -> JsResult<Option<serd
             state.pixels = Some(state.paint.blank(w, h));
         }
     }
-    let frame = if let Some(image) = &state.pixels {
+    let frame = serialize_frame(state.pixels.as_ref(), remaining)?;
+    state.dirty = false;
+    Ok(Some(frame))
+}
+pub(super) fn serialize_frame(
+    pixels: Option<&RgbaImage>,
+    remaining: &mut usize,
+) -> JsResult<serde_json::Value> {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let frame = if let Some(image) = pixels {
         *remaining = remaining
             .checked_sub(image.as_raw().len())
             .ok_or_else(|| invalid("Canvas frame budget exceeded"))?;
@@ -188,8 +219,7 @@ pub(super) fn frame(o: &JsObject, remaining: &mut usize) -> JsResult<Option<serd
     } else {
         serde_json::Value::Null
     };
-    state.dirty = false;
-    Ok(Some(frame))
+    Ok(frame)
 }
 
 fn get_style(key: &str, this: &JsValue) -> JsResult<JsValue> {
@@ -322,7 +352,12 @@ fn with_pixels(
 fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let source = required(args, 0)?
         .as_object()
-        .filter(|o| o.is::<bitmap::Bitmap>() || is_canvas(o) || offscreen::is_offscreen(o))
+        .filter(|o| {
+            o.is::<bitmap::Bitmap>()
+                || pictures::is_image(o)
+                || is_canvas(o)
+                || offscreen::is_offscreen(o)
+        })
         .ok_or_else(|| invalid("Expected CanvasImageSource"))?;
     let count = match args.len() {
         3 => 2,
@@ -336,6 +371,9 @@ fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<Js
         *v = arg.to_number(cx)?;
     }
     // Snapshot after all conversions, before borrowing the target for self-draws.
+    if pictures::is_image(&source) && pictures::unavailable(&source) {
+        return Ok(JsValue::undefined());
+    }
     let image = bitmap::snapshot(&source, cx)?;
     if !coords.iter().all(|n| n.is_finite()) {
         return Ok(JsValue::undefined());
@@ -583,6 +621,7 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     Ok(())
 }
 pub(super) fn install(host: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    cx.register_global_class::<Renderer>()?;
     cx.register_global_class::<Context2D>()?;
     cx.register_global_class::<OffscreenContext>()?;
     offscreen::install(host, cx)

@@ -25,7 +25,7 @@ use blitz_traits::net::{DataUriNetProvider, NetHandler, NetProvider, Request};
 pub use fetch::Fetch;
 pub use referrer::Policy;
 use serde_json::Value;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use ureq::ResponseExt;
@@ -59,7 +59,8 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.46 (Linux; Blitz)")
+            .save_redirect_history(true)
+            .user_agent("ChromiumRust/0.47 (Linux; Blitz)")
             .build();
         Self {
             web: config.into(),
@@ -210,9 +211,11 @@ impl Client {
             std::thread::spawn(move || {
                 loop {
                     let job = rx.lock().unwrap().recv();
-                    let (request, handler, tracker) = match job {
+                    let (request, handler, tracker, image) = match job {
                         Err(_) => break,
-                        Ok(Job::Render(req, handler, tracker)) => (req, handler, tracker),
+                        Ok(Job::Render(req, handler, tracker, image)) => {
+                            (req, handler, tracker, image)
+                        }
                         Ok(Job::Script(url, kind, sender, tracker)) => {
                             let _ = sender.send(agent.read_script(&url, kind));
                             tracker.complete();
@@ -222,6 +225,19 @@ impl Client {
                     let uri = request.url.to_string();
                     let result = agent.get(&request.url).and_then(|mut response| {
                         let dest = response.get_uri().to_string();
+                        // The image provider must also check this request's
+                        // origin against the document before sharing bytes.
+                        if let Some(clean) = image {
+                            let origin = request.url.origin();
+                            let allowed = response.get_redirect_history().is_some_and(|h| {
+                                !h.is_empty()
+                                    && h.iter().all(|hop| {
+                                        Url::parse(&hop.to_string())
+                                            .is_ok_and(|u| u.origin() == origin)
+                                    })
+                            });
+                            clean.store(allowed, Ordering::Release);
+                        }
                         response
                             .body_mut()
                             .with_config()
@@ -271,7 +287,12 @@ pub enum ScriptKind {
 }
 struct Download(Fetch, mpsc::SyncSender<Option<Value>>, std::sync::Weak<()>);
 enum Job {
-    Render(Request, Box<dyn NetHandler>, Arc<Tracker>),
+    Render(
+        Request,
+        Box<dyn NetHandler>,
+        Arc<Tracker>,
+        Option<Arc<AtomicBool>>,
+    ),
     Script(
         Url,
         ScriptKind,
@@ -327,6 +348,17 @@ impl Resources {
 }
 impl NetProvider for Resources {
     fn fetch(&self, doc: usize, req: Request, handler: Box<dyn NetHandler>) {
+        self.fetch_resource(doc, req, handler, None);
+    }
+}
+impl Resources {
+    pub fn fetch_resource(
+        &self,
+        doc: usize,
+        req: Request,
+        handler: Box<dyn NetHandler>,
+        image: Option<Arc<AtomicBool>>,
+    ) {
         if req.url.scheme() == "data" {
             DataUriNetProvider::default().fetch(doc, req, handler);
             self.tracker.revision.fetch_add(1, Ordering::SeqCst);
@@ -335,12 +367,12 @@ impl NetProvider for Resources {
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);
         if let Err(error) = self
             .tx
-            .try_send(Job::Render(req, handler, self.tracker.clone()))
+            .try_send(Job::Render(req, handler, self.tracker.clone(), image))
         {
             let job = match error {
                 mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j,
             };
-            if let Job::Render(request, handler, _) = job {
+            if let Job::Render(request, handler, _, _) = job {
                 handler.error(request.url.to_string(), "resource limit".into());
             }
             self.tracker.pending.fetch_sub(1, Ordering::SeqCst);
