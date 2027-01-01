@@ -94,7 +94,9 @@ fn run(
 }
 
 fn candidate(o: &JsObject) -> bool {
-    get(o, |n| n.kind == 1 && n.name == "SCRIPT" && !n.started)
+    get(o, |n| {
+        n.kind == 1 && n.html() && n.name == "SCRIPT" && !n.started
+    })
 }
 
 fn script_kind(o: &JsObject) -> (bool, bool) {

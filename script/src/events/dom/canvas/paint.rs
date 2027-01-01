@@ -85,16 +85,8 @@ impl Paint {
     pub fn blank(&self, w: u32, h: u32) -> RgbaImage {
         RgbaImage::from_pixel(w, h, self.clear_color())
     }
-    pub fn concat(&mut self, [a, b, c, d, e, f]: [f64; 6]) {
-        let [xx, yx, xy, yy, x, y] = self.transform;
-        self.transform = [
-            xx * a + xy * b,
-            yx * a + yy * b,
-            xx * c + xy * d,
-            yx * c + yy * d,
-            xx * e + xy * f + x,
-            yx * e + yy * f + y,
-        ];
+    pub fn concat(&mut self, rhs: [f64; 6]) {
+        self.transform = super::matrix::multiply(self.transform, rhs);
     }
     fn composite(&self, src: Rgba<u8>, dest: &mut Rgba<u8>) {
         let s = f64::from(src[3]) * self.alpha / 255.;
@@ -194,7 +186,7 @@ impl Paint {
         if name == "strokeRect" {
             let radius = self.line_width / 2.;
             let inside = area.expand(-radius);
-            let brush = self.stroke.prepare();
+            let brush = self.stroke.prepare(self.smooth);
             self.render(dest, area.expand(radius), |x, y| {
                 (!inside.contains(x, y)).then(|| brush.sample(x, y))
             });
@@ -202,7 +194,7 @@ impl Paint {
             self.mode = "clear";
             self.render(dest, area, |_, _| Some(Rgba([0; 4])));
         } else {
-            let brush = self.fill.prepare();
+            let brush = self.fill.prepare(self.smooth);
             self.render(dest, area, |x, y| Some(brush.sample(x, y)));
         }
     }

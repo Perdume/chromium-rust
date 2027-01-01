@@ -225,8 +225,18 @@ impl Images {
     pub fn source(&self, url: &str) -> Option<&[u8]> {
         self.readable.get(url).map(AsRef::as_ref)
     }
-    pub fn failed(&self, url: &str) -> bool {
+    // A successful fetch can still fail in ImageHandler::parse. After
+    // doc.handle_messages(), inspect the decoded resource itself, not
+    // its CSS dimensions (which can round to zero for a valid image).
+    pub fn failed(&self, doc: &BaseDocument, id: NodeId, url: &str) -> bool {
         self.failed.contains(url)
+            || (self.loaded.contains(url)
+                && !matches!(
+                    doc.get_node(id)
+                        .and_then(|n| n.element_data())
+                        .and_then(|e| e.image_data()),
+                    Some(ImageData::Raster(_) | ImageData::Svg(_))
+                ))
     }
     pub fn density(&self, id: NodeId) -> f32 {
         self.current.get(&id).map_or(1., |image| image.density)

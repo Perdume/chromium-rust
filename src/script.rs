@@ -426,7 +426,7 @@ impl Worker {
                 };
                 remaining = rest;
                 let (w, h) = selected.natural_size(&page.doc, *id);
-                let failed = page.images.failed(&selected.url);
+                let failed = page.images.failed(&page.doc, *id, &selected.url);
                 if failed || self.image_sources.get(id) != Some(&selected.url) {
                     self.image_sources.remove(id);
                 }

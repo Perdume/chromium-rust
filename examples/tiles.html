@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>단청 꽃무늬</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f4e9;color:#193938;font:16px sans-serif}
+main{max-width:1000px;margin:auto;padding:28px 5vw}
+header,section,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{font:12px monospace;letter-spacing:2px;border-bottom:1px solid #9aa69d;padding-bottom:15px}
+header b{color:#a7432c;letter-spacing:3px}
+section{margin:22px 0 18px}
+h1{margin:0;font:bold 32px serif;letter-spacing:-1px}
+nav{gap:6px}
+button{background:transparent;color:#143c39;padding:9px 15px;border:1px solid #a7b0a2;font:bold 14px sans-serif;border-radius:4px}
+button.on{background:#153e38;border-color:#153e38;color:#fff9df}
+canvas{display:block;width:100%;height:auto}
+footer{margin-top:16px;font-size:14px;color:#49645a}
+small{font:13px monospace;letter-spacing:1px}
+</style>
+<main>
+<header><b>DANCHEONG</b><span>CANVAS &nbsp; / &nbsp; 049</span></header>
+<section><h1>단청 꽃무늬</h1>
+<nav><button id="square" class="on">바둑판</button><button id="diamond">마름모</button><button id="detail">확대</button></nav></section>
+<canvas id="cloth" width="800" height="400"></canvas>
+<footer><span id="note"></span><small>800 × 400 px</small></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const cell=new OffscreenCanvas(320,320), t=cell.getContext("2d");
+const paper=new OffscreenCanvas(1600,800), g=paper.getContext("2d");
+const display=el("cloth").getContext("2d");
+const ink="#102f37",jade="#008177",mint="#89c6a5",cream="#fff1c6",
+      clay="#c44630",peach="#ff9262",gold="#edb546",pine="#075651";
+const turn=2*Math.PI;
+function dot(x,y,r,color){
+  t.beginPath();t.arc(x,y,r,0,turn);t.fillStyle=color;t.fill();
+}
+function ring(r,color){dot(0,0,r,color)}
+function around(n,draw){
+  t.save();
+  for(let i=0;i<n;i++){draw(i);t.rotate(turn/n)}
+  t.restore();
+}
+function leaf(from,to,width,color){
+  t.beginPath();t.moveTo(0,-from);
+  t.lineTo(width,-(from+to)*.5);t.lineTo(0,-to);
+  t.lineTo(-width,-(from+to)*.5);t.closePath();
+  t.fillStyle=color;t.fill();
+}
+function flower(){
+  ring(134,ink);ring(130,mint);ring(125,ink);ring(121,jade);
+  around(32,()=>dot(0,-113,3.2,cream));
+  ring(106,ink);ring(102,gold);ring(98,ink);ring(94,pine);
+  around(8,()=>{
+    dot(0,-62,33,ink);dot(0,-62,29,cream);
+    dot(0,-62,24,clay);dot(0,-59,19,peach);dot(0,-54,14,clay);
+  });
+  t.save();t.rotate(turn/16);
+  around(8,()=>{leaf(13,92,22,ink);leaf(19,83,17,mint);leaf(29,74,10,jade);dot(0,-59,4,cream)});
+  t.restore();
+  ring(46,ink);ring(41,gold);ring(36,clay);
+  around(8,()=>dot(0,-26,6.5,cream));
+  ring(18,ink);ring(14,jade);ring(9,gold);
+}
+t.fillStyle=pine;t.fillRect(0,0,320,320);
+t.translate(160,160);
+around(4,()=>{
+  t.save();t.translate(-160,-160);
+  ring(119,ink);ring(115,jade);ring(107,mint);ring(102,ink);ring(98,pine);
+  around(12,()=>{leaf(25,96,19,ink);leaf(34,89,14,gold);leaf(46,79,8,clay)});
+  ring(44,ink);ring(39,peach);ring(33,clay);
+  around(8,()=>dot(0,-23,5,cream));
+  ring(16,ink);ring(12,mint);
+  t.restore();
+  leaf(92,223,50,ink);leaf(103,213,43,mint);
+  leaf(112,202,36,jade);leaf(124,194,29,ink);
+  leaf(133,187,22,cream);leaf(140,180,15,clay);
+});
+flower();
+const motif=g.createPattern(cell,"repeat");
+const modes={square:[1,0,"바둑판 배열"],diamond:[.8,45,"마름모 배열"],detail:[2,0,"꽃무늬 두 배 확대"]};
+function show(key){
+  const [scale,degrees,title]=modes[key];
+  motif.setTransform(new DOMMatrix().translate(800,400).rotate(degrees).scale(scale).translate(-160,-160));
+  g.fillStyle=motif;g.fillRect(0,0,1600,800);
+  display.drawImage(paper,0,0,800,400);
+  for(const id of Object.keys(modes))el(id).className=id===key?"on":"";
+  el("note").textContent=title+"  ·  "+degrees+"°";
+}
+for(const key of Object.keys(modes))el(key).onclick=()=>show(key);
+show("square");
+</script>
+</html>

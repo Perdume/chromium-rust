@@ -5,9 +5,11 @@ use renderer::Renderer;
 mod draw;
 pub(super) mod encode;
 mod gradient;
+mod matrix;
 pub(in crate::events) mod offscreen;
 mod paint;
 mod path;
+mod pattern;
 use super::*;
 use bitmap::{
     ImageData,
@@ -31,7 +33,7 @@ pub(in crate::events) fn is_canvas(o: &JsObject) -> bool {
     o.downcast_ref::<Target>().is_some_and(|t| {
         t.dom
             .as_ref()
-            .is_some_and(|n| n.kind == 1 && n.name == "CANVAS")
+            .is_some_and(|n| n.kind == 1 && n.html() && n.name == "CANVAS")
     })
 }
 fn context_object(o: &JsObject) -> Option<JsObject> {
@@ -297,7 +299,7 @@ fn transform(name: &str, obj: &JsObject, args: &[JsValue], cx: &mut Context) -> 
             [cos, sin, -sin, cos, 0., 0.]
         }
         "resetTransform" => paint::IDENTITY,
-        "setTransform" if args.is_empty() => paint::IDENTITY,
+        "setTransform" if args.len() <= 1 => matrix::dictionary(args.get_or_undefined(0), cx)?,
         _ => numbers(args, cx)?,
     };
     if matrix.iter().all(|n| n.is_finite()) {
@@ -332,8 +334,8 @@ fn with_pixels(
     state.dirty = true;
     Ok(JsValue::undefined())
 }
-fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
-    let source = required(args, 0)?
+fn image_source(args: &[JsValue]) -> JsResult<JsObject> {
+    required(args, 0)?
         .as_object()
         .filter(|o| {
             o.is::<bitmap::Bitmap>()
@@ -341,7 +343,10 @@ fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<Js
                 || is_canvas(o)
                 || offscreen::is_offscreen(o)
         })
-        .ok_or_else(|| invalid("Expected CanvasImageSource"))?;
+        .ok_or_else(|| invalid("Expected CanvasImageSource"))
+}
+fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let source = image_source(args)?;
     let count = match args.len() {
         3 => 2,
         5 => 4,
@@ -384,10 +389,14 @@ fn rect(args: &[JsValue], cx: &mut Context) -> JsResult<Rect> {
 fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
     match name {
+        "createPattern" => return pattern::create(args, cx),
+        "getTransform" => {
+            return matrix::value(obj.downcast_ref::<Context2D>().unwrap().paint.transform, cx);
+        }
         "createLinearGradient" | "createRadialGradient" | "createConicGradient" => {
             return gradient::create(name, args, cx);
         }
-        "beginPath" | "moveTo" | "lineTo" | "closePath" | "rect" | "fill" | "clip" => {
+        "arc" | "beginPath" | "moveTo" | "lineTo" | "closePath" | "rect" | "fill" | "clip" => {
             return path::invoke(name, &obj, args, cx);
         }
         "save" | "restore" => {
@@ -561,6 +570,9 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
         class.accessor(JsString::from(key), Some(get), Some(set), ACCESS);
     }
     for (key, len) in [
+        ("createPattern", 2),
+        ("getTransform", 0),
+        ("arc", 5),
         ("createLinearGradient", 4),
         ("createRadialGradient", 6),
         ("createConicGradient", 3),
@@ -610,9 +622,58 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     Ok(())
 }
 pub(super) fn install(host: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    cx.register_global_class::<pattern::Pattern>()?;
+    cx.register_global_class::<matrix::Matrix>()?;
     cx.register_global_class::<gradient::Gradient>()?;
     cx.register_global_class::<Renderer>()?;
     cx.register_global_class::<Context2D>()?;
     cx.register_global_class::<OffscreenContext>()?;
     offscreen::install(host, cx)
+}
+
+#[test]
+#[ignore = "requires upstream/compare-pattern.sh"]
+fn pattern_vectors() {
+    use std::io::Read;
+    let data = std::fs::read(std::env::var("PATTERN_VECTORS").unwrap()).unwrap();
+    let mut bytes = data.as_slice();
+    fn read<const N: usize>(bytes: &mut &[u8]) -> [u8; N] {
+        let mut result = [0; N];
+        bytes.read_exact(&mut result).unwrap();
+        result
+    }
+    for _ in 0..10 {
+        let n = read::<1>(&mut bytes)[0] as usize;
+        let name = std::str::from_utf8(&bytes[..n]).unwrap();
+        bytes = &bytes[n..];
+        let expected = read::<1>(&mut bytes)[0];
+        let actual = pattern::repeat_mode(name).map_or(255, |[x, y]| u8::from(x) + 2 * u8::from(y));
+        assert_eq!(actual, expected, "{name:?}");
+    }
+    for i in 0..100000 {
+        let mask = u32::from_ne_bytes(read(&mut bytes));
+        let fields = std::array::from_fn(|k| {
+            let value = f64::from_ne_bytes(read(&mut bytes));
+            (mask & (1 << k) != 0).then_some(value)
+        });
+        let ok = read::<1>(&mut bytes)[0] != 0;
+        let expected: [f64; 6] = std::array::from_fn(|_| f64::from_ne_bytes(read(&mut bytes)));
+        let result = matrix::fixup(fields);
+        assert_eq!(result.is_some(), ok, "{i}: {fields:?}");
+        if let Some(m) = result {
+            for (a, b) in m.into_iter().zip(expected) {
+                assert!(a == b || a.is_nan() && b.is_nan(), "{i}: {fields:?}");
+            }
+        }
+        let [start, end, a, b] = std::array::from_fn(|_| f32::from_ne_bytes(read(&mut bytes)));
+        assert_eq!(
+            path::angles(start, end, i % 2 == 1),
+            (a, b),
+            "{i}: {start}, {end}"
+        );
+    }
+    assert!(bytes.is_empty());
+    println!(
+        "Blink matched 10 repetition strings, 100000 DOMMatrix2DInit dictionaries and 100000 arc angle pairs"
+    );
 }

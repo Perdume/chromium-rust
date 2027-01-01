@@ -21,6 +21,7 @@ pub use scripts::{execute, external};
 pub(in crate::events) struct Node {
     kind: u8,
     name: JsString,
+    namespace: Option<JsString>,
     text: JsString,
     attrs: Vec<(String, JsString)>,
     children: Vec<JsObject>,
@@ -38,6 +39,14 @@ pub(in crate::events) struct Node {
     content: Option<JsObject>,
     registrations: Vec<boa_gc::Gc<mutations::Registration>>,
     owner: Option<JsObject>,
+}
+
+impl Node {
+    fn html(&self) -> bool {
+        self.namespace
+            .as_ref()
+            .is_some_and(|ns| ns == "http://www.w3.org/1999/xhtml")
+    }
 }
 
 pub(super) struct Prototypes {
@@ -152,6 +161,7 @@ fn target(
         dom: Some(Node {
             kind,
             name: JsString::from(name),
+            namespace: (kind == 1).then_some(js_string!("http://www.w3.org/1999/xhtml")),
             text,
             attrs: vec![],
             children: vec![],
@@ -238,9 +248,16 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
         )
     });
     let new = make(kind(o), &name, text, owner(o), cx);
+    if get(o, |n| n.kind == 1 && !n.html()) {
+        new.set_prototype(Some(
+            cx.get_data::<State>().unwrap().prototypes.element.clone(),
+        ));
+    }
     let ns = get(o, |n| n.namespaced.clone());
     update(&new, |n| {
         n.started = get(o, |old| old.started);
+        n.namespace = get(o, |old| old.namespace.clone());
+        n.image = get(o, |old| old.image.is_some()).then(Box::default);
         n.attrs = attrs;
         n.namespaced = ns
     });
@@ -331,9 +348,18 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         .into(),
         "documentURI" | "URL" => JsString::from(crate::modules::document_url(cx)).into(),
         "nodeName" | "tagName" | "target" => get(o, |n| n.name.clone()).into(),
-        "localName" => JsString::from(get(o, |n| {
-            n.name.to_std_string_lossy().to_ascii_lowercase()
-        }))
+        "namespaceURI" => get(o, |n| n.namespace.clone())
+            .map(Into::into)
+            .unwrap_or_else(JsValue::null),
+        "localName" => get(o, |n| {
+            let tag = n.name.to_std_string_lossy();
+            let local = tag.rsplit(':').next().unwrap();
+            if n.html() {
+                JsString::from(tag.to_ascii_lowercase())
+            } else {
+                JsString::from(local)
+            }
+        })
         .into(),
         "length" => get(o, |n| n.text.len()).into(),
         "nodeType" => i32::from(k).into(),
@@ -478,9 +504,9 @@ fn change_attr(
         if value.is_none() {
             attributes::detach(o, &key);
         }
-        let prepare = key == "src" && value.is_some() && get(o, |n| n.name == "SCRIPT");
+        let prepare = key == "src" && value.is_some() && get(o, |n| n.html() && n.name == "SCRIPT");
         let resize = matches!(key.as_str(), "width" | "height") && canvas::is_canvas(o);
-        let load = key == "src" && pictures::is_image(o);
+        let load = key == "src" && get(o, |n| n.html() && n.image.is_some());
         set_attr(o, key, value);
         if load {
             pictures::changed(o, cx)?;
@@ -646,6 +672,41 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             Ok(JsValue::undefined())
         }
         "cloneNode" => copy_node(o, first.to_boolean(), cx),
+        "createElementNS" => {
+            let ns = required(args, 0)?;
+            let ns = if ns.is_null() || ns.is_undefined() {
+                String::new()
+            } else {
+                ns.to_string(cx)?.to_std_string_lossy()
+            };
+            let tag = required(args, 1)?.to_string(cx)?.to_std_string_lossy();
+            if tag.is_empty() || tag.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '\0']) {
+                return Err(event::exception("InvalidCharacterError", cx)?);
+            }
+            let (prefix, local) = tag.split_once(':').unwrap_or(("", &tag));
+            if (tag.contains(':')
+                && (prefix.is_empty() || ns.is_empty() || local.is_empty() || local.contains(':')))
+                || (prefix == "xml" && ns != "http://www.w3.org/XML/1998/namespace")
+                || ((prefix == "xmlns" || tag == "xmlns")
+                    != (ns == "http://www.w3.org/2000/xmlns/"))
+            {
+                return Err(event::exception("NamespaceError", cx)?);
+            }
+            if ns == "http://www.w3.org/1999/xhtml" {
+                return Ok(element(&tag, owner(o), cx).into());
+            }
+            let obj = make(1, &tag, JsString::default(), owner(o), cx);
+            // Foreign elements never inherit the HTML image or script prototype.
+            obj.set_prototype(Some(
+                cx.get_data::<State>().unwrap().prototypes.element.clone(),
+            ));
+            update(&obj, |n| {
+                n.namespace = (!ns.is_empty()).then(|| JsString::from(ns.as_str()));
+                n.image =
+                    (ns == "http://www.w3.org/2000/svg" && local == "image").then(Box::default);
+            });
+            Ok(obj.into())
+        }
         "createElement" => {
             let tag = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
             if tag.is_empty() || tag.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '\0']) {
@@ -1196,6 +1257,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         &[
             "tagName",
             "localName",
+            "namespaceURI",
             "id",
             "className",
             "attributes",
@@ -1212,6 +1274,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         &doc,
         &[
             ("createElement", 1),
+            ("createElementNS", 2),
             ("createRange", 0),
             ("createTextNode", 1),
             ("createDocumentFragment", 0),

@@ -1,4 +1,4 @@
-# Chromium Rust 0.48.0
+# Chromium Rust 0.49.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -140,7 +140,11 @@ Canvas에서 읽을 수 있는 이미지 원본은 지원하는 래스터 형식
 
 Canvas 2D의 `createLinearGradient`, `createRadialGradient`, `createConicGradient`와 `CanvasGradient.addColorStop`을 지원합니다. 사각형의 채우기와 테두리, 다각형 채우기에 적용할 수 있습니다. 같은 위치에 여러 색을 추가하면 경계가 생기며, 저장한 그리기 상태를 복원해도 그라디언트에 나중에 추가한 색이 반영됩니다. 두 색의 `color-mix()`와 `rgb(from …)` 채널 선택은 일부 구문만 해석합니다.
 
-곡선과 일반 경로의 테두리, 글자, `Path2D`, `DOMMatrix`, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
+0.49.0의 [단청 꽃무늬](examples/tiles.html)에서는 하나의 타일을 바둑판과 마름모로 배치하거나 두 배로 확대할 수 있습니다. `arc()`로 원을 그린 뒤 `createPattern()`으로 타일을 반복합니다. 원본 이미지나 Canvas가 나중에 변경돼도 패턴의 픽셀은 유지됩니다. `CanvasPattern.setTransform()`을 호출하면 같은 패턴을 참조하는 채우기와 테두리에 다음 그리기부터 새 변환이 적용됩니다.
+
+`repeat`, `repeat-x`, `repeat-y`, `no-repeat`을 지원하며 반복을 끈 축에서는 타일 밖을 투명하게 처리합니다. `getTransform()`으로 현재 좌표 변환의 사본을 얻고, `setTransform()`으로 2D 변환을 지정할 수 있습니다. `DOMMatrix`는 계수 6개, CSS `matrix()`와 기본 2D 이동·회전·확대에 한해 지원합니다. 3D 행렬과 일반 CSS 변환 목록은 지원하지 않습니다.
+
+베지어 곡선과 일반 경로의 테두리, 글자, `Path2D`, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
 
 ## 실행 패키지
 

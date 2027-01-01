@@ -21,7 +21,9 @@ fn upstream(path: &str, count: usize) {
         if path.ends_with("/images/background.png")
             || matches!(
                 path,
-                "/images/not-found-at-all.png" | "/html/canvas/element/images/red.png"
+                "/images/no-such-image-really.png"
+                    | "/images/not-found-at-all.png"
+                    | "/html/canvas/element/images/red.png"
             )
         {
             return ("404 Not Found".into(), "text/plain".into(), vec![]);
@@ -1061,4 +1063,181 @@ fn orbit_palette() {
         text.contains("orbit-cache-ok") && text.contains("호박색 고리"),
         "{text}"
     );
+}
+
+#[test]
+fn pattern_element() {
+    generated("fill-and-stroke-styles", "2d.pattern.", 52);
+}
+#[test]
+fn pattern_offscreen() {
+    group(
+        "/html/canvas/offscreen/fill-and-stroke-styles",
+        "2d.pattern.",
+        40,
+    );
+}
+
+#[test]
+fn pattern_transform_and_sampling() {
+    let results=run(vec![r#"
+    const surface=(w=8,h=6)=>new OffscreenCanvas(w,h).getContext('2d');
+    const pixel=(ctx,x,y)=>ctx.getImageData(x,y,1,1).data;
+    const red=[255,0,0,255],blue=[0,0,255,255],empty=[0,0,0,0];
+    function stripes(){
+        const src=surface(2,1);
+        src.fillStyle='red';src.fillRect(0,0,1,1);
+        src.fillStyle='blue';src.fillRect(1,0,1,1);
+        return src.canvas;
+    }
+    test(()=>{
+        const c=surface(),s=stripes();
+        const p=c.createPattern(s,'repeat');
+        assert_throws_js(TypeError,()=>new CanvasPattern());
+        assert_throws_js(TypeError,()=>CanvasPattern.prototype.setTransform.call(c));
+        assert_throws_js(TypeError,()=>c.createPattern(s));
+        assert_throws_js(TypeError,()=>c.createPattern(new ImageData(1,1),'repeat'));
+        assert_throws_dom('DataCloneError',()=>structuredClone(p));
+        assert_throws_dom('InvalidStateError',()=>c.createPattern(s,{toString(){s.width=0;return 'bad'}}));
+        const svg='http://www.w3.org/2000/svg';
+        const image=document.createElementNS(svg,'svg:image').cloneNode();
+        assert_equals(image.namespaceURI,svg);
+        assert_equals(image.localName,'image');
+        assert_equals(c.createPattern(image,'repeat'),null);
+        assert_throws_js(TypeError,()=>c.createPattern(document.createElementNS(svg,'CANVAS'),'repeat'));
+    },"Validate source after argument conversion and preserve SVG namespace on clones");
+    test(()=>{
+        const c=surface(),p=c.createPattern(stripes(),'repeat');
+        c.fillStyle=p;c.strokeStyle=p;c.save();
+        c.fillStyle='white';c.strokeStyle='white';
+        const m=new DOMMatrix([1,0,0,1,0,0]).translateSelf(1,0);
+        assert_equals(m.m41,1);
+        p.setTransform(m); m.m41=0;
+        c.restore();
+        assert_equals(c.fillStyle,p);assert_equals(c.strokeStyle,p);
+        c.fillRect(0,0,8,1);
+        assert_array_equals(pixel(c,0,0),blue);
+        assert_array_equals(pixel(c,1,0),red);
+        c.lineWidth=2;c.strokeRect(1,2,6,3);
+        assert_array_equals(pixel(c,0,2),blue);
+        p.setTransform();c.fillRect(0,3,8,1);
+        assert_array_equals(pixel(c,0,3),red);
+        c.clearRect(0,4,8,1);p.setTransform({a:0});c.fillRect(0,4,8,1);
+        assert_array_equals(pixel(c,4,4),empty);
+    },"Saved styles retain the pattern, setTransform copies its matrix and resets on omission");
+    test(()=>{
+        const c=surface(),s=stripes(),p=c.createPattern(s,'repeat-x');
+        const keys=[];
+        const input=new Proxy({e:2,m41:2,f:1},{get(o,k){keys.push(k);return o[k]}});
+        p.setTransform(input);
+        assert_array_equals(keys,['a','b','c','d','e','f','m11','m12','m21','m22','m41','m42']);
+        assert_throws_js(TypeError,()=>p.setTransform({f:1,m42:2}));
+        assert_throws_js(TypeError,()=>p.setTransform(3));
+        c.fillStyle=p;c.rect(0,0,8,6);c.setTransform({e:1,m42:2});
+        const copy=c.getTransform();
+        assert_true(copy instanceof DOMMatrix);assert_equals(copy.m42,2);
+        copy.e=7;assert_equals(c.getTransform().e,1);
+        c.fill();
+        assert_array_equals(pixel(c,0,3),blue);
+        assert_array_equals(pixel(c,3,3),red);
+        assert_array_equals(pixel(c,0,2),empty);
+        p.setTransform({a:NaN,m11:NaN});
+    },"Read the whole dictionary once, reject conflicts atomically and compose at fill time");
+    test(()=>{
+        const c=surface(),s=stripes();
+        const p=c.createPattern(s,'repeat');
+        p.setTransform({e:.5});
+        c.fillStyle=p;c.fillRect(0,0,8,1);
+        assert_array_equals(pixel(c,0,0),[128,0,128,255]);
+        const q=c.createPattern(s,'no-repeat');
+        q.setTransform({e:.5,f:1});
+        c.fillStyle=q;c.fillRect(0,1,8,1);
+        assert_array_equals(pixel(c,0,1),[255,0,0,128]);
+        assert_array_equals(pixel(c,2,1),[0,0,255,128]);
+        c.imageSmoothingEnabled=false;
+        p.setTransform(new DOMMatrix().scale(2));
+        c.fillStyle=p;c.fillRect(0,2,8,1);
+        for(let x=0;x<8;x++)assert_array_equals(pixel(c,x,2),x%4<2?red:blue);
+    },"Interpolate across seams and fade to transparent on non-repeating axes");
+    test(()=>{
+        const c=surface();
+        c.fillStyle=c.createPattern(stripes(),'repeat');
+        assert_throws_dom('IndexSizeError',()=>c.arc(0,0,-1,0,1));
+        c.arc(3,3,2,0,2*Math.PI,true);c.fill();
+        assert_array_equals(pixel(c,3,3),blue);
+        assert_array_equals(pixel(c,0,0),empty);
+        c.beginPath();c.arc(6,1,1,NaN,1);c.fill();
+        assert_array_equals(pixel(c,6,1),empty);
+    },"Fill a complete anticlockwise circle and ignore non-finite angles");
+    promise_test(async()=>{
+        const c=surface(),b=await createImageBitmap(stripes());
+        const p=c.createPattern(b,'no-repeat');b.close();
+        assert_throws_dom('InvalidStateError',()=>c.createPattern(b,'bad'));
+        p.setTransform(new DOMMatrix().translate(2,1).rotate(90));
+        c.fillStyle=p;c.fillRect(0,0,8,6);
+        assert_array_equals(pixel(c,1,1),red);
+        assert_array_equals(pixel(c,1,2),blue);
+        assert_array_equals(pixel(c,2,2),empty);
+    },"A rotated pattern keeps the bitmap after close");
+    "#.into()]);
+    assert_eq!(results, json!({"status":0,"count":6,"failures":[]}));
+}
+#[test]
+fn tile_controls() {
+    let html = include_str!("../../examples/tiles.html").replace(
+        "</html>",
+        r#"<script>
+        const sample=()=>display.getImageData(320,180,72,1).data.join(",");
+        const a=sample();
+        el("diamond").click();const b=sample();
+        el("detail").click();const c=sample();
+        el("square").click();
+        if(a!==b && b!==c && a!==c && sample()===a)document.title="tile-switch-ok";
+    </script></html>"#,
+    );
+    let text = super::parser::run("tiles", &html);
+    assert!(
+        text.contains("tile-switch-ok") && text.contains("바둑판 배열"),
+        "{text}"
+    );
+}
+
+#[test]
+fn pattern_axis_permutations() {
+    let results=run(vec![r#"
+    test(()=>{
+        // A non-square tile gives each side of every seam a distinct color.
+        const src=new OffscreenCanvas(3,2),t=src.getContext('2d');
+        for(let i=0;i<6;i++){
+            t.fillStyle='rgb('+(40*i+20)+',0,0)';
+            t.fillRect(i%3,Math.floor(i/3),1,1);
+        }
+        const c=new OffscreenCanvas(12,8).getContext('2d');
+        c.imageSmoothingEnabled=false;
+        for(const mode of ['repeat','repeat-x','repeat-y','no-repeat']){
+            const p=c.createPattern(src,mode);
+            const rx=mode==='repeat'||mode==='repeat-x',ry=mode==='repeat'||mode==='repeat-y';
+            for(let orientation=0;orientation<8;orientation++){
+                const flipX=(orientation&1)?-1:1, flipY=(orientation&2)?-1:1;
+                const swap=!!(orientation&4);
+                for(const dx of [-5,0,4])for(const dy of [-3,0,2]){
+                    const matrix=swap?[0,flipX,flipY,0,dx,dy]:[flipX,0,0,flipY,dx,dy];
+                    p.setTransform(new DOMMatrix(matrix));
+                    c.clearRect(0,0,12,8);c.fillStyle=p;c.fillRect(0,0,12,8);
+                    const data=c.getImageData(0,0,12,8).data;
+                    for(let y=0;y<8;y++)for(let x=0;x<12;x++){
+                        const a=x-dx+.5,b=y-dy+.5;
+                        const u=Math.floor(flipX*(swap?b:a)),v=Math.floor(flipY*(swap?a:b));
+                        const valid=(rx||u>=0&&u<3)&&(ry||v>=0&&v<2);
+                        const expected=valid?20+40*(((u%3+3)%3)+3*((v%2+2)%2)):0;
+                        const i=4*(12*y+x);
+                        if(data[i]!==expected || data[i+3]!==Number(valid)*255)
+                            assert_unreached([mode,matrix,x,y,expected,data[i],data[i+3]].join(' '));
+                    }
+                }
+            }
+        }
+    },"All signed axis permutations, translations and repeat modes agree on 27648 pixel centers");
+    "#.into()]);
+    assert_eq!(results, json!({"status":0,"count":1,"failures":[]}));
 }

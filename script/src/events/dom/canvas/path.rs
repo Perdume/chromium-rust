@@ -108,6 +108,9 @@ pub(super) fn invoke(
     args: &[JsValue],
     cx: &mut Context,
 ) -> JsResult<JsValue> {
+    if name == "arc" {
+        return arc(obj, args, cx);
+    }
     if !matches!(name, "fill" | "clip") {
         let values = match name {
             "moveTo" | "lineTo" => {
@@ -161,14 +164,14 @@ pub(super) fn invoke(
         state.paint.clip = Some(mask.into());
     } else {
         let mut style = state.paint.clone();
-        // The mask is in device coordinates. A gradient uses the
+        // The mask is in device coordinates. A gradient or pattern uses the
         // current user space, even for a path built before a transform.
         let [a, b, c, d, e, f] = style.transform;
         let det = a * d - b * c;
         if det == 0. || !det.is_finite() {
             return Ok(JsValue::undefined());
         }
-        let brush = style.fill.prepare();
+        let brush = style.fill.prepare(style.smooth);
         style.transform = paint::IDENTITY;
         let dest = state.pixels.get_or_insert_with(|| style.blank(w, h));
         let [left, top, width, height] = bounds;
@@ -183,6 +186,76 @@ pub(super) fn invoke(
             },
         );
         state.dirty = true;
+    }
+    Ok(JsValue::undefined())
+}
+
+// Blink CanonicalizeAngle and AdjustEndAngle, including the historical
+// full turn for arc(..., 0, 2*Math.PI, true). See upstream/NOTICES.
+pub(super) fn angles(start: f32, end: f32, ccw: bool) -> (f32, f32) {
+    use std::f32::consts::TAU;
+    let mut a = start % TAU;
+    if a < 0. {
+        a += TAU;
+        if a >= TAU {
+            a -= TAU;
+        }
+    }
+    let b = end + (a - start);
+    let end = if !ccw && b - a >= TAU {
+        a + TAU
+    } else if ccw && a - b >= TAU {
+        a - TAU
+    } else if !ccw && a > b {
+        a + (TAU - (a - b) % TAU)
+    } else if ccw && a < b {
+        a - (TAU - (b - a) % TAU)
+    } else {
+        b
+    };
+    (a, end)
+}
+fn arc(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let raw = numbers::<5>(args, cx)?;
+    let ccw = args.get_or_undefined(5).to_boolean();
+    if !raw.iter().all(|x| x.is_finite()) {
+        return Ok(JsValue::undefined());
+    }
+    let [x, y, r, start, end] = raw.map(|n| n.clamp(f32::MIN as f64, f32::MAX as f64) as f32);
+    if r < 0. {
+        return Err(event::exception("IndexSizeError", cx)?);
+    }
+    let mut state = obj.downcast_mut::<Context2D>().unwrap();
+    let m = state.paint.transform;
+    if matrix::inverse(m).is_none() {
+        return Ok(JsValue::undefined());
+    }
+    let (first, last) = if r == 0. || start == end {
+        (start, start)
+    } else {
+        angles(start, end, ccw)
+    };
+    if !last.is_finite() {
+        return Ok(JsValue::undefined());
+    }
+    // Flatten in device space, targeting 1/8 pixel chord error. Bound
+    // work for paths with very large radii or transforms.
+    let radius = f64::from(r) * m[..4].iter().map(|v| v * v).sum::<f64>().sqrt();
+    let sweep = f64::from(last - first);
+    let steps = (sweep.abs() * radius.sqrt()).ceil().clamp(1., 4096.) as usize;
+    for i in 0..=if sweep == 0. { 0 } else { steps } {
+        let t = f64::from(first) + sweep * i as f64 / steps as f64;
+        let (sin, cos) = t.sin_cos();
+        state.path.command(
+            "lineTo",
+            m,
+            [
+                f64::from(x) + f64::from(r) * cos,
+                f64::from(y) + f64::from(r) * sin,
+                0.,
+                0.,
+            ],
+        );
     }
     Ok(JsValue::undefined())
 }

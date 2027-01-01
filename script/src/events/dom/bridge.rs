@@ -271,7 +271,7 @@ pub fn snapshot(
             }));
         }
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
-        if (tag == "CANVAS" || tag == "IMG") && root(o) == *doc {
+        if (tag == "CANVAS" || tag == "IMG") && get(o, Node::html) && root(o) == *doc {
             let frame = if tag == "CANVAS" {
                 canvas::frame(o, &mut canvas_bytes)?
             } else {

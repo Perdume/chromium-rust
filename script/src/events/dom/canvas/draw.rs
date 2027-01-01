@@ -60,16 +60,24 @@ fn sample(image: &RgbaImage, x: f64, y: f64, smooth: bool) -> Rgba<u8> {
     }
     let x = (x - 0.5).clamp(0., f64::from(xmax));
     let y = (y - 0.5).clamp(0., f64::from(ymax));
-    let (ix, iy) = (x as u32, y as u32);
-    let (fx, fy) = (x.fract(), y.fract());
+    interpolate(x, y, |i, j| {
+        *image.get_pixel((i as u32).min(xmax), (j as u32).min(ymax))
+    })
+}
+
+// Image draws clamp the four taps. Patterns wrap or discard each tap
+// separately so filtering is continuous even across a tile boundary.
+pub(super) fn interpolate(x: f64, y: f64, pixel_at: impl Fn(f64, f64) -> Rgba<u8>) -> Rgba<u8> {
+    let (ix, iy) = (x.floor(), y.floor());
+    let (fx, fy) = (x - ix, y - iy);
     if fx == 0. && fy == 0. {
-        return *image.get_pixel(ix, iy);
+        return pixel_at(ix, iy);
     }
     let mut rgb = [0.; 3];
     let mut a = 0.;
-    for (j, wy) in [(iy, 1. - fy), ((iy + 1).min(ymax), fy)] {
-        for (i, wx) in [(ix, 1. - fx), ((ix + 1).min(xmax), fx)] {
-            let pixel = image.get_pixel(i, j);
+    for (j, wy) in [(iy, 1. - fy), (iy + 1., fy)] {
+        for (i, wx) in [(ix, 1. - fx), (ix + 1., fx)] {
+            let pixel = pixel_at(i, j);
             let weight = wx * wy * f64::from(pixel[3]);
             a += weight;
             for k in 0..3 {

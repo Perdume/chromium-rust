@@ -8,23 +8,27 @@ use geometry::Geometry;
 use image::Rgba;
 use std::rc::Rc;
 
-// A saved style references the original JS gradient, not a copy of its stops.
+// A saved style references the original JS object, including subsequent changes.
 #[derive(Clone, Trace, Finalize)]
 pub(super) enum Style {
     Solid([u8; 4]),
     Gradient(JsObject),
+    Pattern(JsObject),
 }
 impl Style {
     pub(super) fn from_value(v: &JsValue, cx: &mut Context) -> JsResult<Option<Self>> {
         if let Some(o) = v.as_object().filter(|o| o.is::<Gradient>()) {
             return Ok(Some(Self::Gradient(o)));
         }
+        if let Some(o) = v.as_object().filter(|o| o.is::<pattern::Pattern>()) {
+            return Ok(Some(Self::Pattern(o)));
+        }
         let text = v.to_string(cx)?.to_std_string_lossy();
         Ok(colors::parse(&text).map(|c| Self::Solid(colors::rgba(c.value))))
     }
     pub(super) fn value(&self) -> JsValue {
         let [r, g, b, a] = match self {
-            Self::Gradient(o) => return o.clone().into(),
+            Self::Pattern(o) | Self::Gradient(o) => return o.clone().into(),
             Self::Solid(c) => *c,
         };
         let css = if a == 255 {
@@ -35,8 +39,13 @@ impl Style {
         };
         JsString::from(css).into()
     }
-    pub(super) fn prepare(&self) -> Brush {
+    pub(super) fn prepare(&self, smooth: bool) -> Brush {
         match self {
+            Self::Pattern(o) => Brush::Pattern(
+                o.downcast_ref::<pattern::Pattern>()
+                    .unwrap()
+                    .prepare(smooth),
+            ),
             Self::Solid(c) => Brush::Solid(Rgba(*c)),
             Self::Gradient(o) => {
                 let mut gradient = o.downcast_mut::<Gradient>().unwrap();
@@ -48,12 +57,14 @@ impl Style {
 
 pub(super) enum Brush {
     Solid(Rgba<u8>),
+    Pattern(pattern::Tile),
     Gradient(Geometry, Rc<Ramp>),
 }
 impl Brush {
     pub(super) fn sample(&self, x: f64, y: f64) -> Rgba<u8> {
         match self {
             Self::Solid(c) => *c,
+            Self::Pattern(tile) => tile.sample(x, y),
             Self::Gradient(shape, ramp) => {
                 shape.offset(x, y).map_or(Rgba([0; 4]), |t| ramp.sample(t))
             }
