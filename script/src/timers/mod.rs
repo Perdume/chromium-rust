@@ -19,15 +19,19 @@ use std::{
 const MAX_NESTING: u32 = 6;
 const MIN_INTERVAL_US: u64 = 4_000;
 
+type HostTask = Box<dyn Fn(&mut Context) -> JsResult<JsValue>>;
+
 enum Action {
     Function(JsObject, Vec<JsValue>),
     Script(JsString),
+    Host(HostTask),
 }
 
 impl Action {
     fn execute(&self, cx: &mut Context) -> JsResult<JsValue> {
         match self {
             Self::Function(callback, args) => callback.call(&cx.global_object().into(), args, cx),
+            Self::Host(task) => task(cx),
             Self::Script(code) => cx.eval(Source::from_utf16(&code.iter().collect::<Vec<_>>())),
         }
     }
@@ -180,6 +184,23 @@ fn microtask(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValu
         .into(),
     );
     Ok(JsValue::undefined())
+}
+
+// File reads and port messages share FIFO task ordering but have no timer ID. Timers
+// cannot cancel them, and they do not carry a timeout nesting level.
+pub fn queue_task(cx: &mut Context, task: impl Fn(&mut Context) -> JsResult<JsValue> + 'static) {
+    let now = elapsed(cx);
+    let queue = Coordinator::get(cx);
+    queue.sequence += 1;
+    queue.tasks.insert(
+        (now, queue.sequence),
+        Timer {
+            id: 0,
+            level: 0,
+            period: None,
+            action: Rc::new(Action::Host(Box::new(task))),
+        },
+    );
 }
 
 fn elapsed(cx: &Context) -> u64 {

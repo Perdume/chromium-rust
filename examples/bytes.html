@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>글자와 바이트</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f9;color:#162744;font:16px sans-serif}
+main{max-width:870px;margin:auto;padding:4.6vw 6.5vw}
+header,section,nav,footer,aside{display:flex;justify-content:space-between;align-items:center}
+header,small,code{font:14px monospace}
+header{color:#576887;border-bottom:1px solid #ccd4e3;padding-bottom:16px}
+strong{letter-spacing:2px;color:#3155b6}
+h1{font-size:34px;letter-spacing:-1px;margin:23px 0 6px}
+p{color:#586982;margin:0;line-height:1.6}
+nav{justify-content:flex-start;margin:22px 0 18px;gap:10px;flex-wrap:wrap}
+button{border:1px solid #b4c3db;border-radius:9px;color:#192d50;background:white;font:bold 16px sans-serif;padding:11px 22px}
+button.on{border-color:#2449b6;background:#2449b6;color:white}
+article{background:white;border:1px solid #cbd5e5;border-radius:16px;padding:23px 27px}
+small{color:#3155b6}
+section{margin:23px 0 26px;gap:14px;flex-wrap:wrap}
+h2{margin:0;font-size:46px;letter-spacing:-1px}
+#bytes{display:flex;flex-wrap:wrap;gap:6px}
+b{display:block;padding:12px 11px;border-radius:7px;font:bold 20px monospace;background:#e6eeff;color:#2346a4}
+b.other{background:#fce6d9;color:#963e14}
+footer{color:#536685;border-top:1px solid #d7deec;padding-top:17px}
+em{font-style:normal;font-weight:bold;color:#28438b}
+aside{margin-top:17px;color:#536685;font-size:14px}
+@media(max-width:540px){header,small,code{font-size:12px}button{padding:10px 13px}article{padding:17px}b{font-size:15px;padding:9px}section,footer,aside{flex-wrap:wrap;gap:10px}}
+</style>
+<main>
+<header><strong>UTF-8 LAB</strong><span>CHROMIUM RUST 0.20</span></header>
+<h1>글자와 바이트</h1>
+<p>단어를 누르면 작은 파일을 만들어 글자마다 몇 바이트가 필요한지 보여 줍니다.</p>
+<nav><button id="sea">바다</button><button id="sun">SUN</button><button id="day">봄날</button><button id="mix">서울 7</button></nav>
+<article>
+<header><small>word.txt</small><code id="mime"></code></header>
+<section><h2 id="word"></h2><div id="bytes"></div></section>
+<footer><span>UTF-8 인코딩</span><em id="size"></em></footer>
+</article>
+<aside><span>같은 글자의 바이트는 같은 색으로 표시됩니다.</span><code id="status"></code></aside>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const channel = new MessageChannel();
+const encoder = new TextEncoder();
+const keys = ["sea","sun","day","mix"];
+let selection = 0;
+channel.port2.onmessage = event => {
+  const {file, ticket} = event.data;
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (ticket !== selection) return;
+    const text = reader.result;
+    el("word").textContent = text;
+    el("mime").textContent = file.type;
+    el("bytes").textContent = "";
+    let count = 0;
+    for (const letter of text) {
+      for (const byte of encoder.encode(letter)) {
+        const cell = document.createElement("b");
+        cell.className = count % 2 ? "other" : "";
+        cell.textContent = byte.toString(16).toUpperCase().padStart(2,"0");
+        el("bytes").appendChild(cell);
+      }
+      count++;
+    }
+    el("size").textContent = count+"글자 · "+file.size+"바이트";
+    el("status").textContent = "파일 읽기 완료";
+  };
+  reader.readAsText(file);
+};
+function choose(id) {
+  for (const key of keys) {
+    el(key).className = key === id ? "on" : "";
+    el(key).setAttribute("aria-pressed",String(key === id));
+  }
+  const file = new File([el(id).textContent],"word.txt",{type:"text/plain"});
+  el("status").textContent = "읽는 중";
+  channel.port1.postMessage({file,ticket:++selection});
+}
+for (const id of keys) el(id).addEventListener("click", () => choose(id));
+choose("sea");
+</script>
+</html>

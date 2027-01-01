@@ -144,6 +144,8 @@ mod images;
 mod dom;
 #[path = "scripts/events.rs"]
 mod events;
+#[path = "scripts/file_api.rs"]
+mod file_api;
 #[path = "scripts/frames.rs"]
 mod frames;
 #[path = "scripts/modules.rs"]

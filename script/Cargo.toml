@@ -1,11 +1,13 @@
 [package]
 name="chromium-rust-js"
-version = "0.19.0"
+version = "0.20.0"
 edition="2024"
 
 [dependencies]
 url="2"
 percent-encoding = "2"
+encoding_rs = "0.8"
+base64 = "0.23"
 blink-media = { path = "../media" }
 boa_gc = "0.22"
 boa_ast = "0.22"
@@ -13,7 +15,7 @@ boa_interner = "0.22"
 boa_parser = "0.22"
 html5ever = "0.40.1"
 roxmltree = "0.21.3"
-boa_engine = { version = "0.22", default-features = false }
+boa_engine = { version = "0.22", default-features = false, features = ["float16", "experimental"] }
 serde_json={version="1",features=["preserve_order"]}
 getrandom="0.4"
 chromium-number = { path = "number" }

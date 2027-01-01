@@ -38,6 +38,9 @@ impl Source {
             .get(|_, args, cx| {
                 let o = args[0].as_object().unwrap();
                 let key = args[1].to_property_key(cx)?;
+                if o.has_own_property(key.clone(),cx)? {
+                    return o.get(key,cx);
+                }
                 match key {
                     PropertyKey::Index(i) => Ok(o
                         .downcast_ref::<Source>()
@@ -72,13 +75,13 @@ impl Source {
                             .into());
                     }
                 }
-                Ok(JsValue::undefined())
+                boa_engine::builtins::object::OrdinaryObject::get_own_property_descriptor(&JsValue::undefined(),args,cx)
             })
             .own_keys(|_, args, cx| {
                 let o = args[0].as_object().unwrap();
                 let len = o.downcast_ref::<Source>().unwrap().items().len();
                 Ok(boa_engine::object::builtins::JsArray::from_iter(
-                    (0..len).map(|i| JsValue::from(JsString::from(i.to_string()))),
+                    (0..len).map(|i| JsValue::from(JsString::from(i.to_string()))).chain(o.own_property_keys(cx)?.into_iter().filter(|key| !matches!(key,PropertyKey::Index(i) if (i.get() as usize)<len)).map(JsValue::from)),
                     cx,
                 )
                 .into())

@@ -191,6 +191,11 @@ impl Class for Attr {
         Err(invalid("Illegal constructor"))
     }
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
+        class.property(
+            boa_engine::JsSymbol::to_string_tag(),
+            js_string!("Attr"),
+            Attribute::CONFIGURABLE,
+        );
         for name in [
             "name",
             "localName",

@@ -1,4 +1,4 @@
-// Blink URLSearchParams and the string entries of HTML FormData. Both
+// Blink URLSearchParams and HTML FormData. Both
 // interfaces have a live ordered pair iterator but distinct receiver brands.
 use super::{form::Pairs, *};
 use boa_engine::{
@@ -8,10 +8,42 @@ use boa_engine::{
     property::PropertyDescriptor,
 };
 
+#[derive(Trace, Finalize, PartialEq)]
+enum Entry {
+    Text(String),
+    File(JsObject),
+}
+
+impl Entry {
+    fn value(&self) -> JsValue {
+        match self {
+            Self::Text(text) => string(text),
+            Self::File(file) => file.clone().into(),
+        }
+    }
+}
+
+type Entries = Vec<(String, Entry)>;
+
+fn text_entries(pairs: Pairs) -> Entries {
+    pairs
+        .into_iter()
+        .map(|(k, v)| (k, Entry::Text(v)))
+        .collect()
+}
+
+fn query(entries: &Entries) -> String {
+    form::serialize_fields(entries.iter().map(|(k, v)| {
+        let Entry::Text(text) = v else {
+            unreachable!("URLSearchParams holds only strings")
+        };
+        (k.as_str(), text.as_str())
+    }))
+}
+
 #[derive(JsData, Trace, Finalize)]
 struct List<const FORM: bool> {
-    #[unsafe_ignore_trace]
-    entries: Pairs,
+    entries: Entries,
     owner: Option<JsObject>,
 }
 
@@ -23,7 +55,7 @@ pub(super) fn search_params(this: &JsValue, _: &[JsValue], cx: &mut Context) -> 
     if let Some(existing) = &record.params {
         return Ok(existing.clone().into());
     }
-    let entries = form::parse(record.url.query().unwrap_or_default());
+    let entries = text_entries(form::parse(record.url.query().unwrap_or_default()));
     let result = Params::from_data(
         Params {
             entries,
@@ -37,7 +69,7 @@ pub(super) fn search_params(this: &JsValue, _: &[JsValue], cx: &mut Context) -> 
 
 pub(super) fn refresh(record: &WebUrl, query: &str) {
     if let Some(params) = &record.params {
-        params.downcast_mut::<Params>().unwrap().entries = form::parse(query);
+        params.downcast_mut::<Params>().unwrap().entries = text_entries(form::parse(query));
     }
 }
 
@@ -94,11 +126,6 @@ impl<const FORM: bool> List<FORM> {
         if needs_value && args.len() < 2 {
             return Err(missing().into());
         }
-        if FORM && needs_value && args.len() >= 3 {
-            return Err(JsNativeError::typ()
-                .with_message("A filename requires a Blob")
-                .into());
-        }
         let name = if matches!(action, "size" | "sort" | "toString") {
             String::new()
         } else {
@@ -107,36 +134,48 @@ impl<const FORM: bool> List<FORM> {
                 .to_string(cx)?
                 .to_std_string_lossy()
         };
-        let value = if needs_value
+        let value = if needs_value && FORM {
+            Some(
+                match crate::blob::form_file(&args[1], args.get_or_undefined(2), cx)? {
+                    Some(file) => Entry::File(file),
+                    None if args.len() >= 3 => {
+                        return Err(JsNativeError::typ()
+                            .with_message("A filename requires a Blob")
+                            .into());
+                    }
+                    None => Entry::Text(args[1].to_string(cx)?.to_std_string_lossy()),
+                },
+            )
+        } else if needs_value
             || (!FORM
                 && matches!(action, "has" | "delete")
                 && !args.get_or_undefined(1).is_undefined())
         {
-            Some(args[1].to_string(cx)?.to_std_string_lossy())
+            Some(Entry::Text(args[1].to_string(cx)?.to_std_string_lossy()))
         } else {
             None
         };
         let mut list = obj.downcast_mut::<Self>().unwrap();
         let pairs = &mut list.entries;
-        let matches = |(key, stored): &(String, String)| {
+        let matches = |(key, stored): &(String, Entry)| {
             *key == name && value.as_ref().is_none_or(|v| stored == v)
         };
         match action {
             "size" => return Ok(pairs.len().into()),
-            "toString" => return Ok(JsString::from(form::serialize(pairs)).into()),
+            "toString" => return Ok(JsString::from(query(pairs)).into()),
             "has" => return Ok(pairs.iter().any(matches).into()),
             "get" => {
                 return Ok(pairs
                     .iter()
                     .find(|(key, _)| *key == name)
-                    .map_or_else(JsValue::null, |(_, v)| string(v)));
+                    .map_or_else(JsValue::null, |(_, v)| v.value()));
             }
             "getAll" => {
                 return Ok(JsArray::from_iter(
                     pairs
                         .iter()
                         .filter(|(k, _)| *k == name)
-                        .map(|(_, v)| string(v)),
+                        .map(|(_, v)| v.value()),
                     cx,
                 )
                 .into());
@@ -167,7 +206,7 @@ impl<const FORM: bool> List<FORM> {
         // Run update steps even for a no-op delete or sort. An empty list
         // removes the query delimiter. Do not feed the change back to us.
         if let Some(owner) = &list.owner {
-            let query = form::serialize(&list.entries);
+            let query = query(&list.entries);
             set_suffix(
                 &mut owner.downcast_mut::<WebUrl>().unwrap().url,
                 "search",
@@ -181,7 +220,7 @@ impl<const FORM: bool> List<FORM> {
         list.downcast_ref::<Self>()?
             .entries
             .get(index)
-            .map(|(key, value)| (string(key), string(value)))
+            .map(|(key, value)| (string(key), value.value()))
     }
 }
 
@@ -196,9 +235,9 @@ impl<const FORM: bool> Class for List<FORM> {
                     .with_message("Expected HTMLFormElement")
                     .into());
             }
-            Pairs::new()
+            Entries::new()
         } else {
-            init::pairs(arg, cx)?
+            text_entries(init::pairs(arg, cx)?)
         };
         Ok(Self {
             entries,

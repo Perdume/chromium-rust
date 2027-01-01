@@ -1,5 +1,7 @@
+mod blob;
 mod events;
 mod modules;
+mod sequence;
 use events::{emit as dispatch, report as report_exception};
 mod media;
 mod numbers;
@@ -29,6 +31,25 @@ impl Realm {
         events::install(&mut cx)?;
         media::install(&mut cx)?;
         uri::install(&mut cx)?;
+        // Blink NavigatorBase::platform for the reduced Linux desktop UA.
+        let navigator = boa_engine::object::ObjectInitializer::new(&mut cx)
+            .property(
+                js_string!("platform"),
+                js_string!("Linux x86_64"),
+                Attribute::ENUMERABLE,
+            )
+            .property(
+                boa_engine::JsSymbol::to_string_tag(),
+                js_string!("Navigator"),
+                Attribute::CONFIGURABLE,
+            )
+            .build();
+        cx.register_global_property(
+            js_string!("navigator"),
+            navigator,
+            Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
+        )?;
+        blob::install(&mut cx)?;
         web_url::install(&mut cx)?;
         numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);

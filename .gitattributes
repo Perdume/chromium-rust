@@ -9,3 +9,6 @@ examples/modules/contrast.js text eol=lf
 script/tests/upstream/url/urlsearchparams-delete.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/webidl/ecmascript-binding/es-exceptions/DOMException-custom-bindings.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/FileAPI/reading-data-section/filereader_readAsText_blob_type_charset.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/encoding/api-replacement-encodings.any.js whitespace=-blank-at-eof
+script/tests/upstream/encoding/encodeInto.any-expected.txt whitespace=-blank-at-eof

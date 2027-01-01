@@ -39,6 +39,9 @@ pub(super) struct Prototypes {
     node_list: JsObject,
     html_collection: JsObject,
     pub(super) element: JsObject,
+    body: JsObject,
+    select: JsObject,
+    option: JsObject,
     script: JsObject,
     fragment: JsObject,
     text: JsObject,
@@ -167,6 +170,9 @@ fn make(
 ) -> JsObject {
     let p = &cx.get_data::<State>().unwrap().prototypes;
     let proto = match kind {
+        1 if name == "SELECT" => &p.select,
+        1 if name == "OPTION" => &p.option,
+        1 if name == "BODY" => &p.body,
         1 if name == "SCRIPT" => &p.script,
         1 => &p.element,
         3 => &p.text,
@@ -795,7 +801,11 @@ fn prototype(
             Ok(chars(kind, text, doc, cx).into())
         }),
     );
-    b.name(name);
+    b.name(name).property(
+        boa_engine::JsSymbol::to_string_tag(),
+        JsString::from(name),
+        Attribute::CONFIGURABLE,
+    );
     if name == "HTMLScriptElement" {
         // Report only the types whose evaluators are available here.
         b.static_method(
@@ -838,6 +848,34 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     attributes::install(cx)?;
     let node = prototype("Node", 0, &host, cx)?;
     let element = prototype("Element", 1, &node, cx)?;
+    let select = prototype("HTMLSelectElement", 1, &element, cx)?;
+    let option = prototype("HTMLOptionElement", 1, &element, cx)?;
+    let iter = FunctionObjectBuilder::new(
+        cx.realm(),
+        NativeFunction::from_fn_ptr(|this, _, cx| {
+            let obj = self::node(this)?;
+            if !get(&obj, |n| n.name == "SELECT") {
+                return Err(invalid("Expected HTMLSelectElement"));
+            }
+            let options = lists::tags(&obj, "option".into(), cx)?;
+            let array = cx.intrinsics().constructors().array().prototype();
+            array
+                .get(boa_engine::JsSymbol::iterator(), cx)?
+                .as_callable()
+                .ok_or_else(crate::sequence::iter_error)?
+                .call(&options, &[], cx)
+        }),
+    )
+    .build();
+    select.define_property_or_throw(
+        boa_engine::JsSymbol::iterator(),
+        PropertyDescriptor::builder()
+            .value(iter)
+            .writable(true)
+            .configurable(true),
+        cx,
+    )?;
+    let body = prototype("HTMLBodyElement", 1, &element, cx)?;
     let script = prototype("HTMLScriptElement", 1, &element, cx)?;
     bind(
         &script,
@@ -1049,6 +1087,9 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         html_collection,
         node,
         element,
+        body,
+        select,
+        option,
         script,
         fragment,
         text,

@@ -38,12 +38,16 @@ pub(super) fn handler(proto: &JsObject, name: &'static str, cx: &mut Context) ->
     let setter = FunctionObjectBuilder::new(
         cx.realm(),
         NativeFunction::from_copy_closure(move |this, args, cx| {
+            let obj = receiver(this, cx)?;
             set_handler(
-                &receiver(this, cx)?,
+                &obj,
                 JsString::from(name),
                 args.get_or_undefined(0).as_callable(),
                 cx,
             )?;
+            if matches!(name, "message" | "messageerror") && obj.is::<messaging::Port>() {
+                messaging::start(obj, cx);
+            }
             Ok(JsValue::undefined())
         }),
     )
@@ -73,6 +77,9 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
         .constructor()
         .set_prototype(Some(event.constructor()));
     exception::install(cx)?;
+    messaging::install(cx)?;
+    payload::install(cx)?;
+    reader::install(cx)?;
     let base = cx.get_global_class::<Target>().unwrap().prototype();
     let host = JsObject::with_object_proto(cx.intrinsics());
     host.set_prototype(Some(base));

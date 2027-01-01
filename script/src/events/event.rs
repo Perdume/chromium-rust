@@ -20,6 +20,7 @@ pub(super) struct Event {
     pub passive: bool,
     timestamp: f64,
     detail: Option<JsValue>,
+    pub fields: Option<payload::Fields>,
 }
 
 impl Event {
@@ -41,6 +42,7 @@ impl Event {
             passive: false,
             timestamp: crate::timers::timestamp(cx),
             detail: None,
+            fields: None,
         }
     }
 

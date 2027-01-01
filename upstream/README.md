@@ -35,7 +35,12 @@
 | Blink script_loader.cc, document.cc의 ProcessBaseElement | src/blink/loader.rs, src/blink/base.rs, script/src/events/dom/scripts.rs | 인라인 모듈 준비와 평가 분리, 삽입 시점에 맵 등록, 문서에서 첫 번째 base[href]의 주소 사용 |
 | Blink core/url/url.cc, url.idl, url_utils.cc, url_utils_read_only.cc | script/src/web_url.rs | URL 생성, parse, canParse, 문자열 변환, origin 및 주소 구성 요소. 실제 파싱과 변경은 rust-url 사용 |
 | Blink core/url/url_search_params.cc, url_search_params.idl, url.cc, url_utils.cc, platform/weborigin/kurl.cc, url/url_canon_pathurl.cc | script/src/web_url.rs, script/src/web_url/{params,init}.rs | 주소에 연결된 목록과 독립 목록, 문자열 및 순회 가능한 입력과 레코드 변환, 중복 처리, UTF-16 순서의 안정 정렬, 변경이 반영되는 반복자 |
-| Blink platform/network/form_data_encoder.cc, core/html/forms/form_data.cc | script/src/web_url/{form,params}.rs | 폼 문자열 항목, UTF-8 쿼리 해석, 개행을 보존하는 폼 인코딩 |
+| Blink platform/network/form_data_encoder.cc, core/html/forms/form_data.cc | script/src/web_url/{form,params}.rs | 문자열과 파일 항목, 파일명 지정에 따른 복제, UTF-8 쿼리 해석, 개행을 보존하는 폼 인코딩 |
+| Blink core/fileapi/blob.cc, file.cc, platform/blob/blob_data.cc, platform/wtf/text/line_ending.cc | script/src/blob/{mod,data}.rs, script/src/sequence.rs | BlobPart 변환, 생성 시점의 바이트 복사, Linux 개행 처리, MIME 유형 정규화, 바이트 범위 계산, 수정 시각과 읽기 |
+| Blink core/fileapi/file_reader.cc, file_reader_data.cc, core/events/progress_event.cc | script/src/events/{reader,payload}.rs, script/src/timers/mod.rs | 읽기 상태 전환, 중단과 재진입, 진행 이벤트, 바이트 버퍼 및 바이너리 문자열, 텍스트와 데이터 URL 변환 |
+| Blink modules/encoding/text_encoder.cc, text_decoder.cc | script/src/blob/{encoder,decoder}.rs | UTF-16 단위 수와 UTF-8 바이트 수, 분할 입력과 오류 처리, BOM 옵션. 라벨 표와 코덱은 encoding_rs 사용 |
+| Blink core/messaging/message_channel.cc, message_port.cc, core/events/message_event.cc, bindings/core/v8/serialization/post_message_helper.cc, v8_script_value_serializer.cc, V8 src/objects/value-serializer.cc | script/src/events/messaging/{mod,clone}.rs, script/src/events/payload.rs | 두 포트 연결, 전송 목록 확인, 큐 이전, 객체 그래프 및 버퍼 복사. 문서 안에서 Rust 객체로 전달 |
+| Blink core/execution_context/navigator_base.cc, core/html/html_body_element.idl, core/html/forms/html_select_element.idl, html_option_element.idl | script/src/main.rs, script/src/events/dom/{mod,lists,attributes}.rs | 축소된 Linux 플랫폼 문자열, body와 option 객체 이름, select의 옵션 순회와 컬렉션의 length 재정의 |
 | Blink core/dom/dom_exception.cc, dom_exception.idl, bindings/core/v8/v8_throw_dom_exception.cc, platform/bindings/exception_messages.cc, V8 src/builtins/builtins-error.cc | script/src/events/exception.rs | DOMException 이름과 코드, 25개 상수, DOM API 오류의 스택 기록, Error.isError의 내장 오류와 DOM 예외 구별 |
 | Blink platform/loader/subresource_integrity.cc | src/blink/integrity.rs, src/network.rs | 해시 알고리즘 선택, 표준 및 URL용 Base64 처리, 내용 디코딩 전 가장 강한 알고리즘의 해시 중 하나와 일치하는지 확인 |
 | Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 최종 연결과 평가는 Boa의 Module로 실행 |
@@ -101,7 +106,9 @@ done
 for file in script/tests/upstream/dom-events/*; do
     cmp "$file" "$wpt/dom/events/${file##*/}"
 done
-find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl -type f | while read -r file; do
+find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl \
+     script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
+     script/tests/upstream/webmessaging script/tests/upstream/xhr -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
 done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
@@ -124,6 +131,7 @@ done
 ./upstream/compare-mutations.sh ../reference
 ./upstream/compare-modules.sh ../reference
 ./upstream/compare-form.sh ../reference
+./upstream/compare-blob.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -142,6 +150,10 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- `compare-blob.sh`는 Blink의 ClampSliceOffsets, IsValidBlobType, NormalizeType 함수를 원본에서 추출합니다. 빈 파일, 음수 인덱스, 64비트 양끝값을 포함한 100,000개 범위의 시작과 끝을 대조합니다. 65,536개 UTF-16 코드 단위 각각의 MIME 유형 처리와 65,535자 및 65,536자 경계도 검사합니다. 문자열 저장과 ASCII 소문자 변환에는 독립 비교 프로그램의 어댑터를 사용합니다.
+- `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,757개 항목 중 11,683개가 통과합니다. File API의 JS 기본 검사 381개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 다섯 파일은 152개 중 78개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
+- JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 테스트 실행기가 `location.search`를 제공해 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
+- `filereader_readAsText_blob_type_charset`은 3개 중 2개가 원본 Chromium 기대 파일과 같은 실패입니다. 명시한 인코딩이 없으면 Blob의 charset을 무시하고 UTF-8을 기본으로 사용합니다. 바이트 순서 표시가 있으면 우선합니다. `Blob-newobject`는 stream() 항목 1개가 실패합니다. `encodeInto`, `textdecoder-copy`, `textdecoder-streaming`은 공용 sab.js가 WebAssembly.Memory를 통해 공유 버퍼를 만들지 못해 각각 54개, 1개, 16개가 실패합니다. Chromium의 encodeInto 기대 파일은 42개 실패를 기록하므로 같은 결과로 간주할 수 없습니다.
 - `tests/scripts/url.rs`는 아래 URL 기본 항목에 더해 원본 WPT 12개에서 URLSearchParams 관련 94개 항목을 Window 환경으로 검사합니다. 92개가 표준 기대값과 같습니다. 나머지 2개는 `data:space    ?test`처럼 경로 끝에 공백이 있는 주소에서 쿼리와 프래그먼트를 지우는 경우입니다. Chromium 156은 공백을 유지하고 WPT는 마지막 공백을 `%20`으로 바꾸길 기대합니다. `urlsearchparams-delete.any-expected.txt`와 실패 메시지 전체를 비교합니다.
 - `compare-form.sh`는 Blink FormDataEncoder의 원본 함수 4개를 추출해 유니코드 스칼라 값 1,112,064개를 각각 키와 값에 넣습니다. 256쌍씩 묶어서 구분자를 포함한 모든 출력 바이트를 대조하고 다시 파싱해 원래 목록과 비교합니다. 텍스트 폼의 개행 정규화와 multipart는 이 검사에 포함되지 않습니다.
 - `tests/scripts/events.rs`는 Web IDL의 DOMException WPT 6개에서 125개 항목을 Window 환경으로 검사합니다. 120개가 통과합니다. custom-bindings의 실패 1건은 원본 기대 파일과 일치하고 stack-accessor의 실패 4건은 원본 실패 6건의 일부입니다. Boa에 있는 `Error.prototype.stack` 접근자가 이 버전의 V8에는 없어서 속성 설명자 및 대입 결과를 검사하는 두 항목은 Rust에서만 통과합니다. 이 차이를 테스트에서 명시적으로 확인합니다.
@@ -164,7 +176,7 @@ done
 - 한 문서에서 화면 너비와 배율을 6가지로 바꾸며 Stylo 스타일시트와 matchMedia 리스너가 각각 그린 띠의 색과 이벤트 횟수를 확인합니다. 별도 테스트에서 중복 등록과 해제, 한 번만 호출하는 옵션, 객체의 handleEvent, 콜백 순서, 숨겨진 탭에서의 프레임 처리를 검사합니다.
 - CSSOM View의 matchMedia.html, MediaQueryListEvent.html 및 MediaQueryList-addListener-removeListener.html에서 iframe을 사용하기 전 동기 검사 9개를 실행합니다. 원본 HTML을 저장하고 테스트할 때 첫 promise_test 이후와 iframe 생성 도우미를 제외합니다. 애니메이션 프레임 검사와 같은 원본 WPT 실행기를 사용합니다. 세 파일 전체의 통과를 의미하지 않습니다.
 - `compare-media.sh`는 미디어 조건 판정 중 HandleNegativeMediaFeatureValue, CompareValue, CompareDoubleValue와 LayoutUnit의 Epsilon을 추출합니다. 26.6 고정소수점 분모와 연산자 열거형을 제공하고 동일 입력 10만 쌍에 대해 정밀도 보정 전후의 판정 총 20만 건을 비교합니다. 일반 테스트에서 제외되는 compare_media를 이 스크립트가 별도로 실행합니다.
-- 선택적 비교 스크립트 열 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- 선택적 비교 스크립트 열한 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
 - `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 및 전체 문자열 숫자 변환 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - `compare-format.sh`는 원본 V8의 다섯 문자열 출력 함수와 DoubleToAscii, FastDtoa, BignumDtoa, FastFixedDtoa, Dragonbox를 임시 실행 파일로 컴파일합니다. 메모리 복사와 해제, 정수 변환 및 나머지 계산에 표준 함수를 사용하고 비정규수를 유지합니다. 유한한 binary64 값 10만 건에 대해 10진수, 고정 소수점, 유효 자릿수, 자릿수를 지정하거나 생략한 지수 표기, 10진수 이외의 진법 출력을 비교합니다. 총 60만 문자열을 검사하며 일반 테스트에서 제외되는 `v8_format_differential`을 실행합니다.
@@ -172,6 +184,10 @@ done
 - 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
 
 ## 현재 차이
+
+파일 데이터는 문서 메모리에 보관하며 OS 파일 선택기, 디스크 기반 Blob 저장소와 파일 접근 권한 관리는 없습니다. 연속 읽기는 완료 시점의 진행 상태만 알리고 대용량 I/O, 읽기 동시성 제한, 주기적인 중간 알림을 재현하지 않습니다. Blob.stream, FileReaderSync, 공유 버퍼, WebAssembly는 미구현입니다. Boa의 float16 및 experimental 기능으로 Float16Array와 ArrayBuffer.transfer를 사용합니다. V8의 배열 버퍼 코드 전체를 이식하지 않았습니다.
+
+메시지 포트는 같은 문서의 큐를 사용합니다. 브라우저 프로세스 간 전송, 별도 스레드, 객체 직렬화 바이트 형식, Map과 Set 등의 객체 복사와 모든 예외 순서는 검증하지 않았습니다. HTMLSelectElement는 단순한 옵션 순회를 지원하며 전체 폼 동작은 지원하지 않습니다.
 
 파서가 멈출 때마다 script, style, link를 포함한 요소의 연결 상태를 비교합니다. 한 번에 새 속성과 전체 텍스트 등을 4 MB 예산 안에서 처리합니다. 속성이나 텍스트가 제한을 초과하거나 실행 프로세스가 중단되면 해당 문서의 스크립트 처리를 중지합니다. JS가 사용하는 노드와 이벤트 대상은 부모 정보를 공유합니다. 문서로 보내는 응답은 한 번에 16 MiB 이내이며, 렌더러는 누적 16,384개 요소와 512단계 깊이까지 허용합니다. 요소는 분리한 뒤에도 문서가 닫힐 때까지 보존합니다. 문자와 주석은 부모별로 순서를 보존해 전송합니다. 변경된 부모에서 기존 자식을 분리한 뒤 새 순서로 다시 연결합니다. 최상위 HTML 요소의 교체는 차단합니다. 전체 XML DOM, 사용자 정의 요소 반응, 모든 Range 경계 보정, 모든 Web IDL 바인딩 및 실시간 컬렉션의 모든 속성 동작은 구현하지 않았습니다.
 
@@ -191,7 +207,7 @@ Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기
 
 import-maps에서 추가로 살펴본 `multiple-import-maps/already-resolved-dropped.html`은 기존 주소로 요청하지만 동적 가져오기가 너무 일찍 실행돼 기록 순서가 다릅니다. `resolution-consistency-in-module-tree*.html`에서 지연 응답 중 타이머로 맵을 등록하는 흐름은 구현하지 못했습니다. worker, iframe, 이미지 로드 이벤트, modulepreload에 의존하는 문서와 전체 dynamic-integrity 및 nonimport-integrity 문서는 통과 수에서 제외했습니다.
 
-import map의 integrity 항목은 요청할 모듈의 최종 URL에 적용합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. FormData는 문자열 항목만 지원합니다. 폼 요소로 초기화하거나 Blob, File을 담을 수 없습니다. 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
+import map의 integrity 항목은 요청할 모듈의 최종 URL에 적용합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. FormData를 HTML 폼에서 초기화하는 기능과 multipart 전송은 지원하지 않습니다. 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
 
 오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 모듈 그래프 검사에서 발견한 구문 오류와 이름 연결 오류는 해당 소스 파일을 보고합니다. 여러 줄에 코드가 걸치거나 의존 모듈 실행 중에 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
 

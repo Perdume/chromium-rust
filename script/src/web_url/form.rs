@@ -38,7 +38,7 @@ fn encode(out: &mut String, value: &str) {
     }
 }
 
-pub fn serialize(pairs: &[(String, String)]) -> String {
+pub fn serialize_fields<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     let mut out = String::new();
     for (name, value) in pairs {
         if !out.is_empty() {
@@ -54,6 +54,10 @@ pub fn serialize(pairs: &[(String, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn serialize(pairs: &[(String, String)]) -> String {
+        serialize_fields(pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+    }
+
     #[test]
     fn blink_encoded_form_data() {
         let mut pairs = Pairs::new();

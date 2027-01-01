@@ -5,6 +5,9 @@ mod bindings;
 pub mod dom;
 mod event;
 mod exception;
+mod messaging;
+mod payload;
+mod reader;
 use bindings::handler;
 pub use bindings::install;
 pub use dom::{connect, document, elements};
@@ -67,6 +70,10 @@ fn storage(obj: &JsObject, cx: &Context) -> JsResult<JsObject> {
         Ok(obj.clone())
     } else if let Some(signal) = obj.downcast_ref::<abort::Signal>() {
         Ok(signal.data.clone())
+    } else if let Some(reader) = obj.downcast_ref::<reader::Reader>() {
+        Ok(reader.data.clone())
+    } else if let Some(port) = obj.downcast_ref::<messaging::Port>() {
+        Ok(port.data.clone())
     } else if obj == &cx.global_object() {
         Ok(cx.get_data::<State>().unwrap().window_data.clone())
     } else {

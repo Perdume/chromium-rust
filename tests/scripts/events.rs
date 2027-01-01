@@ -59,14 +59,18 @@ add_completion_callback((tests,h) => {
 // JS-only fixtures use the window environment and a running clock. WPT
 // constructor tests require a positive timestamp at script evaluation.
 pub(super) fn window_script(source: &str) -> String {
+    let request = serde_json::json!({"nodes":[],"selectors":{},"scripts":[HARNESS,REPORT,source,
+        {"phase":"interactive"},{"phase":"DOMContentLoaded"},{"phase":"complete"}],"pumpMs":5});
+    run_window(request)
+}
+
+pub(super) fn run_window(request: serde_json::Value) -> String {
     let mut child = Command::new(binary().with_file_name("chromium-rust-js"))
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let request = serde_json::json!({"nodes":[],"selectors":{},"scripts":[HARNESS,REPORT,source,
-        {"phase":"interactive"},{"phase":"DOMContentLoaded"},{"phase":"complete"}],"pumpMs":5});
     writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -168,7 +172,8 @@ pub(super) fn check_baseline(source: &str, count: usize, expected: &str) {
             observed,
             "[FAIL] {}\n  {}",
             failure[0].as_str().unwrap(),
-            failure[1].as_str().unwrap()
+            // Chromium's text baseline doubles literal backslashes.
+            failure[1].as_str().unwrap().replace('\\', "\\\\")
         )
         .unwrap();
     }
