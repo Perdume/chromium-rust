@@ -86,6 +86,7 @@ pub struct Promise {
     fulfill_reactions: Vec<ReactionRecord>,
     reject_reactions: Vec<ReactionRecord>,
     handled: bool,
+    pub(crate) muted_origin: bool,
 }
 
 /// The operation type of the [`HostPromiseRejectionTracker`][fn] abstract operation.
@@ -428,7 +429,7 @@ impl BuiltInConstructor for Promise {
             // 5. Set promise.[[PromiseFulfillReactions]] to a new empty List.
             // 6. Set promise.[[PromiseRejectReactions]] to a new empty List.
             // 7. Set promise.[[PromiseIsHandled]] to false.
-            Self::new(),
+            Self::new(context),
         );
 
         // 8. Let resolvingFunctions be CreateResolvingFunctions(promise).
@@ -460,15 +461,27 @@ impl BuiltInConstructor for Promise {
 
 impl Promise {
     /// Creates a new, pending `Promise`.
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(context: &Context) -> Self {
         Self {
             state: PromiseState::Pending,
             fulfill_reactions: Vec::default(),
             reject_reactions: Vec::default(),
             handled: false,
+            muted_origin: context.stack_trace().next().is_some_and(|frame| {
+                matches!(
+                    frame.code_block().path(),
+                    crate::vm::SourcePath::Script { muted: true, .. }
+                )
+            }),
         }
     }
 
+    pub(crate) const fn is_handled(&self) -> bool {
+        self.handled
+    }
+    pub(crate) fn mark_handled(&mut self) {
+        self.handled = true;
+    }
     /// Gets the current state of the promise.
     pub(crate) const fn state(&self) -> &PromiseState {
         &self.state

@@ -1,4 +1,4 @@
-# Chromium Rust 0.42.0
+# Chromium Rust 0.43.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -113,6 +113,10 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.42.0부터 `window.reportError(value)`와 `ErrorEvent`를 지원합니다. 이벤트 리스너와 타이머, 마이크로태스크에서 예외가 발생하면 실행한 함수의 소스 위치로 오류 공개 여부를 판단합니다. 같은 파일을 `crossorigin` 속성이 있는 경우와 없는 경우에 각각 불러와도 두 실행 기록을 구분합니다. 문자열 타이머는 문서에서 새로 컴파일한 스크립트로 처리합니다.
 
 `script.src`는 문서의 기준 주소를 적용한 URL을 반환합니다. 예를 들어 `<script src="app.js#">`에서 `getAttribute("src")`는 원래 문자열을 반환하고 `src`는 끝의 `#`까지 포함한 전체 주소를 반환합니다. 오류 이벤트의 `filename`에서는 URL 조각을 제거합니다. 고정한 Chromium과 같은 동작이며 이 차이로 웹 표준 검사 2건이 실패합니다.
+
+0.43.0부터 창에서 `PromiseRejectionEvent`를 지원합니다. 마이크로태스크가 끝날 때까지 거부된 Promise에 처리기가 없으면 DOM 작업 대기열에 알림을 넣습니다. 알림 전에 처리기를 붙이면 `unhandledrejection`을 보내지 않습니다. 알림이 끝난 뒤에 붙이면 원래 Promise와 거부 사유를 담은 `rejectionhandled`를 보냅니다. 교차 출처 일반 스크립트의 오류 정보 공개 여부도 확인합니다.
+
+`<details>`의 `open` 속성을 여러 번 바꾸면 첫 상태와 마지막 상태를 담은 `toggle` 이벤트 하나로 합칩니다. 같은 이름을 가진 요소끼리 자동으로 닫는 동작과 접힌 내용의 화면 표시, 요약 클릭 처리는 아직 구현하지 않았습니다.
 
 ## 실행 패키지
 

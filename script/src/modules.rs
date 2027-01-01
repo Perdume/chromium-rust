@@ -316,7 +316,7 @@ pub fn enqueue(
 pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
     let map = cx.downcast_module_loader::<Map>().unwrap();
     loop {
-        cx.run_jobs()?;
+        crate::events::rejections::microtask_checkpoint(cx)?;
         let Some(script) = map.dynamic.borrow_mut().pop_front() else {
             return Ok(());
         };
@@ -356,7 +356,7 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
                     origin,
                     cx,
                 );
-                cx.run_jobs()?;
+                crate::events::rejections::microtask_checkpoint(cx)?;
                 "load"
             } else {
                 "error"
@@ -494,6 +494,7 @@ pub fn start(
 fn evaluate(m: &Module, cx: &mut Context) -> JsResult<()> {
     use boa_engine::builtins::promise::PromiseState;
     let loaded = m.load(cx);
+    loaded.mark_handled();
     cx.run_jobs()?;
     match loaded.state() {
         PromiseState::Rejected(reason) => return Err(JsError::from_opaque(reason)),
@@ -502,6 +503,7 @@ fn evaluate(m: &Module, cx: &mut Context) -> JsResult<()> {
     }
     m.link(cx)?;
     let result = m.evaluate(cx)?;
+    result.mark_handled();
     cx.run_jobs()?;
     match result.state() {
         PromiseState::Rejected(reason) => return Err(JsError::from_opaque(reason)),

@@ -16,6 +16,7 @@ impl<const B: bool> Reader<B> {
             return Err(bad().into());
         }
         let (closed, settle) = JsPromise::new_pending(cx);
+        closed.mark_handled();
         if st.closed {
             settle.resolve.call(&undefined(), &[], cx)?;
         }
@@ -70,6 +71,7 @@ impl<const B: bool> Reader<B> {
             reject.call(&undefined(), std::slice::from_ref(&error), cx)?;
         } else {
             let p = JsPromise::reject(JsError::from_opaque(error.clone()), cx)?;
+            p.mark_handled();
             slot.borrow_mut().closed = p;
         }
         for request in requests {
@@ -147,7 +149,18 @@ pub(super) fn read_from(
             into,
         });
         let queued = !s.borrow().queue.is_empty();
-        drain(s, cx)?;
+        if let Err(error) = drain(s, cx) {
+            // A partial BYOB element at EOF errors the stream. fail() has
+            // already rejected this read. Returning a second promise would
+            // leave the original rejected promise without a handler.
+            if matches!(
+                p.state(),
+                boa_engine::builtins::promise::PromiseState::Rejected(_)
+            ) {
+                return Ok(p);
+            }
+            return Err(error);
+        }
         if !queued {
             pull(s, cx)?;
         }

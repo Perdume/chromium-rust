@@ -31,7 +31,9 @@ pub(super) fn handler(proto: &JsObject, name: &'static str, cx: &mut Context) ->
                 .iter()
                 .find(|l| l.attribute && l.name == name)
                 .map(|l| l.callback.clone());
-            Ok(nullable(callback))
+            Ok(nullable(
+                callback.and_then(|cb| resolve_handler(&data, cb, cx)),
+            ))
         }),
     )
     .build();
@@ -89,6 +91,9 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
     let host = JsObject::with_object_proto(cx.intrinsics());
     host.set_prototype(Some(base));
     handlers(&host, cx)?;
+    handler(&host, "unhandledrejection", cx)?;
+    handler(&host, "rejectionhandled", cx)?;
+    cx.insert_data(rejections::Tracker::default());
     cx.global_object().set_prototype(Some(host.clone()));
     let active = FunctionObjectBuilder::new(
         cx.realm(),

@@ -14,6 +14,12 @@ impl Deferred {
         let (promise, functions) = JsPromise::new_pending(cx);
         Self { promise, functions }
     }
+    // Streams marks the implicit writer.closed and writer.ready as handled.
+    pub fn handled(cx: &mut Context) -> Self {
+        let value = Self::new(cx);
+        value.promise.mark_handled();
+        value
+    }
     pub fn settle(&self, error: Option<&JsValue>, cx: &mut Context) -> JsResult<()> {
         if let Some(error) = error {
             self.functions
@@ -26,7 +32,7 @@ impl Deferred {
     }
     pub fn ensure_rejected(&mut self, reason: &JsValue, cx: &mut Context) -> JsResult<()> {
         if !matches!(self.promise.state(), PromiseState::Pending) {
-            *self = Self::new(cx)
+            *self = Self::handled(cx)
         }
         self.settle(Some(reason), cx)
     }

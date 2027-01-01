@@ -176,6 +176,8 @@ mod network_fetch;
 mod paint;
 #[path = "scripts/parser.rs"]
 mod parser;
+#[path = "scripts/rejections.rs"]
+mod rejections;
 #[path = "scripts/request.rs"]
 mod request;
 #[path = "scripts/streams.rs"]

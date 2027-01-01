@@ -357,7 +357,8 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
                 dest,
                 Options::parse(args.get_or_undefined(1), cx)?,
                 cx,
-            )?;
+            )?
+            .mark_handled();
             Ok(readable)
         }),
     );

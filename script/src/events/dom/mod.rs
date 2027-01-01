@@ -25,6 +25,7 @@ pub(in crate::events) struct Node {
     lists: [Option<JsObject>; 2],
     classes: Option<JsObject>,
     started: bool,
+    toggle: Option<(bool, crate::timers::Key)>,
     current_script: Option<JsObject>,
     scripts: Option<JsObject>,
     attr_nodes: BTreeMap<String, JsObject>,
@@ -43,6 +44,7 @@ pub(super) struct Prototypes {
     select: JsObject,
     option: JsObject,
     script: JsObject,
+    details: JsObject,
     fragment: JsObject,
     text: JsObject,
     comment: JsObject,
@@ -57,12 +59,12 @@ fn update<R>(o: &JsObject, f: impl FnOnce(&mut Node) -> R) -> R {
     let mut t = o.downcast_mut::<Target>().unwrap();
     f(t.dom.as_mut().unwrap())
 }
-fn node(v: &JsValue) -> JsResult<JsObject> {
+pub(super) fn node(v: &JsValue) -> JsResult<JsObject> {
     v.as_object()
         .filter(|o| o.downcast_ref::<Target>().is_some_and(|t| t.dom.is_some()))
         .ok_or_else(|| invalid("Expected Node"))
 }
-fn kind(o: &JsObject) -> u8 {
+pub(super) fn kind(o: &JsObject) -> u8 {
     get(o, |n| n.kind)
 }
 fn parent(o: &JsObject) -> Option<JsObject> {
@@ -149,6 +151,7 @@ fn target(
             content: None,
             classes: None,
             started: false,
+            toggle: None,
             current_script: None,
             scripts: None,
             attr_nodes: BTreeMap::new(),
@@ -173,6 +176,7 @@ fn make(
         1 if name == "SELECT" => &p.select,
         1 if name == "OPTION" => &p.option,
         1 if name == "BODY" => &p.body,
+        1 if name == "DETAILS" => &p.details,
         1 if name == "SCRIPT" => &p.script,
         1 => &p.element,
         3 => &p.text,
@@ -362,6 +366,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
                 JsString::default().into()
             }
         }
+        "open" => attr(o, "open").is_some().into(),
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
         "src" if get(o, |n| n.name == "SCRIPT") => {
@@ -416,6 +421,23 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         _ => JsValue::undefined(),
     })
 }
+// HTMLDetailsElement::ParseAttribute coalesces consecutive changes.
+fn queue_toggle(o: &JsObject, old: bool, cx: &mut Context) {
+    let old = if let Some((first, key)) = get(o, |n| n.toggle) {
+        crate::timers::cancel_dom_task(cx, key);
+        first
+    } else {
+        old
+    };
+    let node = o.clone();
+    let key = crate::timers::queue_dom_task(cx, move |cx| {
+        update(&node, |n| n.toggle = None);
+        let event = payload::toggle(old, attr(&node, "open").is_some(), cx)?;
+        dispatch(&node, &node, &event, true, cx)?;
+        Ok(JsValue::undefined())
+    });
+    update(o, |n| n.toggle = Some((old, key)));
+}
 fn change_attr(
     o: &JsObject,
     key: String,
@@ -423,6 +445,9 @@ fn change_attr(
     cx: &mut Context,
 ) -> JsResult<()> {
     let old = attr(o, &key);
+    if key == "open" && old.is_some() != value.is_some() && get(o, |n| n.name == "DETAILS") {
+        queue_toggle(o, old.is_some(), cx);
+    }
     if old.is_some() || value.is_some() {
         Change {
             attribute: Some(&key),
@@ -517,7 +542,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         change_attr(o, key.to_ascii_lowercase(), value, cx)?;
         return Ok(JsValue::undefined());
     }
-    if matches!(key, "noModule" | "defer") {
+    if matches!(key, "noModule" | "defer" | "open") {
         change_attr(
             o,
             key.to_ascii_lowercase(),
@@ -842,6 +867,7 @@ fn bind(
                 | "integrity"
                 | "crossOrigin"
                 | "referrerPolicy"
+                | "open"
                 | "noModule"
                 | "defer"
                 | "language"
@@ -969,6 +995,9 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         cx,
     )?;
     let body = prototype("HTMLBodyElement", 1, &element, cx)?;
+    let details = prototype("HTMLDetailsElement", 1, &element, cx)?;
+    bind(&details, &[], &["open"], cx)?;
+    handler(&details, "toggle", cx)?;
     let script = prototype("HTMLScriptElement", 1, &element, cx)?;
     bind(
         &script,
@@ -1186,6 +1215,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         select,
         option,
         script,
+        details,
         fragment,
         text,
         comment,

@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,242개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,268개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -81,6 +81,8 @@
 | V8 src/objects/source-text-module.cc의 FinishInstantiate, ResolveExport, ResolveExportUsingStarExports 및 src/common/message-template.h | script/src/modules/graph.rs | 의존 모듈부터 이름 확인, 별칭 추적, 순환 참조와 이름 누락 및 충돌 진단. V8의 셀은 모듈과 지역 이름 쌍으로 표현 |
 | Blink cross_origin_attribute.cc, html_script_element.idl, script_loader.cc, fetch_parameters.cc, module_script_loader.cc, module_tree_linker.cc, dynamic_module_resolver.cc, window.idl | src/network/script.rs, src/network/cors.rs, src/blink/loader.rs, src/script.rs, script/src/{main,modules,modules/graph,events/dom/mod,events/dom/scripts}.rs | 모듈별 자격 증명 모드, 문서 출처에 대한 CORS 검사, 상위 모듈 URL과 응답 정책 상속, crossOrigin·referrerPolicy 속성 및 window.origin |
 | V8 api.cc의 Message::IsSharedCrossOrigin과 isolate.cc의 ComputeLocation, Blink classic_script.cc와 v8_initializer.cc | script/boa_engine/src/{script,error/mod,vm/source_info/mod,builtins/eval/mod,builtins/function/mod}.rs, script/src/events/{dom/scripts,reporting}.rs | 컴파일한 코드의 출처 및 줄 오프셋 보존, 예외 발생 프레임의 위치와 오류 공개 여부 확인 |
+| Blink rejected_promises.cc의 ProcessQueue, ProcessQueueNow, HandlerAdded와 promise_rejection_event.cc 및 IDL | script/src/events/{rejections,payload,bindings}.rs, script/src/timers/mod.rs, script/boa_engine/src/{builtins/promise/mod,object/builtins/jspromise}.rs | 처리기 등록 시점에 따른 통지와 취소, 오류 비공개 처리, 약한 참조, 1,000건 초과 시 가장 오래된 100건 제거 |
+| Blink html_details_element.cc의 ParseAttribute, toggle_event.cc와 IDL, js_event_handler_for_content_attribute.cc의 GetListenerObject | script/src/events/{mod,dom/mod,dom/bridge,payload}.rs | open 속성 반영, 연속 변경 시 작업 취소와 재등록, 인라인 처리기를 처음 참조할 때 컴파일 |
 | Blink universal_global_scope.cc, v8_script_runner.cc, execution_context.cc, error_event.cc, error_event.idl, error_event_init.idl, js_event_handler.cc, scheduled_action.cc | script/src/events/{bindings,mod,payload,reporting}.rs, script/src/timers/mod.rs | reportError, ErrorEvent 생성, 창의 onerror에 인수 5개 전달, 중복 보고 방지, 문자열 타이머의 오류 처리 |
 | Blink classic_script.cc, script_fetch_options.cc, referrer_script_info.cc, error_event.cc | src/network/script.rs, src/blink/loader.rs, script/src/{modules,events/mod,events/dom/scripts}.rs, script/boa_engine/src/script.rs | 일반 스크립트의 CORS 모드, 리디렉션과 참조 정책, 오류에 표시할 최초 주소와 동적 import에 사용할 최종 주소 분리, 직접 실행 오류 정보 제한 |
 | Blink selector_query.cc의 SelectorQueryCache::Add | script/src/events/dom/mod.rs | DOM 순회 전에 선택자 목록의 빈 항목과 일부 잘못된 클래스 및 의사 선택자 구문을 검사 |
@@ -148,6 +150,10 @@ find script/tests/upstream/import-maps script/tests/upstream/url script/tests/up
      script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
      script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/html script/tests/upstream/xhr script/tests/upstream/fetch -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
+done
+rejections="$wpt/html/webappapis/scripting/processing-model-2/unhandled-promise-rejections"
+find script/tests/upstream/rejections -type f | while read -r file; do
+    cmp "$file" "$rejections/${file#script/tests/upstream/rejections/}" || exit 1
 done
 find script/tests/upstream/errors -type f | while read -r file; do
     cmp "$file" "$wpt/html/webappapis/${file#script/tests/upstream/errors/}" || exit 1
@@ -265,6 +271,8 @@ done
 - 자체 통합 검사는 다른 포트의 JS·JSON 그래프, 자격 증명 모드 상속, 동적 삽입과 import, 탐색 쿠키 분리, 중복 응답 헤더와 무결성·MIME 불일치 차단을 확인합니다. 호스트는 검증한 응답에만 문서별 번호를 발급하고, 번호가 가리키는 상위 모듈에서 URL과 정책을 가져옵니다. 스크립트가 표시용 window.origin 값을 바꿔도 요청의 출처는 문서 URL에서 정합니다.
 - `compare-modules.sh`는 고정된 Blink에서 FindFirstParseError 함수를 추출합니다. 모듈 6개로 구성한 그래프 512개에 진입점 4개씩을 적용해 구문 오류가 없거나 두 오류 중 어느 것을 먼저 선택하는지 총 2,048건을 비교합니다. C++ 쪽에서는 URL을 정수로 나타내고 파일 요청은 모두 성공한 것으로 두며 오류 두 개를 미리 지정합니다. Rust 쪽은 import 문과 구문 오류가 있는 코드를 실제로 파싱합니다. 이 비교에는 V8의 모듈 연결 및 실행이 포함되지 않습니다.
 - 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 허용되지 않은 출처로의 리디렉션과 잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
+- `tests/scripts/rejections.rs`는 Window용 WPT 9개 문서에서 58개 중 55개를 실행합니다. `createImageBitmap(new Blob())`이 필요한 3건은 미구현으로 실행 대상에서 제외합니다. 원본 파일을 그대로 저장하고 해당 3건만 테스트 서버에서 제외합니다. 두 번째 출처는 localhost이며 Python 응답 본문과 CORS 헤더를 Rust 서버에서 재현합니다. 문서 준비 단계, 애니메이션 프레임, Promise 20개씩의 일괄 처리와 지연된 예외 처리 순서를 확인합니다.
+- 별도 검사에서는 같은 URL을 CORS 설정을 바꾸어 두 번 실행하고 즉시 거부, 후속 콜백, 타이머에서 공개되는 이벤트를 확인합니다. 스트림의 내부 Promise, 이벤트 취소, 약한 참조의 수집과 개수 제한도 검사합니다. 다른 실행 영역 사이의 전파, Worker 전역, 개발자 도구의 콘솔 기록과 철회, 복합적인 교차 출처 콜백의 전체 일치 여부는 검증하지 않았습니다.
 - `tests/scripts/errors.rs`는 WPT의 창 환경 25개 문서에서 50개 항목을 검사합니다. 48개는 통과하며 `compile-error-same-origin-with-hash.html`과 `runtime-error-same-origin-with-hash.html`의 각 1건은 Chromium의 예상 실패 파일과 대조합니다. 오류 파일명에 빈 URL 조각이 남지 않아 발생하는 차이입니다. 테스트 서버는 www1 하위 도메인을 localhost로 대체하고 any.js를 창에서 실행합니다. 추가 검사에서 같은 URL의 공개·비공개 스크립트가 만든 콜백과 중첩 호출, eval, Function, MutationObserver, requestAnimationFrame에서 예외 정보가 노출되는지 확인합니다.
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.

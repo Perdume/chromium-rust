@@ -34,3 +34,4 @@ script/tests/upstream/fetch/api/basic/mode-no-cors.sub.any.js whitespace=-blank-
 script/tests/upstream/modules/module/import-meta/import-meta-url-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/errors/scripting/processing-model-2/compile-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/errors/scripting/processing-model-2/runtime-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/rejections/support/promise-access-control.py whitespace=-space-before-tab

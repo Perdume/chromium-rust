@@ -1,4 +1,4 @@
-// ErrorEvent, MessageEvent and ProgressEvent share the Event dispatch state.
+// Event subclasses share the Event dispatch state.
 use super::*;
 use boa_engine::{
     JsSymbol,
@@ -8,6 +8,9 @@ use boa_engine::{
 const MESSAGE: u8 = 0;
 const PROGRESS: u8 = 1;
 const ERROR: u8 = 2;
+const REJECTION: u8 = 3;
+const TOGGLE: u8 = 4;
+use boa_engine::object::builtins::JsPromise;
 
 #[derive(Trace, Finalize)]
 pub(super) struct Fields {
@@ -28,9 +31,11 @@ impl<const P: u8> Class for Subclass<P> {
     const NAME: &'static str = match P {
         PROGRESS => "ProgressEvent",
         ERROR => "ErrorEvent",
+        REJECTION => "PromiseRejectionEvent",
+        TOGGLE => "ToggleEvent",
         _ => "MessageEvent",
     };
-    const LENGTH: usize = 1;
+    const LENGTH: usize = if P == REJECTION { 2 } else { 1 };
     const ATTRIBUTES: Attribute = Attribute::WRITABLE.union(Attribute::CONFIGURABLE);
     fn construct(target: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsObject> {
         let event = Event::construct(target, args, cx)?;
@@ -39,7 +44,35 @@ impl<const P: u8> Class for Subclass<P> {
             Some(o) => o.get(JsString::from(key), cx),
             None => Ok(JsValue::undefined()),
         };
-        let values = if P == ERROR {
+        let values = if P == REJECTION {
+            let p = get("promise", cx)?;
+            if p.is_undefined() {
+                return Err(invalid("Missing required promise"));
+            }
+            vec![JsPromise::resolve(p, cx)?.into(), get("reason", cx)?]
+        } else if P == TOGGLE {
+            let state = |key: &str, cx: &mut Context| -> JsResult<JsString> {
+                let v = get(key, cx)?;
+                if v.is_undefined() {
+                    Ok(js_string!())
+                } else {
+                    v.to_string(cx)
+                }
+            };
+            let new = state("newState", cx)?;
+            let old = state("oldState", cx)?;
+            let source = get("source", cx)?;
+            let source = if source.is_null_or_undefined() {
+                JsValue::null()
+            } else {
+                let node = dom::node(&source)?;
+                if dom::kind(&node) != 1 {
+                    return Err(invalid("Expected Element"));
+                }
+                node.into()
+            };
+            vec![old.into(), new.into(), source]
+        } else if P == ERROR {
             // ErrorEventInit dictionary members are read in lexical order.
             let col = get("colno", cx)?.to_u32(cx)?;
             let error = get("error", cx)?;
@@ -128,7 +161,11 @@ impl<const P: u8> Class for Subclass<P> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
-        let keys: &[&str] = if P == ERROR {
+        let keys: &[&str] = if P == REJECTION {
+            &["promise", "reason"]
+        } else if P == TOGGLE {
+            &["oldState", "newState", "source"]
+        } else if P == ERROR {
             &["message", "filename", "lineno", "colno", "error"]
         } else if P == PROGRESS {
             &["lengthComputable", "loaded", "total"]
@@ -169,13 +206,31 @@ impl<const P: u8> Class for Subclass<P> {
 
 fn create<const P: u8>(name: &str, values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
     let mut e = Event::new(JsString::from(name), cx);
-    e.cancelable = P == ERROR;
+    e.cancelable = P == ERROR || (P == REJECTION && name == "unhandledrejection");
     e.fields = Some(Fields { kind: P, values });
     let obj = Event::from_data(e, cx)?;
     obj.set_prototype(Some(
         cx.get_global_class::<Subclass<P>>().unwrap().prototype(),
     ));
     Ok(obj)
+}
+pub(super) fn rejection(
+    name: &str,
+    promise: JsPromise,
+    reason: JsValue,
+    cx: &mut Context,
+) -> JsResult<JsObject> {
+    create::<REJECTION>(name, vec![promise.into(), reason], cx)
+}
+pub(super) fn toggle(old: bool, new: bool, cx: &mut Context) -> JsResult<JsObject> {
+    let state = |open: bool| {
+        JsValue::from(if open {
+            js_string!("open")
+        } else {
+            js_string!("closed")
+        })
+    };
+    create::<TOGGLE>("toggle", vec![state(old), state(new), JsValue::null()], cx)
 }
 pub(super) fn error(values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
     create::<ERROR>("error", values, cx)
@@ -227,6 +282,8 @@ fn register<const P: u8>(cx: &mut Context) -> JsResult<()> {
 }
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     register::<ERROR>(cx)?;
+    register::<REJECTION>(cx)?;
+    register::<TOGGLE>(cx)?;
     register::<PROGRESS>(cx)?;
     register::<MESSAGE>(cx)
 }

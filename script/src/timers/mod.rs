@@ -25,13 +25,14 @@ enum Action {
     Function(JsObject, Vec<JsValue>),
     Script(JsString),
     Host(HostTask),
+    Dom(HostTask),
 }
 
 impl Action {
     fn execute(&self, cx: &mut Context) -> JsResult<JsValue> {
         match self {
             Self::Function(callback, args) => callback.call(&cx.global_object().into(), args, cx),
-            Self::Host(task) => task(cx),
+            Self::Host(task) | Self::Dom(task) => task(cx),
             Self::Script(code) => {
                 // ScheduledAction::Execute compiles strings as a fresh
                 // unmuted script in the target window.
@@ -59,7 +60,7 @@ struct Timer {
 }
 
 // A separate sequence keeps FIFO ordering even when IDs wrap or are reused.
-type Key = (u64, u64);
+pub(crate) type Key = (u64, u64);
 struct Coordinator {
     clock: Option<Rc<VirtualClock>>,
     wall_origin_ms: i64,
@@ -203,6 +204,39 @@ fn microtask(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValu
 // File reads and port messages share FIFO task ordering but have no timer ID. Timers
 // cannot cancel them, and they do not carry a timeout nesting level.
 pub fn queue_task(cx: &mut Context, task: impl Fn(&mut Context) -> JsResult<JsValue> + 'static) {
+    enqueue_action(cx, Action::Host(Box::new(task)));
+}
+pub fn queue_dom_task(
+    cx: &mut Context,
+    task: impl Fn(&mut Context) -> JsResult<JsValue> + 'static,
+) -> Key {
+    enqueue_action(cx, Action::Dom(Box::new(task)))
+}
+pub fn cancel_dom_task(cx: &mut Context, key: Key) {
+    Coordinator::get(cx).tasks.remove(&key);
+}
+
+// Complete readiness is itself a DOM manipulation task. Service prior
+// entries in that source, leaving later arrivals and timers for the pump.
+pub fn before_complete(cx: &mut Context) -> JsResult<()> {
+    let queue = Coordinator::get(cx);
+    let keys: Vec<_> = queue
+        .tasks
+        .iter()
+        .filter_map(|(key, t)| matches!(*t.action, Action::Dom(_)).then_some(*key))
+        .collect();
+    for key in keys {
+        let Some(task) = Coordinator::get(cx).tasks.remove(&key) else {
+            continue;
+        };
+        if let Err(e) = task.action.execute(cx) {
+            crate::report_exception(e, cx);
+        }
+        crate::modules::checkpoint(cx)?;
+    }
+    Ok(())
+}
+fn enqueue_action(cx: &mut Context, action: Action) -> Key {
     let now = elapsed(cx);
     let queue = Coordinator::get(cx);
     queue.sequence += 1;
@@ -212,9 +246,10 @@ pub fn queue_task(cx: &mut Context, task: impl Fn(&mut Context) -> JsResult<JsVa
             id: 0,
             level: 0,
             period: None,
-            action: Rc::new(Action::Host(Box::new(task))),
+            action: Rc::new(action),
         },
     );
+    (now, queue.sequence)
 }
 
 fn elapsed(cx: &Context) -> u64 {
@@ -301,7 +336,9 @@ pub fn context(virtual_time: bool) -> JsResult<Context> {
     let clock = virtual_time.then(|| Rc::new(VirtualClock::new(origin)));
     // Boa's default loader can resolve files from the working directory.
     // Both import() and static imports use our document module map.
-    let builder = Context::builder().module_loader(Rc::new(crate::modules::Map::default()));
+    let builder = Context::builder()
+        .host_hooks(Rc::new(crate::events::rejections::Hooks))
+        .module_loader(Rc::new(crate::modules::Map::default()));
     let mut cx = if let Some(clock) = &clock {
         builder.clock(clock.clone()).build()?
     } else {

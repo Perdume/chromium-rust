@@ -482,7 +482,7 @@ fn change(target: JsObject, cx: &mut Context) -> JsResult<()> {
         if let Err(e) = result {
             crate::report_exception(e, cx);
         }
-        cx.run_jobs()?;
+        crate::events::rejections::microtask_checkpoint(cx)?;
     }
     event.downcast_mut::<ChangeEvent>().unwrap().dispatching = false;
     Ok(())
@@ -498,7 +498,7 @@ pub fn notify(cx: &mut Context) -> JsResult<()> {
     if resize {
         let window = cx.global_object();
         crate::dispatch(&window, &window, "resize", cx)?;
-        cx.run_jobs()?;
+        crate::events::rejections::microtask_checkpoint(cx)?;
     }
     for target in pending.into_values() {
         change(target, cx)?;

@@ -112,7 +112,40 @@ pub struct JsPromise {
     inner: JsObject<Promise>,
 }
 
+/// A non-rooting reference for the host's outstanding rejected promises.
+pub struct WeakJsPromise(boa_gc::WeakGc<crate::object::VTableObject<Promise>>);
+impl std::fmt::Debug for WeakJsPromise {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WeakJsPromise").finish_non_exhaustive()
+    }
+}
+impl WeakJsPromise {
+    /// Returns the promise if it is still live.
+    pub fn upgrade(&self) -> Option<JsPromise> {
+        self.0
+            .upgrade()
+            .map(|p| JsPromise::from(JsObject::from_inner(p)))
+    }
+}
+
 impl JsPromise {
+    /// Keep a weak reference after notifying the host.
+    pub fn downgrade(&self) -> WeakJsPromise {
+        WeakJsPromise(boa_gc::WeakGc::new(self.inner.inner()))
+    }
+    /// Read the internal PromiseIsHandled flag without calling user code.
+    pub fn is_handled(&self) -> bool {
+        self.inner.borrow().data().is_handled()
+    }
+    /// Mark a host-observed promise as handled without scheduling any reaction.
+    pub fn mark_handled(&self) {
+        self.inner.borrow_mut().data_mut().mark_handled();
+    }
+    /// Whether this promise was created in a muted script.
+    pub fn muted_origin(&self) -> bool {
+        self.inner.borrow().data().muted_origin
+    }
+
     /// Creates a new promise object from an executor function.
     ///
     /// It is equivalent to calling the [`Promise()`] constructor, which makes it share the same
@@ -169,7 +202,7 @@ impl JsPromise {
         let promise = JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().promise().prototype(),
-            Promise::new(),
+            Promise::new(context),
         );
         let resolvers = Promise::create_resolving_functions(&promise, context);
 
@@ -220,7 +253,7 @@ impl JsPromise {
         let promise = JsObject::from_proto_and_data_with_shared_shape(
             context.root_shape(),
             context.intrinsics().constructors().promise().prototype(),
-            Promise::new(),
+            Promise::new(context),
         );
         let resolvers = Promise::create_resolving_functions(&promise, context);
 

@@ -135,7 +135,7 @@ fn execute_frame(cx: &mut Context, frame_us: u64) -> JsResult<()> {
         {
             crate::report_exception(e, cx);
         }
-        cx.run_jobs()?;
+        crate::events::rejections::microtask_checkpoint(cx)?;
     }
     Ok(())
 }

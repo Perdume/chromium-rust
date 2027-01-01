@@ -183,10 +183,15 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
         let mut options =
             crate::modules::Options::new(field("crossorigin").as_deref(), field("referrerpolicy"));
         if let Some(src) = field("src") {
-            let url = url::Url::parse(&base)
-                .and_then(|b| b.join(&src))
-                .ok()
-                .filter(|_| !src.trim_ascii().is_empty());
+            if src.trim_ascii().is_empty() {
+                let target = o.clone();
+                crate::timers::queue_dom_task(cx, move |cx| {
+                    crate::events::emit(&target, &target, "error", cx)?;
+                    Ok(JsValue::undefined())
+                });
+                continue;
+            }
+            let url = url::Url::parse(&base).and_then(|b| b.join(&src)).ok();
             crate::modules::enqueue(
                 &doc,
                 &o,

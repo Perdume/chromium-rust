@@ -75,24 +75,23 @@ fn initialize(
     if let Some(markup) = data["nodes"][i]["template"].as_str() {
         parser::replace(o, false, &JsString::from(markup), cx)?;
     }
-    for name in ["click", "load", "error"] {
+    let details = get(o, |n| n.name == "DETAILS");
+    if details && attr(o, "open").is_some() {
+        queue_toggle(o, false, cx);
+    }
+    for name in ["click", "load", "error", "toggle"] {
         let source = if name == "click" {
             data["onclick"][i].as_str()
-        } else if get(o, |n| n.name == "SCRIPT") {
+        } else if (name == "toggle" && details)
+            || (name != "toggle" && get(o, |n| n.name == "SCRIPT"))
+        {
             data["nodes"][i]["attrs"][format!("on{name}")].as_str()
         } else {
             None
         };
         let Some(source) = source else { continue };
-        let constructor = cx.intrinsics().constructors().function().constructor();
-        match constructor.construct(
-            &[js_string!("event").into(), JsString::from(source).into()],
-            None,
-            cx,
-        ) {
-            Ok(callback) => set_handler(o, JsString::from(name), Some(callback), cx)?,
-            Err(e) => eprintln!("inline on{name}: {e}"),
-        }
+        let raw = JsObject::from_proto_and_data(None, RawHandler(JsString::from(source)));
+        set_handler(o, JsString::from(name), Some(raw), cx)?;
     }
     Ok(())
 }

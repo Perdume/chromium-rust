@@ -91,8 +91,8 @@ pub(super) fn acquire(s: &Sink, cx: &mut Context) -> JsResult<Handle> {
     if st.writer.is_some() {
         return Err(bad().into());
     }
-    let ready = Deferred::new(cx);
-    let closed = Deferred::new(cx);
+    let ready = Deferred::handled(cx);
+    let closed = Deferred::handled(cx);
     if let Some(e) = &st.error {
         ready.settle(Some(e), cx)?;
         if st.errored {
@@ -135,7 +135,7 @@ fn update_pressure(st: &Output, was: bool, cx: &mut Context) -> JsResult<()> {
         if was {
             slot.borrow().ready.settle(None, cx)?;
         } else {
-            slot.borrow_mut().ready = Deferred::new(cx);
+            slot.borrow_mut().ready = Deferred::handled(cx);
         }
     }
     Ok(())

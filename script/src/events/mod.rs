@@ -8,6 +8,7 @@ mod exception;
 pub(crate) mod messaging;
 mod payload;
 mod reader;
+pub(crate) mod rejections;
 mod reporting;
 use bindings::handler;
 pub use bindings::install;
@@ -152,6 +153,39 @@ fn listen(this: &JsValue, args: &[JsValue], cx: &mut Context, remove: bool) -> J
     Ok(JsValue::undefined())
 }
 
+// JSEventHandlerForContentAttribute::GetListenerObject compiles only
+// when the handler is read or invoked. Global lexical bindings declared
+// between parsing the element and dispatch are then visible.
+#[derive(Trace, Finalize, JsData)]
+struct RawHandler(JsString);
+
+fn resolve_handler(data: &JsObject, callback: JsObject, cx: &mut Context) -> Option<JsObject> {
+    let Some(raw) = callback.downcast_ref::<RawHandler>() else {
+        return Some(callback);
+    };
+    let source = raw.0.clone();
+    drop(raw);
+    let constructor = cx.intrinsics().constructors().function().constructor();
+    let result = constructor.construct(&[js_string!("event").into(), source.into()], None, cx);
+    {
+        let mut target = data.downcast_mut::<Target>().unwrap();
+        if let Some(i) = target.listeners.iter().position(|l| l.callback == callback) {
+            if let Ok(compiled) = &result {
+                target.listeners[i].callback = compiled.clone();
+            } else {
+                target.listeners.remove(i);
+            }
+        }
+    }
+    match result {
+        Ok(compiled) => Some(compiled),
+        Err(error) => {
+            crate::report_exception(error, cx);
+            None
+        }
+    }
+}
+
 fn set_handler(
     obj: &JsObject,
     name: JsString,
@@ -274,6 +308,14 @@ fn invoke(
                 target.listeners.remove(i);
             }
             flags
+        };
+        let callback = if attribute {
+            let Some(f) = resolve_handler(&data, callback, cx) else {
+                continue;
+            };
+            f
+        } else {
+            callback
         };
         object.downcast_mut::<Event>().unwrap().passive = passive;
         let previous = cx

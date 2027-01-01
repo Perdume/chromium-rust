@@ -235,6 +235,9 @@ impl Realm {
                         dispatch(&self.doc, &self.doc, phase, cx)?;
                     }
                     "interactive" | "complete" => {
+                        if phase == "complete" {
+                            timers::before_complete(cx)?;
+                        }
                         self.doc.define_property_or_throw(
                             js_string!("readyState"),
                             PropertyDescriptor::builder()
@@ -305,7 +308,7 @@ impl Realm {
                         } else {
                             events::dom::execute(&self.doc, script, code, url, line, &mut self.cx);
                         }
-                        self.cx.run_jobs()?;
+                        events::rejections::microtask_checkpoint(&mut self.cx)?;
                         "load"
                     } else {
                         "error"

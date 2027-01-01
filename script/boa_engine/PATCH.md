@@ -84,3 +84,15 @@ a JavaScript object's properties or reconstruct a stack from display text.
 The browser exercises this with two loads of the same URL with different
 CORS settings in `tests/scripts/errors.rs`. Run
 `cargo test --locked --test scripts errors::` from the repository root.
+
+## Promise rejection tracking
+
+The browser uses Boa's HostPromiseRejectionTracker hook. The host can read
+the internal handled flag before posting and dispatching a report, mark
+internally observed promises handled without invoking JavaScript, and keep
+a WeakGc reference after dispatch. Promise creation records the muted flag
+from the initiating script for jobs that reject after that frame unwinds.
+The browser retains at most 1000 weak reports per realm.
+
+Run the worker's rejections:: tests to check collection and bounds, and
+`cargo test --locked --test scripts rejections::` for the Window integration.
