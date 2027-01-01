@@ -17,7 +17,7 @@ use style::values::computed::font::{FontStyle as Slope, SingleFontFamily};
 struct Face {
     id: u64,
     family: String,
-    weight: u16,
+    weight: f32,
     stretch: String,
     style: String,
     ranges: Vec<[u32; 2]>,
@@ -128,7 +128,7 @@ impl DocumentFonts {
             let style = FontStyle::parse_css(&face.style).ok_or("invalid font style")?;
             if face.family.is_empty()
                 || face.family.len() > 512
-                || !(1..=1000).contains(&face.weight)
+                || !(1.0..=1000.).contains(&face.weight)
                 || !width.ratio().is_finite()
                 || width.ratio() < 0.
                 || matches!(style,FontStyle::Oblique(Some(a)) if !(-90.0..=90.).contains(&a))
@@ -162,7 +162,7 @@ impl DocumentFonts {
                 face.family,
                 width,
                 style,
-                FontWeight::new(face.weight.into()),
+                FontWeight::new(face.weight),
                 ranges,
             ));
         }
@@ -248,10 +248,18 @@ impl DocumentFonts {
                     if !self.candidates.contains(&name) {
                         continue;
                     }
+                    // Blink FontSelectionValue uses two fractional bits.
+                    // Stylo represents italic with a separate sentinel.
+                    let slope = if font.font_style == Slope::ITALIC {
+                        14.
+                    } else {
+                        font.font_style.oblique_degrees()
+                    };
                     let key = (
                         name,
-                        font.font_weight.value() as u16,
-                        font.font_style != Slope::NORMAL,
+                        (font.font_width.0.to_float() * 4.) as i16,
+                        (slope * 4.) as i16,
+                        (font.font_weight.value() * 4.) as i16,
                     );
                     let run = runs.entry(key).or_insert_with(String::new);
                     let n = text
@@ -267,7 +275,9 @@ impl DocumentFonts {
         }
         let usage = Value::Array(
             runs.into_iter()
-                .map(|((name, weight, italic), text)| json!([name, weight, italic, text]))
+                .map(|((name, width, slope, weight), text)| {
+                    json!([name, width, slope, weight, text])
+                })
                 .collect(),
         );
         if self.usage == usage {

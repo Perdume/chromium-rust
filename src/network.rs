@@ -302,6 +302,7 @@ impl Client {
             downloads,
             tracker: Arc::default(),
             sheets: None,
+            defer_fonts: false,
         })
     }
 }
@@ -355,14 +356,16 @@ pub struct FetchHandle {
 
 #[derive(Clone)]
 pub struct Resources {
+    defer_fonts: bool,
     pub(crate) sheets: Option<Arc<Sheets>>,
     downloads: mpsc::SyncSender<Download>,
     tx: mpsc::SyncSender<Job>,
     pub tracker: Arc<Tracker>,
 }
 impl Resources {
-    pub(crate) fn for_document(&self, url: &str) -> Arc<Self> {
+    pub(crate) fn for_document(&self, url: &str, defer_fonts: bool) -> Arc<Self> {
         let mut resources = self.clone();
+        resources.defer_fonts = defer_fonts;
         resources.sheets = Url::parse(url).ok().map(|url| Arc::new(Sheets::new(&url)));
         Arc::new(resources)
     }
@@ -400,6 +403,17 @@ impl Resources {
 }
 impl NetProvider for Resources {
     fn fetch(&self, doc: usize, req: Request, handler: Box<dyn NetHandler>) {
+        // Blitz starts every @font-face URL as the sheet is parsed.
+        // For documents with a FontFaceSet, only the selected sources
+        // should load, via the worker's separate window_fetch path.
+        if self.defer_fonts
+            && req
+                .headers
+                .get("sec-fetch-dest")
+                .is_some_and(|v| v == "font")
+        {
+            return;
+        }
         self.fetch_resource(doc, req, handler, None);
     }
 }

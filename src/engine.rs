@@ -86,7 +86,7 @@ impl Page {
         policy: crate::network::Policy,
     ) -> Self {
         let internal = net.is_none();
-        let net = net.map(|n| n.for_document(url));
+        let net = net.map(|n| n.for_document(url, scripts != crate::script::Mode::Disabled));
         // Share between this document's layout and script bridge only.
         let mut fonts = fonts.clone();
         fonts.collection.make_shared();

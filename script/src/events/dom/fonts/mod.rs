@@ -4,6 +4,9 @@ mod collection;
 mod css;
 mod layout;
 pub(crate) use layout::Layout;
+mod selection;
+pub(super) use css::{STRETCH, angle, keyword_width};
+pub(super) use selection::{ITALIC, fixed};
 mod set;
 mod sfnt;
 mod woff;
@@ -19,8 +22,9 @@ const MAX_BYTES: usize = 4_000_000;
 
 pub(super) struct Request {
     pub names: Vec<String>,
-    pub weight: u16,
-    pub italic: bool,
+    pub width: i16,
+    pub slope: i16,
+    pub weight: i16,
 }
 pub(super) struct WebFont {
     pub file: Rc<File>,
@@ -334,50 +338,27 @@ impl Class for Face {
     }
 }
 
-// FontSelectionAlgorithm::WeightDistance, for integer CSS weights.
-fn distance(request: u16, [lo, hi]: [u16; 2], [min, max]: [u16; 2]) -> u16 {
-    if (lo..=hi).contains(&request) {
-        return 0;
-    }
-    if (400..=500).contains(&request) {
-        if lo > request && lo <= 500 {
-            lo - request
-        } else if hi < request {
-            500 - hi
-        } else {
-            lo - min.min(request)
-        }
-    } else if request < 400 {
-        if hi < request {
-            request - hi
-        } else {
-            lo - min.min(request)
-        }
-    } else if lo > request {
-        lo - request
-    } else {
-        max.max(request) - hi
-    }
-}
 fn matches(set: &JsObject, query: &Request, text: &str) -> Vec<JsObject> {
     let s = set.downcast_ref::<Set>().unwrap();
     let mut matches = vec![];
     for name in &query.names {
         let mut candidates = vec![];
-        let mut bounds = [1000, 1];
+        let mut bounds = selection::Capabilities::INITIAL_BOUNDS;
         for o in s.items.iter().rev() {
             let f = o.downcast_ref::<Face>().unwrap();
-            if f.family.to_lowercase() != *name {
-                continue;
+            if f.family.to_lowercase() == *name {
+                bounds = bounds.expand(f.descriptors.axes);
+                candidates.push((o, f.descriptors.axes));
             }
-            let range = f.descriptors.weight();
-            bounds = [bounds[0].min(range[0]), bounds[1].max(range[1])];
-            candidates.push((o, range, f.descriptors.get("style") != "normal"));
         }
-        let key = |w, i| (query.italic != i, distance(query.weight, w, bounds));
-        let best = candidates.iter().map(|(_, w, i)| key(*w, *i)).min();
-        for (o, w, i) in candidates {
-            if Some(key(w, i)) != best || matches.contains(o) {
+        // A segmented face groups the same capabilities across unicode
+        // ranges. Distinct overlapping ranges can have the same distance.
+        let best = candidates
+            .iter()
+            .map(|(_, axes)| *axes)
+            .min_by_key(|axes| axes.distances(query, bounds));
+        for (o, axes) in candidates {
+            if Some(axes) != best || matches.contains(o) {
                 continue;
             }
             let ranges = o.downcast_ref::<Face>().unwrap().descriptors.range();
@@ -410,21 +391,4 @@ pub(super) fn resolve(request: &Request, text: &str, cx: &mut Context) -> JsResu
         }
     }
     Ok(result)
-}
-
-#[test]
-#[ignore = "requires upstream/compare-fonts.sh"]
-fn weight_vectors() {
-    let bytes = std::fs::read(std::env::var("BLINK_FONT_VECTORS").unwrap()).unwrap();
-    assert_eq!(bytes.len(), 100000 * 12);
-    for row in bytes.as_chunks::<12>().0 {
-        let [weight, a, b, lo, hi, result] =
-            std::array::from_fn(|i| u16::from_ne_bytes([row[i * 2], row[i * 2 + 1]]));
-        assert_eq!(
-            distance(weight, [a, b], [lo, hi]),
-            result,
-            "weight={weight}, {a}..{b}, {lo}..{hi}"
-        );
-    }
-    println!("Blink matched 100000 CSS font weight distances");
 }

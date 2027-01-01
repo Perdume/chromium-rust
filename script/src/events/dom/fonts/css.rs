@@ -168,10 +168,13 @@ pub(super) fn sources(input: &str, base: Option<&url::Url>) -> Option<Vec<String
     Some(items.into_iter().rev().flatten().collect())
 }
 #[derive(Clone, Default)]
-pub(super) struct Descriptors(BTreeMap<String, String>);
+pub(super) struct Descriptors {
+    values: BTreeMap<String, String>,
+    pub axes: selection::Capabilities,
+}
 impl Descriptors {
     pub fn get(&self, k: &str) -> &str {
-        self.0
+        self.values
             .get(canonical(k))
             .map(String::as_str)
             .unwrap_or(match k {
@@ -184,9 +187,6 @@ impl Descriptors {
     pub fn range(&self) -> Vec<UnicodeRange> {
         parse_ranges(self.get("unicodeRange")).unwrap_or_default()
     }
-    pub fn weight(&self) -> [u16; 2] {
-        weights(self.get("weight")).unwrap_or([400; 2])
-    }
     pub fn factor(&self, key: &str) -> Option<f32> {
         percentage(self.get(key))
     }
@@ -195,27 +195,16 @@ impl Descriptors {
         let mut value = input.trim().to_ascii_lowercase();
         let v = value.as_str();
         let ok = match key {
-            "style" => {
-                matches!(v, "normal" | "italic" | "oblique")
-                    || v.strip_prefix("oblique ")
-                        .and_then(|s| s.strip_suffix("deg"))
-                        .and_then(|s| s.parse::<f32>().ok())
-                        .is_some_and(|a| (-90.0..=90.0).contains(&a))
-            }
-            "weight" => weights(v).is_some(),
-            "stretch" => {
-                matches!(
-                    v,
-                    "normal"
-                        | "ultra-condensed"
-                        | "extra-condensed"
-                        | "condensed"
-                        | "semi-condensed"
-                        | "semi-expanded"
-                        | "expanded"
-                        | "extra-expanded"
-                        | "ultra-expanded"
-                ) || percentage(v).is_some()
+            "style" | "weight" | "stretch" => {
+                let Some(range) = axis_range(key, v) else {
+                    return false;
+                };
+                match key {
+                    "style" => self.axes.slope = range,
+                    "weight" => self.axes.weight = range,
+                    _ => self.axes.width = range,
+                }
+                true
             }
             "display" => matches!(v, "auto" | "block" | "swap" | "fallback" | "optional"),
             "unicodeRange" => {
@@ -251,25 +240,87 @@ impl Descriptors {
             _ => false,
         };
         if ok {
-            self.0.insert(key.into(), value);
+            self.values.insert(key.into(), value);
         }
         ok
     }
 }
-fn weights(s: &str) -> Option<[u16; 2]> {
-    let mut values = s.split_ascii_whitespace();
-    let number = |s: &str| match s {
-        "bold" => Some(700),
-        "normal" => Some(400),
-        _ => s.parse::<u16>().ok().filter(|n| (1..=1000).contains(n)),
+pub(in crate::events::dom) const STRETCH: [&str; 9] = [
+    "ultra-condensed",
+    "extra-condensed",
+    "condensed",
+    "semi-condensed",
+    "normal",
+    "semi-expanded",
+    "expanded",
+    "extra-expanded",
+    "ultra-expanded",
+];
+
+pub(in crate::events::dom) fn keyword_width(s: &str) -> Option<i16> {
+    let i = STRETCH.iter().position(|keyword| *keyword == s)?;
+    Some([200, 250, 300, 350, 400, 450, 500, 600, 800][i])
+}
+
+pub(in crate::events::dom) fn angle(p: &mut Parser) -> Result<i16, ()> {
+    let Token::Dimension { value, unit, .. } = p.next().map_err(|_| ())? else {
+        return Err(());
     };
-    let lo = number(values.next()?)?;
-    let hi = if let Some(next) = values.next() {
-        number(next)?
+    let degrees = match unit.to_ascii_lowercase().as_str() {
+        "deg" => *value,
+        "turn" => value * 360.,
+        "grad" => value * 0.9,
+        "rad" => value.to_degrees(),
+        _ => return Err(()),
+    };
+    (-90.0..=90.)
+        .contains(&degrees)
+        .then(|| fixed(degrees))
+        .ok_or(())
+}
+
+fn axis_range(key: &str, value: &str) -> Option<[i16; 2]> {
+    let mut p = Parser::new(value);
+    if key == "style" && !matches!(value, "normal" | "auto" | "italic" | "oblique") {
+        p.expect_ident_matching("oblique").ok()?;
+    }
+    if key == "stretch"
+        && let Some(width) = keyword_width(value)
+    {
+        return Some([width; 2]);
+    }
+    let read = |p: &mut Parser| -> Option<i16> {
+        match key {
+            "style" => angle(p).ok(),
+            "weight" => {
+                let n = p.expect_number().ok()?;
+                (1.0..=1000.).contains(&n).then(|| fixed(n))
+            }
+            _ => {
+                // Avoid rounding down exact quarter-percent values when
+                // converting cssparser's fractional unit_value back to %.
+                p.skip_whitespace();
+                let start = p.position();
+                p.expect_percentage().ok()?;
+                let n = p.slice_from(start).strip_suffix('%')?.parse::<f32>().ok()?;
+                (n.is_finite() && n >= 0.).then(|| fixed(n))
+            }
+        }
+    };
+    let start = match (key, value) {
+        ("style", "normal" | "auto") => return Some([0; 2]),
+        ("style", "italic" | "oblique") => return Some([ITALIC; 2]),
+        ("weight", "normal" | "auto") => return Some([400 * 4; 2]),
+        ("weight", "bold") => return Some([700 * 4; 2]),
+        ("stretch", "auto") => return Some([100 * 4; 2]),
+        _ => read(&mut p)?,
+    };
+    let end = if p.is_exhausted() {
+        start
     } else {
-        lo
+        read(&mut p)?
     };
-    values.next().is_none().then_some([lo.min(hi), lo.max(hi)])
+    p.is_exhausted().then_some([start.min(end), start.max(end)])
 }
 fn percentage(s: &str) -> Option<f32> {
     let mut p = Parser::new(s);

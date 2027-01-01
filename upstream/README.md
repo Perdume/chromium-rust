@@ -20,7 +20,14 @@
 
 - `Cargo.toml`에서 브라우저와 실행기가 함께 쓰는 `blink-font-support`를 의존성에 추가합니다.
 - `stylesheets/supports_rule.rs`에서 Servo 빌드의 `font-format()`과 `font-tech()` 판정을 연결합니다. `font_face.rs`에서는 `tech()`를 해석하고 지원하지 않는 글꼴 후보를 제외합니다.
-- [crates.io 배포 파일](https://static.crates.io/crates/stylo/stylo-0.26.0.crate)을 따로 받아 `python3 upstream/check-stylo.py /path/to/stylo-0.26.0.crate`로 확인할 수 있습니다. SHA-256을 확인한 뒤 원본 328개 파일 중 변경한 세 파일의 차이와 나머지 325개의 일치 여부를 출력합니다. 원본의 속성 생성기는 빌드 중 Python을 사용합니다.
+- [crates.io 배포 파일](https://static.crates.io/crates/stylo/stylo-0.26.0.crate)을 따로 받아 `python3 upstream/check-vendor.py /path/to/stylo-0.26.0.crate`로 확인할 수 있습니다. SHA-256을 확인한 뒤 원본 328개 파일 중 변경한 세 파일의 차이와 나머지 325개의 일치 여부를 출력합니다. 원본의 속성 생성기는 빌드 중 Python을 사용합니다.
+
+## Blitz DOM 수정본
+
+0.61.0부터 [blitz-dom 0.3.0-beta.8](https://github.com/DioxusLabs/blitz/tree/f3e1f422d83778d62e88aeb1641abe571bd9a7dd/packages/blitz-dom) 소스를 `vendor/blitz-dom`에 포함합니다. [MIT 라이선스](../paint/LICENSE-MIT)와 각 파일의 별도 고지를 따릅니다. 기본 스타일시트의 MPL 2.0 고지를 유지합니다.
+
+- 원본의 `fetch_font_face_rules`는 스타일시트에서 찾은 모든 글꼴을 미리 요청합니다. `src/net.rs`에서 이 요청에 `Sec-Fetch-Dest: font`를 표시합니다. 브라우저의 `src/network.rs`는 글꼴 선택기가 있는 문서에서 이 표시를 읽고 중복 요청을 전송하지 않습니다. 페이지의 직접적인 Fetch API 호출과 이미지 요청은 이 경로를 거치지 않습니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 하나의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -110,7 +117,8 @@
 | Blink AtRuleDescriptorParser의 ConsumeFontFaceSrc, CSSFontFaceSrcValue::IsSupportedFormat | script/src/events/dom/fonts/css.rs | format() 힌트, 잘못된 후보 건너뛰기, 형식 힌트 없는 .eot 제외 |
 | Blink FontFace, CSSFontFace, BinaryDataFontFaceSource, RemoteFontFaceSource | script/src/events/dom/fonts/{mod,css}.rs, script/src/fetch/request/loader.rs | 글꼴 설명자, 바이너리 복사, 여러 URL 순차 시도, 로딩 상태와 실패 원인 |
 | Blink FontFaceSet, FontFaceSetDocument, FontFaceSetLoadEvent | script/src/events/dom/fonts/set.rs, script/src/events/payload.rs | CSS 규칙과 스크립트가 등록한 글꼴, 집합 순회, 로딩 주기별 ready와 이벤트 |
-| Blink FontSelectionAlgorithm::WeightDistance, CSSSegmentedFontFace, OpenTypeBaselineMetrics | script/src/events/dom/fonts/mod.rs, script/src/events/dom/canvas/text/layout.rs | 굵기 선택, 문자 범위, 가로쓰기 BASE 테이블, 글꼴별 크기와 높이 조정 |
+| Blink FontSelectionValue, FontSelectionAlgorithm, FontFace::GetFontSelectionCapabilities, FontFaceCache::FontSelectionQueryResult::GetOrCreate | script/src/events/dom/fonts/{selection,mod,css,layout}.rs, script/src/events/dom/canvas/text/style.rs, src/script/fonts.rs | 너비, 기울기, 굵기의 범위와 우선순위, 문자별 후보 선택과 문서의 계산된 스타일 전달 |
+| Blink CSSSegmentedFontFace, OpenTypeBaselineMetrics | script/src/events/dom/fonts/mod.rs, script/src/events/dom/canvas/text/layout.rs | 문자 범위, 가로쓰기 BASE 테이블, 글꼴별 크기와 높이 조정 |
 | Blink BaseRenderingContext2D::font, DrawTextInternal, CanvasRenderingContext2DState | script/src/events/dom/canvas/text/{mod,style}.rs | 글꼴 문자열 해석 및 직렬화, 자간·어간, 정렬과 너비 제한, 상태 저장 및 복원 |
 | Blink PlainTextNode, PlainTextPainter, ShapeResult, SimpleFontData::TrySetNormalizedTypoAscentAndDescent, TextMetrics::Update | script/src/events/dom/canvas/text/{layout,mod}.rs, canvas/path/raster.rs | 양방향 순서와 글리프 배치, 윤곽을 경로로 변환, 글꼴 높이 정규화, 기준선과 잉크 경계, 가장자리 처리 |
 | Blink CanvasPath, Path2D, DOMPointInit | script/src/events/dom/canvas/path/{bindings,curves}.rs | 경로 복사와 추가, 2차·3차 베지어, 타원, 둥근 사각형, 입력 변환과 예외 순서 |
@@ -346,7 +354,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - 실제 HTTP 검사에서 지연된 CSS 뒤의 일반 스크립트가 글꼴 이름을 DOM 순서로 읽는지, 최종 CSS 주소에 상대적인 WOFF2를 한 번만 요청하는지, Canvas 텍스트의 측정 폭과 링크 제거 뒤 나머지 객체의 동일성을 확인합니다. 다른 출처를 거쳐 돌아온 CSS와 일반 텍스트 응답은 글꼴 집합에 등록하지 않습니다. JavaScript 코드가 없는 문서에서도 사용한 WOFF2만 요청하는지 확인합니다.
 - `compare-font-invalidation.sh`는 Blink의 StyleEngine에서 두 함수를 추출합니다. 문서 루트와 레이아웃 뷰를 대역으로 교체하고 글꼴 변경과 갱신을 65,536회 섞어 실행합니다. 각 단계의 보류 상태와 스타일 및 레이아웃 갱신 호출 여부를 대조합니다. 글자의 실제 모양과 전체 렌더링 순서는 이 비교에 포함되지 않습니다.
 - Rust 렌더링 검사에서는 Ahem WOFF2를 적용한 문장의 높이가 24픽셀에서 48픽셀로 바뀌는지, 이름 변경과 삭제로 원래 높이와 잉크 픽셀 수가 복원되는지 확인합니다. 같은 글꼴 설정을 복제한 문서 사이의 격리, 로컬 글꼴 복원, 스타일 요소 제거, 점수판 클릭과 초기화, 잘못된 전송 길이와 문자 범위도 검사합니다.
-- 스크립트 프로세스가 문서별로 로드한 단일 글꼴을 레이아웃에 전달합니다. 이미 보낸 파일은 같은 집합 안에서 다시 보내지 않습니다. 글꼴 이름은 512바이트, 문자 범위는 256개, 문서당 글꼴은 최대 64개, 파일 합계는 16,000,000바이트로 제한합니다. 계산된 스타일에서 최대 128가지 이름·굵기·기울기 조합과 65,536바이트의 텍스트를 조회합니다. 생성 콘텐츠와 입력 칸의 텍스트는 조회에서 빠질 수 있습니다. 굵기 범위는 등록 시 첫 값을 쓰며 로컬 TTC와 속성이 일치할 때는 덮어쓰지 않습니다.
+- 스크립트 프로세스가 문서별로 로드한 단일 글꼴을 레이아웃에 전달합니다. 이미 보낸 파일은 같은 집합 안에서 다시 보내지 않습니다. 글꼴 이름은 512바이트, 문자 범위는 256개, 문서당 글꼴은 최대 64개, 파일 합계는 16,000,000바이트로 제한합니다. 계산된 스타일에서 최대 128가지 이름·너비·기울기·굵기 조합과 65,536바이트의 텍스트를 조회합니다. 생성 콘텐츠와 입력 칸의 텍스트는 조회에서 빠질 수 있습니다. 문서 레이아웃에 등록할 때는 각 범위의 최솟값을 쓰며 로컬 TTC와 속성이 일치할 때는 덮어쓰지 않습니다.
 - `compare-woff2.sh`는 고정한 Chromium 소스의 WOFF2 디코더를 C++20과 시스템의 Brotli 개발 라이브러리로 빌드합니다. TripletDecode에서 모든 플래그와 첫 바이트의 조합 65,536건에 대해 x·y 변화량 및 소비 바이트 수를 대조합니다. ConvertWOFF2ToTTF의 출력과 Rust가 재구성한 파일 9개(컬렉션 2개 포함)를 통째로 비교해 1,036,612바이트가 일치했습니다. 이 비교는 OpenType Sanitizer의 개별 테이블 처리 전 단계까지입니다.
 - 비교 대상에는 Chromium 웹 테스트의 Gentium 두 파일과 Noto Sans Mongolian 한 파일이 포함됩니다. 나머지 네 파일은 `script/tests/woff2`에 있습니다. 원본 CanvasTest.ttf에 글리프 변환을 적용한 경우와 생략한 경우, Ahem.ttf의 가로 메트릭을 변환한 경우, Rochester.otf의 CFF 윤곽을 사용합니다. 포함된 파일은 FontTools 4.61.1과 Brotli 1.1.0을 설치한 Python에서 `python3 upstream/woff2-fixtures.py`로 다시 만들 수 있습니다. Rust 빌드와 테스트에 이 생성 단계는 필요하지 않습니다.
 - 실행 파일은 `brotli-decompressor`의 Rust 구현으로 압축을 풉니다. WOFF2 입력, 헤더에 명시한 sfnt 크기, Brotli 출력과 재구성 결과에 각각 4,000,000바이트 한도를 적용합니다. Chromium의 100배 압축률 제한을 적용하고 각 글꼴 안에서 중복된 태그, 4,096개 이상의 테이블, 지원하지 않는 변환 버전을 거부합니다. 파일 크기 한도와 잘못된 글꼴을 거부하는 범위는 Chromium과 차이가 있습니다.
@@ -354,13 +362,15 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - 컬렉션 하나에 최대 64개 글꼴과 32,768개 테이블 항목을 허용합니다. WOFF2에서는 공유 테이블을 포함해 글꼴별로 반복 처리하는 총량에도 16,000,000바이트 한도를 둡니다. TTC 2의 서명 필드는 공간만 확인합니다. 글꼴별 디렉터리 중첩과 부분적으로 겹치는 테이블을 거부합니다. 이 제한은 원본과 다릅니다. 검사를 마치면 첫 글꼴을 독립 sfnt로 만들어 전달합니다.
 - `compare-woff.sh`는 고정한 OTS의 ProcessWOFF, ProcessGeneric 중 테이블 중첩 검사까지의 부분, GetTableData를 추출합니다. 정상 입력 5,000건의 sfnt 버전과 태그별 길이·압축 해제 바이트, 잘못된 입력 15,000건의 거부 결과를 비교합니다. 같은 도구로 ProcessTTC와 ProcessTTF를 추출해 글꼴 순서와 개수, 버전, 오프셋이 다른 TTC 216건을 비교합니다. 180건은 양쪽 모두 거부했습니다. 36건은 첫 글꼴의 sfnt 버전과 전체 테이블이 일치했습니다. 독립 파일로 바꾸면 달라지는 head.checkSumAdjustment는 전체 체크섬으로 따로 검사합니다. 비교 프로그램을 빌드할 때만 C++20 컴파일러와 zlib 개발 파일이 필요합니다. 브라우저는 flate2의 Rust 백엔드를 사용합니다.
 - CSS Fonts 원본 `format-specifiers-variations.html`의 48개 검사는 실제 Ahem.ttf에 여러 형식 힌트를 붙입니다. 유효한 힌트와 실제 내용이 다를 때도 바이트로 형식을 판별합니다. WPT의 pass.woff와 fail.woff는 서로 다른 글리프가 들어 있는 정상 글꼴입니다. 별도 검사에서 각 글리프의 픽셀, 측정 폭, HTTP 요청 순서, 손상된 압축 데이터, 원래 테이블의 체크섬과 전체 sfnt 체크섬을 확인합니다.
-- WOFF 1 입력과 복원 결과를 각각 4,000,000바이트로 제한하며 태그 중복과 테이블 수 4,096개 이상을 거부합니다. Chromium의 크기 제한과 다릅니다. Blitz의 기본 CSS 로더도 별도로 지원 형식의 파일을 요청할 수 있어 요청이 중복되거나 다른 URL이 선택될 수 있습니다. 스크립트 비활성 문서에는 기본 로더만 적용됩니다. `tech()` 힌트는 다음의 지원 목록을 따릅니다.
+- WOFF 1 입력과 복원 결과를 각각 4,000,000바이트로 제한하며 태그 중복과 테이블 수 4,096개 이상을 거부합니다. Chromium의 크기 제한과 다릅니다. 스크립트를 끈 문서에는 Blitz의 기본 로더만 적용됩니다. 이 모드에서는 사용하지 않는 글꼴도 요청할 수 있습니다. `tech()` 힌트는 다음의 지원 목록을 따릅니다.
 - `compare-font-tech.sh`는 Blink의 글꼴 형식과 기술 판정 함수, `tech()` 인수 반복문을 추출합니다. 토큰과 키워드 ID는 대역으로 제공하고 실험적 avar2 및 점진적 전송 플래그는 끕니다. 인용한 형식 이름 26개, 기술 목록 4,096개, 미지원 기술 6개 중 4,122건이 일치합니다. 나머지 6건은 features-aat, color-colrv0, color-colrv1, color-sbix, color-cbdt, palettes입니다. 알려진 차이의 목록이 바뀌거나 Blink가 거부한 입력을 받아들이면 검사가 실패합니다.
 - `tests/scripts/paint.rs`는 스크립트를 끈 상태에서 글꼴 조건에 따라 바뀌는 픽셀을 1배와 2배 배율에서 확인합니다. `tests/scripts/bitmap.rs`는 중첩 가져오기, 지원하지 않는 기술과 잘못된 구문으로 인한 요청 생략, 실제 글꼴의 Canvas 측정 폭, 직접 생성한 FontFace의 상태와 오류를 확인합니다.
-- `compare-fonts.sh`는 Blink의 `WeightDistance`와 두 검색 경계 상수를 추출해 정수 굵기 1~1,000에 대해 고정 굵기와 범위가 있는 후보 100,000건의 거리를 비교합니다. 기울기의 각도, 폭과 가변 글꼴 축 선택은 포함하지 않습니다.
+- `compare-fonts.sh`는 고정한 Blink의 글꼴 선택 자료형과 거리 계산 함수 세 개, 두 후보의 순위를 결정하는 `IsBetterMatchForRequest`를 추출합니다. 메모리 할당 매크로와 숫자 범위 제한 등은 비교 코드에서 제공합니다. 정수 굵기 1~1,000에 대한 거리 100,000건과 추가 후보 100,000쌍에서 양쪽 후보의 세 거리와 선택 결과가 일치합니다. 너비 100%, 기울기 ±14도와 0도, 굵기 400·500을 포함합니다.
+- 글꼴별 범위의 두 끝값을 정렬한 뒤 0.25 단위로 비교합니다. 일치하는 서로 다른 범위가 동점일 때는 마지막으로 등록된 범위를 선택합니다. 원본 해시 맵의 순회 순서와 다를 수 있습니다. 같은 범위의 글꼴은 문자 범위로 구분합니다. 문서에는 단일 값으로 등록하므로 여러 파일을 불러온 후의 레이아웃과 가변 글꼴의 실제 축 적용은 원본과 다를 수 있습니다.
+- `tests/scripts/bitmap.rs`에서 실제 HTTP로 네 후보 중 너비 78%, 기울기 −8도, 굵기 425.5에 맞는 한 파일만 한 번 요청하는지 확인합니다. 별도 검사에서 `fontStretch`의 변경과 복원, 각도 단위 변환, 소수 굵기와 잘못된 값의 거부를 검사합니다. `tests/scripts/paint.rs`는 스크립트를 끄고 1배와 2배 배율에서 TrueType 글꼴의 줄바꿈을 확인합니다.
 - CSS Font Loading의 원본 HTML 17개 문서에서 64개 검사를 실행합니다. 테스트 서버가 `.sub.html`의 호스트 변수를 로컬 주소로 치환합니다. Canvas에서 실제 글꼴을 사용하는 원본 문서 78개도 검사합니다. 일반 Canvas와 OffscreenCanvas 각각 39개입니다. 원본 TTF 다섯 개와 OTF 한 개의 해시 및 라이선스는 `SHA256SUMS`, `NOTICES`에 기록했습니다.
 - 별도 검사에서는 배열 뷰의 오프셋과 복사, 글꼴별 크기·높이 조정, 문자 범위, 로딩 중 등록 해제, 성공과 실패가 섞인 이벤트의 순서 및 읽기 전용 배열, 스타일 요소 수정, URI 기준 주소, HTTP 상태와 대체 URL을 확인합니다. 다른 출처로 가는 리디렉션은 두 번째 서버로 요청을 보내기 전에 차단합니다.
-- 스크립트가 등록한 글꼴과 문서에 연결된 `@font-face` 규칙을 Canvas와 문서 레이아웃에 연결합니다. 글꼴 집합이나 Canvas에서 조회할 때와 DOM 변경을 전달할 때 스타일을 갱신합니다. `check()`는 다운로드를 시작하지 않습니다. 작업 프로세스에는 전체 CSS 레이아웃 정보가 없어 `ready`를 읽으면 연결된 CSS 글꼴 전체를 기다립니다. 실제 문서에서 사용한 글꼴만 기다리는 동작 및 렌더링 완료 시점과의 일치는 남아 있습니다. `load()`와 그리기에서는 요청한 이름과 굵기, 기울기 여부, 문자 범위를 확인합니다.
+- 스크립트가 등록한 글꼴과 문서에 연결된 `@font-face` 규칙을 Canvas와 문서 레이아웃에 연결합니다. 글꼴 집합이나 Canvas에서 조회할 때와 DOM 변경을 전달할 때 스타일을 갱신합니다. `check()`는 다운로드를 시작하지 않습니다. 작업 프로세스에는 전체 CSS 레이아웃 정보가 없어 `ready`를 읽으면 연결된 CSS 글꼴 전체를 기다립니다. 실제 문서에서 사용한 글꼴만 기다리는 동작 및 렌더링 완료 시점과의 일치는 남아 있습니다. `load()`와 그리기에서는 요청한 이름, 너비, 기울기, 굵기, 문자 범위를 확인합니다.
 - 바이너리는 Skrifa와 HarfRust에서 읽을 수 있는지, 기본 메트릭·문자 매핑·윤곽 테이블이 있는지 확인합니다. Chromium의 개별 OpenType 테이블 검증, 교차 출처 스타일시트의 글꼴 전달, 컬렉션에서 URL 조각으로 글꼴 선택, `local()` 검색, CORS 글꼴, 가변 축 적용, Worker와의 동기화는 지원하지 않습니다. 다른 출처의 읽기 권한을 부여하지 않으며 HTTP(S) 글꼴 다운로드는 이미지와 같은 크기·연결 제한을 사용합니다.
 - `compare-text.sh`는 고정한 Blink의 `TextMetrics::GetFontBaseline`과 `Update`의 정렬 분기를 추출합니다. OpenType BASE 테이블의 별도 지정값이 없는 경우를 대상으로 여섯 기준선, 다섯 정렬, 두 방향을 조합한 60,000건의 x·y 오프셋을 비교합니다. 실제 글꼴 해석과 픽셀은 이 비교에서 다루지 않습니다.
 - `tests/scripts/bitmap.rs`에서 2D 텍스트 Window WPT 원본 86개를 HTTP로 실행합니다. HTML Canvas 44개와 OffscreenCanvas 42개입니다. 정렬, 글꼴 구문과 저장된 속성, 커닝, 간격, 방향별 측정, 최대 너비 및 경로 보존을 검사합니다. 자체 검사는 한글 실측 경계와 픽셀, 아랍어 연결과 오른쪽 정렬, 클리핑·그라디언트·윤곽선, 변환 중 재진입, 상태 초기화와 엽서의 색상 전환을 다룹니다.

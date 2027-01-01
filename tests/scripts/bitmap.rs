@@ -1873,6 +1873,106 @@ fn webfont_collection_fallback_after_invalid_sibling() {
 }
 
 #[test]
+fn webfont_axes_selection() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let source = BASE64_STANDARD.encode(include_bytes!(
+        "../../script/tests/upstream/fonts/CanvasTest.ttf"
+    ));
+    let result = run(vec![
+        r#"
+    const url="url(data:font/ttf;base64,__CANVAS_TTF__)";
+    const set=document.fonts;
+    const add=(family,d)=>{
+        const face=new FontFace(family,url,d);
+        set.add(face);
+        return face;
+    };
+    promise_test(async t=>{
+        const narrow=add("Width",{stretch:"80% 70%",style:"italic",weight:"700",sizeAdjust:"50%"});
+        const regular=add("Width",{});
+        const wide=add("Width",{stretch:"expanded",sizeAdjust:"150%"});
+        assert_array_equals(await set.load("condensed 32px Width","A"),[narrow]);
+        assert_false(set.check("32px Width","A"));
+        assert_array_equals(await set.load("32px Width","A"),[regular]);
+        assert_array_equals(await set.load("semi-expanded 32px Width","A"),[wide]);
+        const ctx=new OffscreenCanvas(120,60).getContext("2d");
+        ctx.font="condensed 32px Width";
+        assert_equals(ctx.measureText("A").width,16);
+        ctx.save();
+        ctx.fontStretch="expanded";
+        assert_equals(ctx.measureText("A").width,48);
+        ctx.restore();
+        assert_equals(ctx.measureText("A").width,16);
+        ctx.fontStretch="normal";
+        assert_equals(ctx.measureText("A").width,32);
+        narrow.stretch="ultra-expanded";
+        assert_array_equals(await set.load("condensed 32px Width","A"),[regular]);
+    },"Width precedes style and weight, with live Canvas fontStretch");
+    promise_test(async t=>{
+        const positive=add("Slope",{style:"oblique 10deg 5deg",weight:"700",sizeAdjust:"50%"});
+        const negative=add("Slope",{style:"oblique -15deg -5deg",sizeAdjust:"150%"});
+        const italic=add("Slope",{style:"italic"});
+        const normal=add("Slope",{});
+        assert_array_equals(await set.load("oblique 8deg 32px Slope"),[positive]);
+        assert_array_equals(await set.load("oblique -10grad 32px Slope"),[negative]);
+        assert_array_equals(await set.load("oblique 32px Slope"),[italic]);
+        assert_array_equals(await set.load("oblique 0deg 32px Slope"),[normal]);
+        const ctx=new OffscreenCanvas(120,60).getContext("2d");
+        ctx.font="oblique -0.025turn 32px Slope";
+        assert_equals(ctx.measureText("A").width,48);
+        assert_equals(ctx.font,"32px Slope");
+        ctx.font="oblique 91deg 32px Slope";
+        assert_equals(ctx.measureText("A").width,48);
+        ctx.font="oblique 0.14rad 32px Slope";
+        assert_equals(ctx.measureText("A").width,16);
+        assert_throws_dom("SyntaxError",()=>positive.style="oblique 10deg 91deg");
+        assert_equals(positive.style,"oblique 10deg 5deg");
+    },"Signed oblique ranges precede weight, invalid setters retain previous values");
+    promise_test(async t=>{
+        const a=add("Quarter",{weight:"425.25 425.5"});
+        const b=add("Quarter",{weight:"425.75"});
+        assert_array_equals(await set.load("425.74 32px Quarter"),[a]);
+        assert_array_equals(await set.load("425.75 32px Quarter"),[b]);
+        assert_throws_dom("SyntaxError",()=>a.stretch="100% -1%");
+        assert_throws_dom("SyntaxError",()=>a.stretch="50% 70% 90%");
+        assert_throws_dom("SyntaxError",()=>a.weight="500 501 502");
+    },"Quarter-step weights and descriptor range checks");
+    "#
+        .replace("__CANVAS_TTF__", &source),
+    ]);
+    assert_eq!(result, json!({"status":0,"count":3,"failures":[]}));
+}
+
+#[test]
+fn webfont_axes_computed_style_request() {
+    let page = r#"<!doctype html><title>pending</title>
+    <style>
+    @font-face {font-family:Pick;src:url(wrong-width);font-style:oblique -8deg;font-weight:425.5}
+    @font-face {font-family:Pick;src:url(wrong-slope);font-stretch:75% 80%;font-style:oblique 8deg;font-weight:425.5}
+    @font-face {font-family:Pick;src:url(wrong-weight);font-stretch:75% 80%;font-style:oblique -10deg -5deg;font-weight:425}
+    @font-face {font-family:Pick;src:url(selected);font-stretch:75% 80%;font-style:oblique -10deg -5deg;font-weight:425.5}
+    div {font-family:Pick;font-stretch:78%;font-style:oblique -8deg;font-weight:425.5}
+    </style><div>A</div><script>
+    document.fonts.onloadingdone=()=>document.title=Array.from(document.fonts,f=>f.status).join(",");
+    </script>"#;
+    let (title, requests) = serve_raw("/index.html", move |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            page.as_bytes().to_vec(),
+        ),
+        "/selected" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "unloaded,unloaded,unloaded,loaded", "{requests:?}");
+    assert_eq!(requests, ["/index.html", "/selected"]);
+}
+
+#[test]
 fn webfont_html_computed_style_requests() {
     let page = r#"<!doctype html>
 <style>

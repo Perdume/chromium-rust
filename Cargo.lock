@@ -232,8 +232,6 @@ dependencies = [
 [[package]]
 name = "blitz-dom"
 version = "0.3.0-beta.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a719aaa395e5aeaee64bab0203490092c027ae0e9e5f174dfde85743340383d0"
 dependencies = [
  "accesskit",
  "anyrender",
@@ -431,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.60.0"
+version = "0.61.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",

@@ -1,6 +1,11 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.60.0.
+Rust translations and modifications for chromium-rust 0.61.0.
+Blitz DOM 0.3.0-beta.8, modified for font request routing, is included
+under the MIT terms in paint/LICENSE-MIT. The default stylesheet retains
+its Mozilla Public License 2.0 notice. See STYLO-LICENSE-MPL-2.0 and
+vendor/blitz-dom in the corresponding source archive or repository.
+https://github.com/Perdume/chromium-rust/tree/main/vendor/blitz-dom
 Stylo 0.26.0, copyright The Servo Project Developers and contributors,
 is modified for font feature detection and font source selection.
 Its source code is available under the Mozilla Public License 2.0.

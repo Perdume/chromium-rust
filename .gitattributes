@@ -56,3 +56,4 @@ vendor/stylo/** -text linguist-vendored
 upstream/STYLO-LICENSE-MPL-2.0 -text whitespace=-blank-at-eol
 script/tests/collections/*.ttc binary
 script/tests/collections/*.woff2 binary
+vendor/blitz-dom/** -text linguist-vendored

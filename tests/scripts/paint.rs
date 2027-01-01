@@ -146,3 +146,27 @@ fn font_supports_selects_styles_without_scripts() {
         }
     }
 }
+
+#[test]
+fn font_supports_static_truetype_without_scripts() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let font = BASE64_STANDARD.encode(include_bytes!("../../script/tests/upstream/fonts/Ahem.ttf"));
+    let body = format!(
+        r#"<style>
+        @font-face {{ font-family: Square;src:url(data:font/ttf;base64,{font}) format(truetype) }}
+        div {{font:20px/24px Square,sans-serif; width:70px}}
+        aside {{background:red;height:4px}}
+    </style><div>ii ii</div><aside></aside>"#
+    );
+    for scale in [1, 2] {
+        let pixels = render("static-ttf", &body, scale);
+        let y = pixels
+            .chunks_exact(640 * scale * 4)
+            .position(|row| row[..3] == RED);
+        assert_eq!(
+            y,
+            Some(48 * scale),
+            "Ahem must wrap to two lines at {scale}x"
+        );
+    }
+}

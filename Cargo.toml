@@ -1,6 +1,6 @@
 [package]
 name = "chromium-rust"
-version = "0.60.0"
+version = "0.61.0"
 edition = "2024"
 description = "Standalone experimental Rust browser for Linux"
 
@@ -43,8 +43,9 @@ codegen-units=16
 [workspace]
 members = ["paint", "media", "font-support"]
 default-members = [".", "paint", "media", "font-support"]
-exclude = ["script", "vendor/stylo"]
+exclude = ["script", "vendor/stylo", "vendor/blitz-dom"]
 resolver = "3"
 
 [patch.crates-io]
 stylo = { path = "vendor/stylo" }
+blitz-dom = { path = "vendor/blitz-dom" }

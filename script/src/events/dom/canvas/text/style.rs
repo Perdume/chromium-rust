@@ -45,8 +45,8 @@ pub(super) enum Family {
 #[derive(Clone)]
 struct Font {
     size: f32,
-    weight: u16,
-    italic: bool,
+    weight: i16,
+    slope: i16,
     names: String,
     families: Vec<String>,
     family: Family,
@@ -111,21 +111,11 @@ fn families(input: &mut Parser) -> Option<(String, Family, Vec<String>)> {
     }
     Some((names.join(", "), first.unwrap_or(Family::Sans), families))
 }
-const STRETCH: [&str; 9] = [
-    "ultra-condensed",
-    "extra-condensed",
-    "condensed",
-    "semi-condensed",
-    "normal",
-    "semi-expanded",
-    "expanded",
-    "extra-expanded",
-    "ultra-expanded",
-];
+use fonts::STRETCH;
 fn parse(value: &str, base: f32) -> Option<(Font, &'static str, &'static str)> {
     let mut p = Parser::new(value);
     let mut weight = None;
-    let mut italic = false;
+    let mut slope = None;
     let mut caps = "normal";
     let mut stretch = "normal";
     let mut properties = 0;
@@ -134,14 +124,16 @@ fn parse(value: &str, base: f32) -> Option<(Font, &'static str, &'static str)> {
             t @ Token::Dimension { .. } => break Length::from(t)?.px(base),
             Token::Percentage { unit_value, .. } => break base * unit_value,
             Token::Number { value: 0., .. } => break 0.,
-            Token::Number {
-                int_value: Some(n @ 1..=1000),
-                ..
-            } if weight.is_none() => weight = Some(*n as u16),
+            Token::Number { value, .. } if weight.is_none() && (1.0..=1000.).contains(value) => {
+                weight = Some(fonts::fixed(*value))
+            }
             Token::Ident(s) => match s.to_ascii_lowercase().as_str() {
-                "italic" | "oblique" if !italic => italic = true,
-                "bold" | "bolder" if weight.is_none() => weight = Some(700),
-                "lighter" if weight.is_none() => weight = Some(100),
+                "italic" if slope.is_none() => slope = Some(fonts::ITALIC),
+                "oblique" if slope.is_none() => {
+                    slope = Some(p.try_parse(fonts::angle).unwrap_or(fonts::ITALIC))
+                }
+                "bold" | "bolder" if weight.is_none() => weight = Some(700 * 4),
+                "lighter" if weight.is_none() => weight = Some(100 * 4),
                 "small-caps" if caps == "normal" => caps = "small-caps",
                 "normal" => {}
                 "medium" => break 16.,
@@ -170,8 +162,8 @@ fn parse(value: &str, base: f32) -> Option<(Font, &'static str, &'static str)> {
     let (names, family, families) = families(&mut p)?;
     Some((
         Font {
-            weight: weight.unwrap_or(400),
-            italic,
+            weight: weight.unwrap_or(400 * 4),
+            slope: slope.unwrap_or(0),
             size,
             names,
             families,
@@ -226,8 +218,8 @@ impl Default for Style {
         Self {
             font: Font {
                 size: 10.,
-                italic: false,
-                weight: 400,
+                slope: 0,
+                weight: 400 * 4,
                 family: Family::Sans,
                 names: "sans-serif".into(),
                 families: vec![],
@@ -246,7 +238,7 @@ impl Default for Style {
 }
 impl Style {
     pub(super) fn request(&self) -> fonts::Request {
-        request(&self.font)
+        request(&self.font, self.stretch)
     }
     pub(super) fn size(&self) -> f32 {
         self.font.size
@@ -255,10 +247,10 @@ impl Style {
         self.font.family
     }
     pub(super) fn bold(&self) -> bool {
-        self.font.weight >= 600
+        self.font.weight >= 600 * 4
     }
     pub(super) fn italic(&self) -> bool {
-        self.font.italic
+        self.font.slope != 0
     }
     pub(super) fn spacing(&self) -> [f32; 2] {
         [self.letter, self.word].map(|l| l.px(self.size()))
@@ -349,11 +341,15 @@ impl Style {
         let f = &self.font;
         match key {
             "font" => {
-                let italic = if f.italic { "italic " } else { "" };
+                let italic = if f.slope == fonts::ITALIC {
+                    "italic "
+                } else {
+                    ""
+                };
                 let weight = match f.weight {
-                    400 => String::new(),
-                    700 => "bold ".into(),
-                    n => format!("{n} "),
+                    1600 => String::new(),
+                    2800 => "bold ".into(),
+                    n => format!("{} ", n / 4),
                 };
                 let caps = if self.caps == "small-caps" {
                     "small-caps "
@@ -383,13 +379,15 @@ impl Style {
     }
 }
 
-fn request(f: &Font) -> fonts::Request {
+fn request(f: &Font, stretch: &str) -> fonts::Request {
     fonts::Request {
         names: f.families.clone(),
         weight: f.weight,
-        italic: f.italic,
+        slope: f.slope,
+        width: fonts::keyword_width(stretch).unwrap_or(400),
     }
 }
 pub(in crate::events::dom) fn query(value: &str) -> Option<fonts::Request> {
-    Some(request(&parse(value, 10.)?.0))
+    let (font, _, stretch) = parse(value, 10.)?;
+    Some(request(&font, stretch))
 }

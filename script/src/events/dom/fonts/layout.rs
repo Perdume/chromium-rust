@@ -25,10 +25,11 @@ impl Layout {
             for item in usage {
                 let query = Request {
                     names: vec![item[0].as_str().unwrap_or_default().into()],
-                    weight: item[1].as_u64().unwrap_or(400) as u16,
-                    italic: item[2] == true,
+                    width: item[1].as_i64().unwrap_or(400) as i16,
+                    slope: item[2].as_i64().unwrap_or(0) as i16,
+                    weight: item[3].as_i64().unwrap_or(1600) as i16,
                 };
-                for face in matches(&set, &query, item[3].as_str().unwrap_or_default()) {
+                for face in matches(&set, &query, item[4].as_str().unwrap_or_default()) {
                     start(&face, cx)?;
                 }
             }
@@ -66,7 +67,8 @@ impl Layout {
                 candidates.push(json!([
                     face.id,
                     face.family,
-                    d.weight(),
+                    d.axes.weight,
+                    d.axes.width,
                     d.get("style"),
                     d.get("unicodeRange")
                 ]));
@@ -77,8 +79,17 @@ impl Layout {
             }
             remaining -= file.bytes.len();
             let ranges: Vec<_> = ranges.iter().map(|r| [r.start, r.end]).collect();
-            faces.push(json!({"id":face.id,"family":face.family,"weight":d.weight()[0],"stretch":d.get("stretch"),
-                "style":d.get("style"),"ranges":ranges,"size":file.bytes.len()}));
+            // Fontique registers one static instance per face. Keep the
+            // lower endpoint here even though matching uses the full range.
+            let style = match d.get("style") {
+                "normal" | "auto" => "normal".to_owned(),
+                "italic" => "italic".to_owned(),
+                _ => format!("oblique {}deg", f32::from(d.axes.slope[0]) / 4.),
+            };
+            faces.push(json!({"id":face.id,"family":face.family,
+                "weight": f32::from(d.axes.weight[0])/4.,
+                "stretch":format!("{}%", f32::from(d.axes.width[0])/4.),
+                "style":style,"ranges":ranges,"size":file.bytes.len()}));
             if !self.faces.iter().any(|v| v["id"] == face.id) {
                 files.push(file.clone());
             }
