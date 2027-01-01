@@ -1,6 +1,7 @@
 // Subset of Blink PostMessageHelper, SerializedScriptValue and the V8
 // serializer. Preserve aliases and cycles. No IPC payload or filesystem I/O.
 use super::*;
+use crate::events::dom::canvas::offscreen;
 use boa_engine::{
     JsBigInt,
     builtins::{
@@ -302,12 +303,20 @@ pub(super) fn serialize(
     let mut ports = Vec::new();
     let mut buffers = Vec::new();
     let mut bitmaps = Vec::new();
+    let mut canvases = Vec::new();
     for obj in transfer {
         if let Some(image) = obj.downcast_ref::<bitmap::Bitmap>() {
             if image.0.is_none() || bitmaps.contains(&obj) {
                 return failed(cx);
             }
             bitmaps.push(obj.clone());
+        } else if offscreen::is_offscreen(&obj) {
+            if graph.copies.contains_key(&obj) {
+                return failed(cx);
+            }
+            let copy = offscreen::prepare(&obj, cx)?;
+            graph.copies.insert(obj.clone(), copy.clone());
+            canvases.push((obj, copy));
         } else if obj.is::<Port>() {
             if sender == Some(&obj)
                 || obj.downcast_ref::<Port>().unwrap().detached
@@ -358,6 +367,9 @@ pub(super) fn serialize(
     }
     // User getters can reenter the serializer. Revalidate every transferable
     // before changing any endpoint or detaching any backing store.
+    for (obj, _) in &canvases {
+        offscreen::validate(obj, cx)?;
+    }
     if bitmaps
         .iter()
         .any(|o| o.downcast_ref::<bitmap::Bitmap>().unwrap().0.is_none())
@@ -387,6 +399,9 @@ pub(super) fn serialize(
     }
     for (_, b) in buffers {
         b.detach(&JsValue::undefined())?;
+    }
+    for (old, new) in canvases {
+        offscreen::commit(&old, &new);
     }
     for old in bitmaps {
         old.downcast_mut::<bitmap::Bitmap>().unwrap().0 = None;

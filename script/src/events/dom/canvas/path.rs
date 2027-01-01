@@ -162,7 +162,7 @@ pub(super) fn invoke(
     } else {
         let mut style = state.paint.clone();
         style.transform = paint::IDENTITY;
-        let dest = state.pixels.get_or_insert_with(|| RgbaImage::new(w, h));
+        let dest = state.pixels.get_or_insert_with(|| style.blank(w, h));
         let [left, top, width, height] = bounds;
         style.render(
             dest,

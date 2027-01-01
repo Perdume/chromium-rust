@@ -204,7 +204,7 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
     for o in nodes {
         scripts::parsed(o);
     }
-    Ok(())
+    lists::window_names(doc, cx)
 }
 
 #[allow(clippy::mutable_key_type)]

@@ -75,7 +75,9 @@ fn bitmap_sources() {
     }
 }
 fn generated(folder: &str, prefix: &str, count: usize) {
-    let dir = format!("/html/canvas/element/{folder}");
+    group(&format!("/html/canvas/element/{folder}"), prefix, count);
+}
+fn group(dir: &str, prefix: &str, count: usize) {
     let mut files = fs::read_dir(format!("{ROOT}{dir}"))
         .unwrap()
         .map(|f| f.unwrap().file_name().into_string().unwrap())
@@ -85,6 +87,8 @@ fn generated(folder: &str, prefix: &str, count: usize) {
     assert_eq!(files.len(), count);
     for file in files {
         let tests = match file.as_str() {
+            "offscreencanvas.constructor.html"
+            | "offscreencanvas.transfercontrol.to.offscreen.html" => 3,
             "2d.state.saverestore.fillStyle.html"
             | "2d.state.saverestore.globalAlpha.html"
             | "2d.state.saverestore.globalCompositeOperation.html" => 4,
@@ -341,4 +345,243 @@ fn atlas_zoom_crops_the_source() {
         text.contains("atlas-crops-ok") && text.contains("숲 위의 빨간 케이블카"),
         "{text}"
     );
+}
+
+#[test]
+fn export_formats() {
+    group(
+        "/html/semantics/embedded-content/the-canvas-element",
+        "to",
+        19,
+    );
+}
+#[test]
+fn offscreen_constructor() {
+    group(
+        "/html/canvas/offscreen/manual/the-offscreen-canvas",
+        "offscreencanvas.",
+        2,
+    );
+}
+#[test]
+fn offscreen_host() {
+    group("/html/canvas/offscreen/canvas-host", "2d.", 32);
+}
+#[test]
+fn offscreen_pixels() {
+    group("/html/canvas/offscreen/pixel-manipulation", "2d.", 17);
+}
+#[test]
+fn offscreen_state() {
+    group("/html/canvas/offscreen/the-canvas-state", "2d.", 7);
+}
+#[test]
+fn offscreen_transform() {
+    group("/html/canvas/offscreen/transformations", "2d.", 22);
+}
+#[test]
+fn offscreen_composite() {
+    group("/html/canvas/offscreen/compositing", "2d.", 74);
+}
+#[test]
+fn offscreen_draw() {
+    group(
+        "/html/canvas/offscreen/drawing-images-to-the-canvas",
+        "2d.",
+        25,
+    );
+}
+
+#[test]
+fn canvas_roundtrips() {
+    let result=run(vec![r##"
+    function pixels(source,w=2,h=1){
+        const g=new OffscreenCanvas(w,h).getContext("2d");
+        g.drawImage(source,0,0);
+        return g.getImageData(0,0,w,h).data;
+    }
+    promise_test(async t=>{
+        const canvas=document.createElement("canvas");
+        canvas.width=2;canvas.height=1;
+        const ctx=canvas.getContext("2d");
+        ctx.fillStyle="#f00";ctx.fillRect(0,0,1,1);
+        const data=canvas.toDataURL();
+        let step=0;
+        const pending=new Promise(resolve=>{
+            canvas.toBlob(t.step_func(b=>{assert_equals(step,1);resolve(b)}),"image/png");
+        });
+        ctx.fillStyle="blue";ctx.fillRect(0,0,2,1);
+        await Promise.resolve();step=1;
+        const blob=await pending;
+        assert_true(blob instanceof Blob);
+        assert_equals(data,"data:image/png;base64,"+btoa(String.fromCharCode(...await blob.bytes())));
+        assert_array_equals(pixels(await createImageBitmap(blob)),[255,0,0,255,0,0,0,0]);
+        assert_throws_js(TypeError,()=>canvas.toBlob(null));
+    },"toBlob takes a snapshot before the callback and preserves PNG pixels");
+    promise_test(async t=>{
+        const canvas=new OffscreenCanvas(2,1);
+        await promise_rejects_dom(t,'InvalidStateError',canvas.convertToBlob());
+        assert_throws_dom('InvalidStateError',()=>canvas.transferToImageBitmap());
+        const ctx=canvas.getContext("2d");
+        assert_true(canvas instanceof EventTarget);
+        assert_true(ctx instanceof OffscreenCanvasRenderingContext2D);
+        assert_false(ctx instanceof CanvasRenderingContext2D);
+        assert_equals(ctx.canvas,canvas);
+        ctx.fillStyle="#00ff00";ctx.fillRect(0,0,1,1);
+        const log=[];
+        const p=canvas.convertToBlob({get type(){log.push("type");return "image/weBP"},
+           get quality(){log.push("quality");return 1}});
+        assert_array_equals(log,["quality","type"]);
+        const first=canvas.transferToImageBitmap();
+        assert_equals(ctx.fillStyle,"#00ff00");
+        const next=canvas.transferToImageBitmap();
+        assert_array_equals(pixels(first),[0,255,0,255,0,0,0,0]);
+        assert_array_equals(pixels(next),[0,0,0,0,0,0,0,0]);
+        const b=await p;
+        assert_equals(b.type,"image/webp");
+        assert_array_equals(pixels(await createImageBitmap(b)),pixels(first));
+        canvas.width=0;
+        await promise_rejects_dom(t,"IndexSizeError",canvas.convertToBlob());
+    },"WebP snapshot, bitmap move, state and size errors");
+    promise_test(async t=>{
+        const s=new OffscreenCanvas(16,16);
+        const g=s.getContext("2d");
+        g.fillStyle="rgba(255,0,0,0.5)";g.fillRect(0,0,16,16);
+        const b=await s.convertToBlob({type:"image/jpeg",quality:0.95});
+        assert_equals(b.type,"image/jpeg");
+        const rgb=pixels(await createImageBitmap(b));
+        assert_approx_equals(rgb[0],128,3);
+        assert_approx_equals(rgb[1],0,3);
+        assert_equals(rgb[3],255);
+        assert_equals((await s.convertToBlob({type:"image/jpeg;quality=1"})).type,"image/png");
+        await promise_rejects_js(t,TypeError,s.convertToBlob({quality:Symbol()}));
+    },"JPEG composites on black and unknown types fall back to PNG");
+    test(()=>{
+        const canvas=new OffscreenCanvas(1,1),ctx=canvas.getContext("2d",{alpha:false});
+        assert_array_equals(ctx.getImageData(0,0,1,1).data,[0,0,0,255]);
+        ctx.fillStyle="rgba(0,255,0,0.5)";ctx.fillRect(0,0,1,1);
+        assert_array_equals(ctx.getImageData(0,0,1,1).data,[0,128,0,255]);
+        ctx.clearRect(0,0,1,1);
+        assert_array_equals(ctx.getImageData(0,0,1,1).data,[0,0,0,255]);
+        canvas.width=1;
+        assert_array_equals(pixels(canvas.transferToImageBitmap(),1,1),[0,0,0,255]);
+    },"Opaque contexts stay opaque across reset and bitmap transfer");
+    "##.into()]);
+    assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
+}
+#[test]
+fn offscreen_transfer() {
+    let result=run(vec![r#"
+    test(()=>{
+        const a=new OffscreenCanvas(4,3);
+        assert_throws_dom('DataCloneError',()=>structuredClone(a));
+        assert_throws_dom('DataCloneError',()=>structuredClone(a,{transfer:[a,a]}));
+        const [b,c]=structuredClone([a,a],{transfer:[a]});
+        assert_equals(b,c);
+        assert_equals(a.width,0);assert_equals(a.height,0);
+        assert_equals(b.width,4);assert_equals(b.height,3);
+        assert_throws_dom('DataCloneError',()=>structuredClone(a,{transfer:[a]}));
+        assert_throws_dom('InvalidStateError',()=>a.getContext('2d'));
+        assert_throws_dom('InvalidStateError',()=>a.transferToImageBitmap());
+        b.getContext("2d");
+        assert_throws_dom('InvalidStateError',()=>structuredClone(b,{transfer:[b]}));
+    },"Transfer-only canvases preserve aliases and reject invalid states");
+    test(()=>{
+        const a=new OffscreenCanvas(2,2), b=new ArrayBuffer(8);
+        assert_throws_dom("InvalidStateError",()=>structuredClone({a,b,get last(){a.getContext("2d");return true}},{transfer:[b,a]}));
+        assert_equals(b.byteLength,8);
+        assert_equals(a.width,2);
+    },"Recheck context creation before committing transferables");
+    promise_test(async t=>{
+        const el=document.createElement("canvas");
+        el.width=1;el.height=1;
+        const off=el.transferControlToOffscreen();
+        const target=structuredClone(off,{transfer:[off]});
+        await promise_rejects_dom(t,'InvalidStateError',off.convertToBlob());
+        assert_throws_dom("InvalidStateError",()=>{el.width=1});
+        const ctx=target.getContext("2d");
+        target.width=3;ctx.fillStyle="red";ctx.fillRect(0,0,3,1);
+        assert_equals(el.width,1);
+        const before=await createImageBitmap(el);
+        assert_equals(before.width,1);
+        const after=await createImageBitmap(el);
+        assert_equals(after.width,3);
+        const copy=new OffscreenCanvas(3,1).getContext("2d");
+        copy.drawImage(after,0,0);
+        assert_array_equals(copy.getImageData(2,0,1,1).data,[255,0,0,255]);
+    },"A transferred canvas presents asynchronously to the same placeholder");
+    "#.into()]);
+    assert_eq!(result, json!({"status":0,"count":3,"failures":[]}));
+}
+
+#[test]
+fn window_names() {
+    let result = run(vec![
+        r#"
+    test(()=>{
+        const c=document.createElement('canvas');
+        c.id='paintSurface';document.body.appendChild(c);
+        assert_equals(paintSurface,c);
+        assert_true('paintSurface' in window);
+        assert_equals(c.paintSurface,undefined);
+        const f=document.createElement('form');
+        f.setAttribute("name","paintSurface");document.body.appendChild(f);
+        const items=window.paintSurface;
+        assert_true(items instanceof HTMLCollection);
+        assert_equals(items.length,2);
+        assert_equals(items[0],c);assert_equals(items[1],f);
+        f.remove();assert_equals(items.length,1);
+        window.paintSurface=42;assert_equals(paintSurface,42);
+        delete window.paintSurface;assert_equals(paintSurface,c);
+        c.id="document";
+        assert_false('paintSurface' in window);
+        assert_equals(window.document.body.parentElement.tagName,"HTML");
+        c.remove();
+    },"Named elements are live, window-only, and shadowed by own properties");
+    "#
+        .into(),
+    ]);
+    assert_eq!(result, json!({"status":0,"count":1,"failures":[]}));
+}
+
+#[test]
+fn pond_format_selection() {
+    let html = include_str!("../../examples/pond.html").replace(
+        "</html>",
+        r#"<script>
+        document.getElementById("jpeg").click();
+        document.getElementById("webp").click();
+        </script></html>"#,
+    );
+    let text = super::parser::run("pond", &html);
+    assert!(
+        text.contains("WebP로 저장한 그림") && text.contains("KiB"),
+        "{text}"
+    );
+}
+
+#[test]
+fn offscreen_message_port() {
+    let result = run(vec![
+        r#"
+    promise_test(async t=>{
+        const {port1,port2}=new MessageChannel();
+        const canvas=new OffscreenCanvas(5,3);
+        const received=new Promise(r=>port2.onmessage=r);
+        port1.postMessage([canvas,canvas],[canvas]);
+        assert_equals(canvas.width,0);
+        const {data,ports}=await received;
+        assert_equals(ports.length,0);
+        assert_equals(data[0],data[1]);
+        assert_true(data[0] instanceof OffscreenCanvas);
+        assert_equals(data[0].height,3);
+        const ctx=data[0].getContext("2d");
+        ctx.fillStyle="red";ctx.fillRect(0,0,5,3);
+        assert_array_equals(ctx.getImageData(4,2,1,1).data,[255,0,0,255]);
+        port1.close();port2.close();
+    },"OffscreenCanvas transfer over MessagePort");
+    "#
+        .into(),
+    ]);
+    assert_eq!(result, json!({"status":0,"count":1,"failures":[]}));
 }

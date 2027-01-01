@@ -1,6 +1,8 @@
 // HTMLCanvasElement and the ImageData methods of BaseRenderingContext2D.
 // See upstream/NOTICES. Surfaces are created lazily and reset on resize.
 mod draw;
+pub(super) mod encode;
+pub(in crate::events) mod offscreen;
 mod paint;
 mod path;
 use super::*;
@@ -31,7 +33,20 @@ pub(in crate::events) fn is_canvas(o: &JsObject) -> bool {
             .is_some_and(|n| n.kind == 1 && n.name == "CANVAS")
     })
 }
+fn context_object(o: &JsObject) -> Option<JsObject> {
+    let target = o.downcast_ref::<Target>().unwrap();
+    if let Some(s) = &target.offscreen {
+        s.context.clone()
+    } else {
+        target.dom.as_ref()?.context_2d.clone()
+    }
+}
 pub(super) fn dimension(o: &JsObject, key: &str) -> u32 {
+    if let Some(t) = o.downcast_ref::<Target>()
+        && let Some(s) = &t.offscreen
+    {
+        return if key == "width" { s.width } else { s.height };
+    }
     attr(o, key)
         .and_then(|s| {
             let s = s.to_std_string_lossy();
@@ -43,38 +58,85 @@ pub(super) fn dimension(o: &JsObject, key: &str) -> u32 {
         .unwrap_or(if key == "width" { 300 } else { 150 })
 }
 pub(super) fn reset(o: &JsObject) {
-    if let Some(context) = get(o, |n| n.context_2d.clone()) {
+    if let Some(context) = context_object(o) {
         let mut state = context.downcast_mut::<Context2D>().unwrap();
         state.pixels = None;
-        state.paint = paint::Paint::default();
+        state.paint = paint::Paint {
+            opaque: state.paint.opaque,
+            ..Default::default()
+        };
         state.saved.clear();
         state.path = path::Path::default();
         state.dirty = true;
     }
 }
 pub(super) fn context(o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
-    if !is_canvas(o) {
+    let off = offscreen::is_offscreen(o);
+    if !off && !is_canvas(o) {
         return Err(invalid("Expected HTMLCanvasElement"));
     }
-    if required(args, 0)?.to_string(cx)? != "2d" {
+    let id = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
+    if off
+        && !matches!(
+            id.as_str(),
+            "2d" | "webgl" | "webgl2" | "bitmaprenderer" | "webgpu"
+        )
+    {
+        return Err(invalid("Unknown OffscreenRenderingContextType"));
+    }
+    let alpha = match args.get_or_undefined(1) {
+        v if v.is_null_or_undefined() => true,
+        v => {
+            let a = v
+                .as_object()
+                .ok_or_else(|| invalid("Expected context options"))?
+                .get(js_string!("alpha"), cx)?;
+            a.is_undefined() || a.to_boolean()
+        }
+    };
+    if off {
+        offscreen::attached(o, cx)?;
+    } else if get(o, |n| n.placeholder) {
+        return Err(event::exception("InvalidStateError", cx)?);
+    }
+    if id != "2d" {
         return Ok(JsValue::null());
     }
-    if let Some(context) = get(o, |n| n.context_2d.clone()) {
+    if let Some(context) = context_object(o) {
         return Ok(context.into());
     }
+    let context = make_context(o, alpha, cx)?;
+    if off {
+        offscreen::write(o, |s| s.context = Some(context.clone()));
+        offscreen::present(o, cx);
+    } else {
+        update(o, |n| n.context_2d = Some(context.clone()));
+    }
+    Ok(context.into())
+}
+fn make_context(o: &JsObject, alpha: bool, cx: &mut Context) -> JsResult<JsObject> {
     let context = Context2D::from_data(
         Context2D {
             canvas: o.clone(),
             pixels: None,
-            paint: paint::Paint::default(),
+            paint: paint::Paint {
+                opaque: !alpha,
+                ..Default::default()
+            },
             saved: Vec::new(),
             path: path::Path::default(),
-            dirty: false,
+            dirty: !alpha,
         },
         cx,
     )?;
-    update(o, |n| n.context_2d = Some(context.clone()));
-    Ok(context.into())
+    if offscreen::is_offscreen(o) {
+        let proto = cx
+            .get_global_class::<OffscreenContext>()
+            .unwrap()
+            .prototype();
+        context.set_prototype(Some(proto));
+    }
+    Ok(context)
 }
 fn dimensions(node: &JsObject, cx: &mut Context) -> JsResult<(u32, u32)> {
     let (w, h) = (dimension(node, "width"), dimension(node, "height"));
@@ -85,23 +147,34 @@ fn dimensions(node: &JsObject, cx: &mut Context) -> JsResult<(u32, u32)> {
 }
 
 pub(in crate::events) fn snapshot(node: &JsObject, cx: &mut Context) -> JsResult<RgbaImage> {
+    if offscreen::is_offscreen(node) {
+        offscreen::attached(node, cx)?;
+    }
     let (w, h) = dimensions(node, cx)?;
-    if let Some(obj) = get(node, |n| n.context_2d.clone())
-        && let Some(image) = &obj.downcast_ref::<Context2D>().unwrap().pixels
-    {
-        return Ok(image.clone());
+    if let Some(obj) = context_object(node) {
+        let state = obj.downcast_ref::<Context2D>().unwrap();
+        return Ok(state
+            .pixels
+            .clone()
+            .unwrap_or_else(|| state.paint.blank(w, h)));
     }
     Ok(RgbaImage::new(w, h))
 }
 // Send each changed backing store once. Do not expose it as a DOM attribute.
 pub(super) fn frame(o: &JsObject, remaining: &mut usize) -> JsResult<Option<serde_json::Value>> {
     use base64::prelude::{BASE64_STANDARD, Engine as _};
-    let Some(context) = get(o, |n| n.context_2d.clone()) else {
+    let Some(context) = context_object(o) else {
         return Ok(None);
     };
     let mut state = context.downcast_mut::<Context2D>().unwrap();
     if !state.dirty {
         return Ok(None);
+    }
+    if state.paint.opaque && state.pixels.is_none() {
+        let (w, h) = (dimension(o, "width"), dimension(o, "height"));
+        if pixels::fits(w, h) {
+            state.pixels = Some(state.paint.blank(w, h));
+        }
     }
     let frame = if let Some(image) = &state.pixels {
         *remaining = remaining
@@ -241,7 +314,7 @@ fn with_pixels(
     let style = state.paint.clone();
     let dest = state
         .pixels
-        .get_or_insert_with(|| RgbaImage::new(width, height));
+        .get_or_insert_with(|| style.blank(width, height));
     paint(style, dest);
     state.dirty = true;
     Ok(JsValue::undefined())
@@ -249,7 +322,7 @@ fn with_pixels(
 fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let source = required(args, 0)?
         .as_object()
-        .filter(|o| o.is::<bitmap::Bitmap>() || is_canvas(o))
+        .filter(|o| o.is::<bitmap::Bitmap>() || is_canvas(o) || offscreen::is_offscreen(o))
         .ok_or_else(|| invalid("Expected CanvasImageSource"))?;
     let count = match args.len() {
         3 => 2,
@@ -370,11 +443,16 @@ fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsR
     } else {
         None
     };
-    let image = source
+    let mut image = source
         .downcast_ref::<ImageData>()
         .ok_or_else(|| invalid("Expected ImageData"))?
         .pixels(cx)?;
-    with_pixels(&obj, cx, |_, dest| {
+    with_pixels(&obj, cx, |style, dest| {
+        if style.opaque {
+            for pixel in image.pixels_mut() {
+                pixel[3] = 255;
+            }
+        }
         if let Some(d) = dirty {
             let x0 = d.x.max(0) as u32;
             let y0 = d.y.max(0) as u32;
@@ -403,78 +481,109 @@ impl Class for Context2D {
         Err(invalid("Illegal constructor"))
     }
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
-        class.property(
-            JsSymbol::to_string_tag(),
-            JsString::from(Self::NAME),
-            Attribute::CONFIGURABLE,
-        );
-        let getter = FunctionObjectBuilder::new(
-            class.context().realm(),
-            NativeFunction::from_copy_closure(|this, _, _| {
-                Ok(receiver(this)?
-                    .downcast_ref::<Self>()
-                    .unwrap()
-                    .canvas
-                    .clone()
-                    .into())
-            }),
-        )
-        .build();
-        class.accessor(js_string!("canvas"), Some(getter), None, ACCESS);
-        for key in [
-            "fillStyle",
-            "strokeStyle",
-            "lineWidth",
-            "globalAlpha",
-            "globalCompositeOperation",
-            "imageSmoothingEnabled",
-        ] {
-            let get = FunctionObjectBuilder::new(
-                class.context().realm(),
-                NativeFunction::from_copy_closure(move |this, _, _| get_style(key, this)),
-            )
-            .build();
-            let set = FunctionObjectBuilder::new(
-                class.context().realm(),
-                NativeFunction::from_copy_closure(move |t, a, c| set_style(key, t, a, c)),
-            )
-            .length(1)
-            .build();
-            class.accessor(JsString::from(key), Some(get), Some(set), ACCESS);
-        }
-        for (key, len) in [
-            ("beginPath", 0),
-            ("closePath", 0),
-            ("moveTo", 2),
-            ("lineTo", 2),
-            ("rect", 4),
-            ("fill", 0),
-            ("clip", 0),
-            ("save", 0),
-            ("restore", 0),
-            ("translate", 2),
-            ("scale", 2),
-            ("rotate", 1),
-            ("transform", 6),
-            ("setTransform", 0),
-            ("resetTransform", 0),
-            ("strokeRect", 4),
-            ("fillRect", 4),
-            ("clearRect", 4),
-            ("createImageData", 1),
-            ("getImageData", 4),
-            ("putImageData", 3),
-            ("drawImage", 3),
-        ] {
-            class.method(
-                JsString::from(key),
-                len,
-                NativeFunction::from_copy_closure(move |t, a, c| invoke(key, t, a, c)),
-            );
-        }
-        Ok(())
+        bind_context(class, Self::NAME)
     }
 }
-pub(super) fn install(cx: &mut Context) -> JsResult<()> {
-    cx.register_global_class::<Context2D>()
+#[derive(JsData, Trace, Finalize)]
+struct OffscreenContext;
+impl Class for OffscreenContext {
+    const NAME: &'static str = "OffscreenCanvasRenderingContext2D";
+    const ATTRIBUTES: Attribute = Attribute::WRITABLE.union(Attribute::CONFIGURABLE);
+    fn data_constructor(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<Self> {
+        Err(invalid("Illegal constructor"))
+    }
+    fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
+        bind_context(class, Self::NAME)
+    }
+}
+fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()> {
+    class.property(
+        JsSymbol::to_string_tag(),
+        JsString::from(name),
+        Attribute::CONFIGURABLE,
+    );
+    let getter = FunctionObjectBuilder::new(
+        class.context().realm(),
+        NativeFunction::from_copy_closure(|this, _, _| {
+            Ok(receiver(this)?
+                .downcast_ref::<Context2D>()
+                .unwrap()
+                .canvas
+                .clone()
+                .into())
+        }),
+    )
+    .build();
+    class.accessor(js_string!("canvas"), Some(getter), None, ACCESS);
+    for key in [
+        "fillStyle",
+        "strokeStyle",
+        "lineWidth",
+        "globalAlpha",
+        "globalCompositeOperation",
+        "imageSmoothingEnabled",
+    ] {
+        let get = FunctionObjectBuilder::new(
+            class.context().realm(),
+            NativeFunction::from_copy_closure(move |this, _, _| get_style(key, this)),
+        )
+        .build();
+        let set = FunctionObjectBuilder::new(
+            class.context().realm(),
+            NativeFunction::from_copy_closure(move |t, a, c| set_style(key, t, a, c)),
+        )
+        .length(1)
+        .build();
+        class.accessor(JsString::from(key), Some(get), Some(set), ACCESS);
+    }
+    for (key, len) in [
+        ("beginPath", 0),
+        ("closePath", 0),
+        ("moveTo", 2),
+        ("lineTo", 2),
+        ("rect", 4),
+        ("fill", 0),
+        ("clip", 0),
+        ("save", 0),
+        ("restore", 0),
+        ("translate", 2),
+        ("scale", 2),
+        ("rotate", 1),
+        ("transform", 6),
+        ("setTransform", 0),
+        ("resetTransform", 0),
+        ("strokeRect", 4),
+        ("fillRect", 4),
+        ("clearRect", 4),
+        ("createImageData", 1),
+        ("getImageData", 4),
+        ("putImageData", 3),
+        ("drawImage", 3),
+    ] {
+        class.method(
+            JsString::from(key),
+            len,
+            NativeFunction::from_copy_closure(move |t, a, c| {
+                let result = invoke(key, t, a, c)?;
+                if matches!(
+                    key,
+                    "fillRect" | "clearRect" | "strokeRect" | "putImageData" | "drawImage" | "fill"
+                ) {
+                    let canvas = receiver(t)?
+                        .downcast_ref::<Context2D>()
+                        .unwrap()
+                        .canvas
+                        .clone();
+                    offscreen::present(&canvas, c);
+                }
+                Ok(result)
+            }),
+        );
+    }
+    Ok(())
+}
+pub(super) fn install(host: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    cx.register_global_class::<Context2D>()?;
+    cx.register_global_class::<OffscreenContext>()?;
+    offscreen::install(host, cx)
 }

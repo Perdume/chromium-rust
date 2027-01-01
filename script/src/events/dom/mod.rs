@@ -27,6 +27,7 @@ pub(in crate::events) struct Node {
     classes: Option<JsObject>,
     started: bool,
     context_2d: Option<JsObject>,
+    placeholder: bool,
     toggle: Option<(bool, crate::timers::Key)>,
     current_script: Option<JsObject>,
     scripts: Option<JsObject>,
@@ -47,6 +48,7 @@ pub(super) struct Prototypes {
     option: JsObject,
     script: JsObject,
     canvas: JsObject,
+    offscreen: JsObject,
     details: JsObject,
     fragment: JsObject,
     text: JsObject,
@@ -143,6 +145,7 @@ fn target(
     parent: Option<JsObject>,
 ) -> Target {
     Target {
+        offscreen: None,
         dom: Some(Node {
             kind,
             name: JsString::from(name),
@@ -155,6 +158,7 @@ fn target(
             classes: None,
             started: false,
             context_2d: None,
+            placeholder: false,
             toggle: None,
             current_script: None,
             scripts: None,
@@ -545,6 +549,9 @@ fn character_data(
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
     if matches!(key, "width" | "height") {
         let value = v.to_u32(cx)?;
+        if get(o, |n| n.placeholder) {
+            return Err(event::exception("InvalidStateError", cx)?);
+        }
         change_attr(o, key.into(), Some(JsString::from(value.to_string())), cx)?;
         return Ok(JsValue::undefined());
     }
@@ -607,6 +614,8 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
     let first = args.get_or_undefined(0);
     match name {
         "getContext" => canvas::context(o, args, cx),
+        "toDataURL" | "toBlob" => canvas::encode::html(o, args, name == "toBlob", cx),
+        "transferControlToOffscreen" => canvas::offscreen::transfer_control(o, cx),
         "appendData" | "deleteData" | "insertData" | "replaceData" | "substringData" => {
             character_data(name, o, args, cx)
         }
@@ -1013,9 +1022,19 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         cx,
     )?;
     let body = prototype("HTMLBodyElement", 1, &element, cx)?;
-    canvas::install(cx)?;
+    let offscreen = canvas::install(&host, cx)?;
     let canvas = prototype("HTMLCanvasElement", 1, &element, cx)?;
-    bind(&canvas, &[("getContext", 1)], &["width", "height"], cx)?;
+    bind(
+        &canvas,
+        &[
+            ("getContext", 1),
+            ("toDataURL", 0),
+            ("toBlob", 1),
+            ("transferControlToOffscreen", 0),
+        ],
+        &["width", "height"],
+        cx,
+    )?;
     let details = prototype("HTMLDetailsElement", 1, &element, cx)?;
     bind(&details, &[], &["open"], cx)?;
     handler(&details, "toggle", cx)?;
@@ -1238,6 +1257,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         script,
         details,
         canvas,
+        offscreen,
         fragment,
         text,
         comment,

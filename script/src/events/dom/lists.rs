@@ -7,6 +7,7 @@ use boa_engine::{JsSymbol, object::builtins::JsProxy, property::PropertyKey};
 enum Source {
     Children(JsObject, bool),
     Tags(JsObject, String),
+    Window(JsObject, JsString),
     Static(Vec<JsObject>),
 }
 impl Source {
@@ -23,13 +24,14 @@ impl Source {
                             || get(n, |v| v.name.to_std_string_lossy().eq_ignore_ascii_case(q)))
                 })
                 .collect(),
+            Self::Window(doc, name) => descendants(doc).filter(|n| matches_name(n, name)).collect(),
             Self::Static(items) => items.clone(),
         }
     }
     fn wrap(self, cx: &mut Context) -> JsResult<JsObject> {
         let proto = &cx.get_data::<State>().unwrap().prototypes;
         let proto = match self {
-            Self::Children(_, true) | Self::Tags(..) => &proto.html_collection,
+            Self::Children(_, true) | Self::Tags(..) | Self::Window(..) => &proto.html_collection,
             _ => &proto.node_list,
         }
         .clone();
@@ -171,4 +173,71 @@ pub(super) fn install(cx: &mut Context) -> JsResult<(JsObject, JsObject)> {
         )?;
     }
     Ok((node_list, html_collection))
+}
+// WindowProperties::AnonymousNamedGetter and WindowNameCollection.
+// Install only on Window's chain. Elements share an event handler prototype,
+// and must never inherit named access to the surrounding document.
+struct NamedWindow {
+    document: JsObject,
+    reflect_get: JsObject,
+}
+fn matches_name(node: &JsObject, name: &JsString) -> bool {
+    kind(node) == 1
+        && (attr(node, "id").as_ref() == Some(name)
+            || (get(node, |n| {
+                matches!(
+                    n.name.to_std_string_lossy().as_str(),
+                    "FORM" | "IMG" | "EMBED" | "OBJECT"
+                )
+            }) && attr(node, "name").as_ref() == Some(name)))
+}
+pub(super) fn window_names(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
+    let global = cx.global_object();
+    let reflect_get = global
+        .get(js_string!("Reflect"), cx)?
+        .as_object()
+        .unwrap()
+        .get(js_string!("get"), cx)?
+        .as_callable()
+        .unwrap();
+    cx.insert_data(NamedWindow {
+        document: doc.clone(),
+        reflect_get,
+    });
+    let target = JsObject::with_object_proto(cx.intrinsics());
+    target.set_prototype(global.prototype());
+    let names = JsProxy::builder(target)
+        .has(|_, a, cx| {
+            let key = a[1].to_property_key(cx)?;
+            if a[0].as_object().unwrap().has_property(key.clone(), cx)? {
+                return Ok(true.into());
+            }
+            let PropertyKey::String(name) = key else {
+                return Ok(false.into());
+            };
+            let doc = &cx.get_data::<NamedWindow>().unwrap().document;
+            Ok((!name.is_empty() && descendants(doc).any(|n| matches_name(&n, &name))).into())
+        })
+        .get(|_, a, cx| {
+            let key = a[1].to_property_key(cx)?;
+            if let PropertyKey::String(ref name) = key
+                && !name.is_empty()
+                && !a[0].as_object().unwrap().has_property(key.clone(), cx)?
+            {
+                let doc = cx.get_data::<NamedWindow>().unwrap().document.clone();
+                let mut nodes = descendants(&doc).filter(|n| matches_name(n, name));
+                let Some(first) = nodes.next() else {
+                    return Ok(JsValue::undefined());
+                };
+                if nodes.next().is_some() {
+                    return Ok(Source::Window(doc.clone(), name.clone()).wrap(cx)?.into());
+                }
+                return Ok(first.into());
+            }
+            let get = cx.get_data::<NamedWindow>().unwrap().reflect_get.clone();
+            get.call(&JsValue::undefined(), a, cx)
+        })
+        .build(cx)?;
+    global.set_prototype(Some(names.into()));
+    Ok(())
 }

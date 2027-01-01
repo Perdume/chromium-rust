@@ -51,6 +51,7 @@ struct State {
 
 #[derive(Trace, Finalize, JsData, Default)]
 struct Target {
+    offscreen: Option<Box<dom::canvas::offscreen::Offscreen>>,
     dom: Option<dom::Node>,
     parent: Option<JsObject>,
     serial: u64,

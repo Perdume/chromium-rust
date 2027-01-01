@@ -3,6 +3,7 @@ use image::{Rgba, RgbaImage};
 
 #[derive(Clone)]
 pub(super) struct Paint {
+    pub opaque: bool,
     pub clip: Option<std::rc::Rc<[u8]>>,
     pub fill: [u8; 4],
     pub stroke: [u8; 4],
@@ -31,6 +32,7 @@ pub(super) const MODES: [&str; 12] = [
 impl Default for Paint {
     fn default() -> Self {
         Self {
+            opaque: false,
             clip: None,
             fill: [0, 0, 0, 255],
             stroke: [0, 0, 0, 255],
@@ -73,6 +75,12 @@ impl Area {
 }
 
 impl Paint {
+    pub fn clear_color(&self) -> Rgba<u8> {
+        Rgba([0, 0, 0, if self.opaque { 255 } else { 0 }])
+    }
+    pub fn blank(&self, w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_pixel(w, h, self.clear_color())
+    }
     pub fn concat(&mut self, [a, b, c, d, e, f]: [f64; 6]) {
         let [xx, yx, xy, yy, x, y] = self.transform;
         self.transform = [
@@ -112,7 +120,7 @@ impl Paint {
             _ => unreachable!(),
         };
         let (a, b) = (s * fs, d * fd);
-        let alpha = (a + b).min(1.);
+        let alpha = if self.opaque { 1. } else { (a + b).min(1.) };
         if alpha * 255. < 0.5 {
             *dest = Rgba([0; 4]);
             return;
@@ -172,7 +180,7 @@ impl Paint {
                 if let Some(pixel) = src {
                     self.composite(pixel, dest.get_pixel_mut(i, j));
                 } else if full {
-                    dest.put_pixel(i, j, Rgba([0; 4]));
+                    dest.put_pixel(i, j, self.clear_color());
                 }
             }
         }

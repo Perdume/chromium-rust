@@ -225,6 +225,7 @@ fn prepare(args: &[JsValue], cx: &mut Context) -> JsResult<JsPromise> {
         && !source.is::<Bitmap>()
         && !source.is::<ImageData>()
         && !dom::canvas::is_canvas(&source)
+        && !dom::canvas::offscreen::is_offscreen(&source)
     {
         return Err(invalid("Expected ImageBitmapSource"));
     }

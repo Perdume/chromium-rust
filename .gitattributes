@@ -40,3 +40,5 @@ script/tests/upstream/html/canvas/element/compositing/2d.*.html whitespace=-blan
 script/tests/upstream/html/canvas/element/drawing-images-to-the-canvas/2d.*.html whitespace=-blank-at-eof
 script/tests/upstream/html/canvas/element/the-canvas-state/2d.*.html whitespace=-blank-at-eof
 script/tests/upstream/html/canvas/element/transformations/2d.*.html whitespace=-blank-at-eof
+script/tests/upstream/html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.*.html whitespace=-blank-at-eof
+script/tests/upstream/html/semantics/embedded-content/the-canvas-element/toDataURL.*.html whitespace=-blank-at-eof

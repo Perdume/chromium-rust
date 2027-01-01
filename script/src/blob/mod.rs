@@ -35,6 +35,10 @@ struct File {
     modified: i64,
 }
 
+pub(crate) fn from_bytes(bytes: Vec<u8>, kind: &str, cx: &mut Context) -> JsResult<JsValue> {
+    Ok(Blob::from_data(Blob(Data::owned(bytes, kind.to_owned())), cx)?.into())
+}
+
 pub(crate) fn data(object: &JsObject) -> Option<Data> {
     if let Some(blob) = object.downcast_ref::<Blob>() {
         return Some(blob.0.clone());

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>연못의 비단잉어</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f4ec;color:#183b43;margin:0;font:16px sans-serif}
+main{max-width:1000px;margin:auto;padding:32px 5vw}
+header,footer,section,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,footer{font:14px monospace}
+header{border-bottom:1px solid #b6c9c2;padding-bottom:14px}
+header b{letter-spacing:2px}
+section{margin:19px 0}
+h1{margin:0;font-size:31px;letter-spacing:-1px}
+button{font: bold 15px monospace;padding:8px 15px;border-radius:20px;border:1px solid #b6c9c2;background:transparent;color:#183b43}
+button.chosen{background:#16434b;color:white;border-color:#16434b}
+canvas{width:100%;height:auto;display:block}
+footer{margin-top:16px}
+#status{font:bold 15px sans-serif}
+</style>
+<main>
+<header><b>KOI POND</b><span>CHROMIUM RUST 0.46</span></header>
+<section><h1>연못의 비단잉어</h1>
+<nav><button id="png" class="chosen">PNG</button><button id="jpeg">JPEG</button><button id="webp">WebP</button></nav></section>
+<canvas id="pond" width="900" height="450"></canvas>
+<footer><span id="status">연못을 그리는 중</span><span id="size">900 × 450 px</span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const source=new OffscreenCanvas(900,450), g=source.getContext("2d");
+const view=el("pond").transferControlToOffscreen().getContext("2d");
+function shape(color,points) {
+  g.fillStyle=color;g.beginPath();g.moveTo(...points[0]);
+  for(let i=1;i<points.length;i++)g.lineTo(...points[i]);
+  g.closePath();g.fill();
+}
+function oval(color,x,y,w,h,gap=0) {
+  const pts=[];
+  for(let i=0;i<=48;i++){
+    const a=gap+i/48*(2*Math.PI-2*gap);
+    pts.push([x+w*Math.cos(a),y+h*Math.sin(a)]);
+  }
+  if(gap)pts.push([x,y]);
+  shape(color,pts);
+}
+function ring(x,y,r){
+  g.beginPath();
+  for(const a of [r,r-2]){
+    g.moveTo(x+a,y);
+    for(let j=1;j<=64;j++)g.lineTo(x+a*Math.cos(j*Math.PI/32),y+a*.63*Math.sin(j*Math.PI/32));
+    g.closePath();
+  }
+  g.fillStyle="#a9ede445";g.fill("evenodd");
+}
+function pad(x,y,r,angle,c){
+  g.save();g.translate(x,y);g.rotate(angle);g.scale(r,r);
+  oval("#042f396b",.06,.12,1,.89,.17);
+  oval(c,0,0,1,.89,.17);
+  for(let i=0;i<9;i++){
+    g.rotate(Math.PI/5);
+    shape("#d4e28450",[[0,0],[.79,-.017],[.49,.015]]);
+  }
+  g.restore();
+}
+function bloom(x,y,r) {
+  g.save();g.translate(x,y);g.scale(r,r);
+  for(let i=0;i<12;i++){
+    g.rotate(Math.PI/6);
+    shape(i%2?"#f29f93":"#f4b4ac",[[0,0],[.42,-.22],[1,0],[.42,.22]]);
+  }
+  for(let i=0;i<8;i++){
+    g.rotate(Math.PI/4);
+    shape("#ffe2ce",[[0,0],[.28,-.18],[.7,0],[.28,.18]]);
+  }
+  oval("#ffbf48",0,0,.22,.22);g.restore();
+}
+const white="#fff0d3",ink="#092f3a";
+function koi(x,y,angle,scale,c,d,spots) {
+  g.save();g.translate(x,y);g.rotate(angle);g.scale(scale,scale);
+  const body=[[-114,20],[-87,8],[-54,-11],[-18,-30],[20,-38],[59,-37],[86,-24],[99,-9],[102,5],[94,20],[78,31],[48,38],[10,34],[-35,21],[-66,17],[-99,26]];
+  g.save();g.translate(11,20);shape("#06374377",body);g.restore();
+  shape(c,[[-91,15],[-124,7],[-162,-16],[-152,10],[-131,23],[-152,37],[-165,59],[-125,45]]);
+  shape("#fca86d",[[-103,21],[-146,1],[-124,23],[-146,44]]);
+  for(const sign of [1,-1]){
+    g.save();g.scale(1,sign);
+    shape(white,[[20,27],[18,50],[-1,69],[-17,68],[-27,57],[-19,45],[2,23]]);
+    shape("#f5ac78",[[11,28],[4,49],[-14,61],[-5,31]]);
+    g.restore();
+  }
+  shape(c,body);
+  g.save();g.clip();
+  for(const [px,py,w,h] of spots)oval(d,px,py,w,h);
+  oval(ink,-20,-22,12,16);oval(ink,-4,-13,10,8);oval(ink,55,29,13,10);
+  shape("#a34d2944",[[-105,22],[-27,11],[29,25],[82,24],[109,2],[100,58],[-107,52]]);
+  for(let i=0;i<10;i++)oval("#fffbe748",40-i*11,-5+Math.sin(i*.6)*4,3,2);
+  g.restore();
+  for(const a of [1,-1]){
+    oval(ink,84,18*a,5,4);oval(white,85,18*a-1,1.5,1.5);
+  }
+  g.restore();
+}
+g.fillStyle="#156072";g.fillRect(0,0,900,450);
+oval("#217e87",422,258,476,214);oval("#2e928e",512,152,304,143);
+for(const [x,y] of [[338,256],[590,302],[771,128],[70,360]]){
+  for(const r of [46,58,93])ring(x,y,r);
+}
+koi(353,155,-.53,1.28,white,"#ec582d",[[79,-13,32,32],[14,29,34,30],[-53,-4,26,19],[-112,25,18,18]]);
+koi(538,294,2.72,1.05,"#f57635",white,[[61,19,25,31],[5,-25,32,28],[-54,22,22,19]]);
+koi(719,190,-1.12,.64,white,"#e74925",[[65,1,21,23],[-40,2,20,20]]);
+for(const [x,y,r,a,c] of [
+ [35,24,111,.4,"#93b955"],[165,-23,61,1,"#679754"],[114,115,65,-.5,"#bfd36c"],
+ [-5,155,68,.8,"#75a856"],[183,69,42,-2.3,"#98bc57"],[244,415,62,3.6,"#789f50"],
+ [143,428,76,-.6,"#abc75d"],[804,357,95,-2.6,"#97b64d"],[887,238,58,2.1,"#bbcf67"],
+ [891,435,110,-1.9,"#719b48"],[708,446,51,-1.4,"#bfd36c"],[662,2,44,.6,"#97bd55"]
+])pad(x,y,r,a,c);
+bloom(92,80,57);bloom(832,351,62);bloom(204,423,39);
+let seed=196;
+const rand=()=>{seed=seed*16807%2147483647;return seed/2147483647;};
+for(let i=0;i<36;i++){
+  g.save();g.translate(rand()*900,rand()*450);g.rotate(rand()*6);
+  oval(i%3?"#ffdd9d":"#ffacad",0,0,2+rand()*5,2);g.restore();
+}
+let current=0;
+async function show(kind) {
+  const n=++current;
+  for(const id of ["png","jpeg","webp"])el(id).className=id===kind?"chosen":"";
+  const file=await source.convertToBlob({type:"image/"+kind,quality:.85});
+  if(current!==n)return;
+  const bitmap=await createImageBitmap(file);
+  if(current===n) {
+    view.drawImage(bitmap,0,0);
+    el("status").textContent=el(kind).textContent+"로 저장한 그림";
+    el("size").textContent="900 × 450 px  /  "+(file.size/1024).toFixed(1)+" KiB";
+  }
+  bitmap.close();
+}
+for(const id of ["png","jpeg","webp"])el(id).onclick=()=>show(id);
+show("png");
+</script>
+</html>

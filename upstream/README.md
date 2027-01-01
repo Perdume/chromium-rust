@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,541개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,769개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -82,6 +82,9 @@
 | Blink cross_origin_attribute.cc, html_script_element.idl, script_loader.cc, fetch_parameters.cc, module_script_loader.cc, module_tree_linker.cc, dynamic_module_resolver.cc, window.idl | src/network/script.rs, src/network/cors.rs, src/blink/loader.rs, src/script.rs, script/src/{main,modules,modules/graph,events/dom/mod,events/dom/scripts}.rs | 모듈별 자격 증명 모드, 문서 출처에 대한 CORS 검사, 상위 모듈 URL과 응답 정책 상속, crossOrigin·referrerPolicy 속성 및 window.origin |
 | V8 api.cc의 Message::IsSharedCrossOrigin과 isolate.cc의 ComputeLocation, Blink classic_script.cc와 v8_initializer.cc | script/boa_engine/src/{script,error/mod,vm/source_info/mod,builtins/eval/mod,builtins/function/mod}.rs, script/src/events/{dom/scripts,reporting}.rs | 컴파일한 코드의 출처 및 줄 오프셋 보존, 예외 발생 프레임의 위치와 오류 공개 여부 확인 |
 | Blink ImageBitmapFactories, image_bitmap.cc의 ParseDstSize와 ParseOptions, image_bitmap_source.cc | script/src/events/bitmap/{mod,pixels}.rs | 부호 있는 자르기 영역 정규화, 빈 픽셀 채우기, 비율에 맞춘 크기 계산, 수직 반전, 비동기 생성과 close |
+| Blink HTMLCanvasElement::ToDataURLInternal, CanvasAsyncBlobCreator, ImageEncoderUtils, ImageEncoder::ComputeJpegQuality, ImageDataBuffer | script/src/events/dom/canvas/encode.rs, script/src/blob/mod.rs | MIME 선택, JPEG 품질과 투명도, 호출 시점의 픽셀 복사, 비동기 Blob 콜백과 Promise |
+| Blink OffscreenCanvas, OffscreenCanvasModule, HTMLCanvasElementModule, OffscreenCanvasRenderingContext2D, V8ScriptValueSerializer | script/src/events/dom/canvas/{offscreen,paint}.rs, script/src/events/dom/canvas.rs, script/src/events/messaging/clone.rs | 2D 컨텍스트, 불투명 버퍼, 크기 변경, 비트맵 소유권 이전, 원래 요소에 표시, 전송 목록 검사와 분리 |
+| Blink WindowProperties::AnonymousNamedGetter, WindowNameCollection::ElementMatches | script/src/events/dom/{lists,bridge}.rs | 현재 문서의 id 및 form, img, embed, object의 name으로 창에서 요소를 조회하고 여러 요소가 일치할 때 실시간 HTMLCollection 반환 |
 | Blink Canvas2DRecorderContext::drawImage, CanvasRenderingContext::AdjustRectForCanvas, ClipRectsToImageRect, gfx::RectF | script/src/events/dom/canvas/draw.rs | 인자 변환 후 원본 복사, 음수 크기 정규화, 원본과 출력 사각형의 비례 자르기, 픽셀 샘플링 |
 | Blink CanvasRenderingContext2DState, CanvasPath, AffineTransform, blend_mode.cc | script/src/events/dom/canvas.rs, canvas/{paint,path}.rs | 행렬과 그리기 상태, 전역 투명도, 합성 연산, 직선 경로의 nonzero·evenodd 채우기와 클리핑 |
 | Blink ImageData::ValidateAndCreate, HTMLCanvasElement, BaseRenderingContext2D | script/src/events/bitmap/data.rs, script/src/events/dom/{canvas,bridge,mod}.rs, src/script/tree.rs | RGBA 배열의 종류·크기 검증, 캔버스 크기 초기화, 읽기와 쓰기, 변경한 픽셀을 렌더러로 전달 |
@@ -186,6 +189,7 @@ done
 ./upstream/compare-events.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
+./upstream/compare-encode.sh ../reference
 ./upstream/compare-mutations.sh ../reference
 ./upstream/compare-module-credentials.sh ../reference
 ./upstream/compare-modules.sh ../reference
@@ -259,7 +263,7 @@ done
 - 같은 검사에서 mode-no-cors.sub.any.js의 4개와 CORP 원본 WPT 3개 파일의 20개가 통과합니다. Window에서 loopback HTTP와 HTTPS를 사용하고 고정한 hello.py 및 redirect.py 동작을 테스트 서버가 구현합니다. 자체 검사에서 404 응답의 내용이 숨겨지는지, 복제 및 리디렉션 이후에도 숨긴 정보가 보이지 않는지 확인합니다.
 - HTTPS 검사는 Rustls와 RustCrypto를 사용합니다. 테스트 프로세스에만 `SSL_CERT_FILE`로 테스트 CA를 전달합니다. 별도 검사에서는 이 CA를 전달하지 않고 서버가 UnknownCA 경고를 받는지 확인합니다. `tests/scripts/tls/`의 공개 테스트용 인증서는 시스템에 설치하면 안 됩니다. 재발급이 필요할 때만 Python과 cryptography로 해당 폴더의 generate.py를 실행합니다. 테스트용 서버의 키는 공개 값이며 CA 개인 키는 보관하지 않습니다.
 - 교차 출처 Fetch는 동일 호스트 또는 localhost, 127.0.0.1, [::1] 사이에서만 허용합니다. HTTP에서 HTTPS로의 요청을 허용하고 반대 방향은 막습니다. cors와 no-cors에서는 리디렉션마다 대상을 다시 검사합니다. same-origin 모드에서는 목적지의 출처를 바꾸는 리디렉션을 차단합니다. 접근 가능한 호스트 범위에서 CORP의 same-site는 같은 도메인 이름을 요구하며 IP 주소는 제외합니다. 전체 등록 가능 도메인 판별과 COEP·DIP 기본 정책, 주소 공간 판별, 쿠키 공유는 미구현입니다. include 모드의 허용 조건은 쿠키 전송 여부와 독립적으로 검사합니다.
-- `tests/scripts/clone.rs`에서 고정한 원본 `structured-clone.any.js`와 보조 스크립트를 Window 환경으로 실행합니다. 152개 중 146개가 통과합니다. FileList 3개, OffscreenCanvas가 필요한 2개, ReadableStream 전송 1개가 실패합니다. Rust 검사는 이 결과를 별도로 집계합니다.
+- `tests/scripts/clone.rs`에서 고정한 원본 `structured-clone.any.js`와 보조 스크립트를 Window 환경으로 실행합니다. 152개 중 148개가 통과합니다. FileList 3개, ReadableStream 전송 1개가 실패합니다. Rust 검사는 이 결과를 별도로 집계합니다.
 - 자체 검사로 Map과 Set의 열거 중 변경, 순환 구조와 키·값 방문 순서, RegExp와 기본값 래퍼의 내부 값, Error.cause의 자기 참조, 크기 변경을 추적하는 뷰와 고정 뷰의 별칭, 전송 도중의 크기 변경을 확인합니다. WebAssembly 메모리에서 복사한 가변 버퍼는 일반 배열 버퍼로 독립적으로 크기를 바꿀 수 있습니다.
 - `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,771개 항목 중 11,710개가 통과합니다. File API의 JS 기본 검사 399개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 네 파일은 148개 중 87개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
 - JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 실행기가 지정한 문서 주소의 `location.search`를 읽어 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
@@ -281,6 +285,9 @@ done
 - `tests/scripts/bitmap.rs`에서 Window용 Base64 WPT 380개, ImageData 생성과 배열 동작 27개, MIME이 잘못 지정된 Blob과 큰 좌표의 ImageBitmap 검사 8개를 실행합니다. Base64는 원본 JSON을 HTTP로 가져오며 캔버스 검사는 원본 HTML과 공용 JS 및 CSS를 사용합니다. 자체 검사는 배열의 오프셋, 분리된 버퍼, 전송 도중의 재진입, 늦게 도착한 결과의 폐기와 최종 PNG의 픽셀을 확인합니다.
 - `compare-bitmap.sh`가 고정 버전의 NormalizedCropRect와 ParseDstSize를 추출합니다. 폭과 높이의 부호 및 지정 여부를 바꾼 100,000건에서 정규화된 좌표와 크기를 비교합니다. C++ 참조 프로그램은 이 검사를 할 때만 빌드합니다. 디코딩, 보간 및 픽셀 합성 전체에 대한 일치 검사는 남아 있습니다.
 - ImageData는 Uint8ClampedArray, Float16Array, Float32Array를 유지합니다. 그리기와 비트맵 변환에는 8비트 RGBA를 사용하므로 원본의 부동소수점 정밀도나 광색역을 유지하지 않습니다. colorSpaceConversion은 입력값만 검증합니다. `image` 크레이트의 보간 방식은 Skia와 다르며 사각형과 경로는 픽셀 중심의 포함 여부로 그립니다.
+- `compare-encode.sh`는 고정한 Blink의 MIMETypeRegistry, ImageEncoderUtils 및 ComputeJpegQuality를 작은 문자열 어댑터와 함께 빌드합니다. MIME 대소문자와 지원하지 않는 형식, 품질 경계 및 임의의 64비트 부동소수점 입력을 섞은 100,000건에서 MIME과 JPEG 품질 선택을 대조합니다. JPEG의 픽셀과 인코딩 바이트 전체를 대조하는 검사는 아닙니다.
+- `tests/scripts/bitmap.rs`로 실행한 추가 Window용 WPT는 원본 HTML 198개 문서의 검사 211개입니다. 내보내기 19개, OffscreenCanvas 생성 및 제어권 이전 6개, 크기와 초기화 32개, 픽셀 17개, 상태 16개, 변환 22개, 이미지 그리기 25개, 합성 74개입니다. 자체 검사에서는 Blob을 다시 디코딩해 픽셀을 읽고, MessagePort와 구조화 복제에서 전송 후 상태 및 인자 변환 중 재진입을 확인합니다.
+- OffscreenCanvas는 현재 Window에서 실행합니다. 표시할 변경을 작업 하나에 합치므로 다른 스레드의 동기화 및 프레임 전달 순서까지 검증하지 않았습니다. WebP는 항상 무손실입니다. 창의 이름 조회는 같은 문서에 연결된 요소를 대상으로 하며 하위 탐색 컨텍스트, 다른 출처의 창과 이름 속성 열거는 미구현입니다.
 - `compare-draw.sh`는 Blink의 AdjustRectForCanvas와 ClipRectsToImageRect, gfx의 RectF::Contains, RectF::Intersect, SizeF의 작은 길이 처리 코드를 임시 참조 프로그램에 추출합니다. 100,000쌍의 입력 사각형에 대해 두 출력 사각형의 좌표와 크기, 빈 영역 처리를 Rust 결과와 비교합니다. 실제 Skia 그리기 단계는 이 비교에 포함되지 않습니다.
 - `tests/scripts/bitmap.rs`에서 고정한 원본 HTML 129개를 로컬 HTTP 서버로 제공하여 이미지 그리기 26개, 합성 74개, 좌표 변환 22개, 상태 저장과 복원 16개를 검사합니다. 원본 페이지의 PNG와 fetch, Blob, createImageBitmap 호출을 유지합니다. 통과 기준은 원본 스크립트의 단언입니다. 별도로 확대할 위치의 픽셀, 투명한 색의 보간, 같은 캔버스로 복사, 클리핑 교차와 재진입을 검사합니다.
 - Canvas의 숫자 여섯 개를 받는 행렬 변환과 초기화를 지원합니다. 행렬 객체, 필터 품질 단계, 혼합 모드와 곡선, 부분적으로 덮인 픽셀의 정밀도는 남아 있습니다. 경로는 명령 호출 시점의 좌표로 저장하며 상태를 복원해도 유지합니다. 크기를 바꾸면 경로와 저장된 클리핑 영역을 함께 초기화합니다.
