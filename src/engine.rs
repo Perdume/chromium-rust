@@ -86,6 +86,7 @@ impl Page {
         policy: crate::network::Policy,
     ) -> Self {
         let internal = net.is_none();
+        let net = net.map(|n| n.for_document(url));
         // Share between this document's layout and script bridge only.
         let mut fonts = fonts.clone();
         fonts.collection.make_shared();
@@ -165,6 +166,9 @@ impl Page {
     }
     pub fn poll_scripts(&mut self) -> bool {
         self.images.apply(&mut self.doc);
+        if self.doc.has_pending_critical_resources() {
+            self.doc.handle_messages();
+        }
         let mut changed = false;
         if self.module_pending() {
             changed = crate::script::resume_module(self);
@@ -197,10 +201,15 @@ impl Page {
                     title_changed = true;
                 }
             }
-            let batch = self
-                .queue
-                .drain_ready(!self.images.pending() && !self.doc.has_pending_critical_resources());
-            if !batch.is_empty() || parsed && self.worker.is_some() {
+            let batch = self.queue.drain_ready(
+                !self.images.pending(),
+                !self.doc.has_pending_critical_resources(),
+            );
+            if !batch.is_empty()
+                || parsed && self.worker.is_some()
+                || self.queue.sheets().is_some_and(|s| s.changed())
+                    && !self.doc.has_pending_critical_resources()
+            {
                 if parsed {
                     crate::script::parsed(self, batch, title_changed, order);
                 } else {

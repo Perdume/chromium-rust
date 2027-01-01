@@ -1,6 +1,6 @@
 [package]
 name = "chromium-rust"
-version = "0.55.0"
+version = "0.56.0"
 edition = "2024"
 description = "Standalone experimental Rust browser for Linux"
 
@@ -18,6 +18,7 @@ clap = { version="4", features=["derive"] }
 png = "0.18"
 parley={version="0.14",default-features=false,features=["std"]}
 style = {version="0.26.0", package="stylo"}
+cssparser = "0.38"
 rustls = {version="0.23", default-features=false, features=["std","tls12"]}
 rustls-rustcrypto = "0.1.0-pre.0"
 serde = {version="1", features=["derive"]}

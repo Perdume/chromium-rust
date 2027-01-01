@@ -1857,3 +1857,123 @@ document.fonts.onloadingdone=()=>{
     assert_eq!(title, "loaded,unloaded,unloaded", "{requests:?}");
     assert_eq!(requests, ["/index.html", "/used.woff2"]);
 }
+
+#[test]
+fn webfont_linked_css_redirect_and_parser_order() {
+    let (title, requests) = serve_raw("/page/index.html", |path, _, headers, _| {
+        match path{
+        "/page/index.html"=>("200 OK".into(),"text/html".into(),br#"<!doctype html>
+        <title>pending</title>
+        <style>@font-face{font-family:First;src:url(skip1.woff2) format(woff2)}</style>
+        <link rel="StyleSheet" href="/start.css">
+        <style>@font-face{font-family:Last;src:url(skip2.woff2) format(woff2)}</style>
+        <script>
+        const faces=Array.from(document.fonts);
+        const names=faces.map(f=>f.family).join(',');
+        document.title=names;
+        document.fonts.onloadingdone=()=>{
+          const ctx=new OffscreenCanvas(1,1).getContext("2d");
+          ctx.font="32px Square";
+          const width=ctx.measureText("AA").width;
+          document.querySelector('link').remove();
+          const rest=Array.from(document.fonts);
+          document.title=[names,faces[1].status,width,rest.length,rest[0]===faces[0],rest[1]===faces[2]].join(' ');
+        };
+        </script>
+        <body><div>AA</div>"#.to_vec()),
+        "/start.css"=>{
+            assert!(headers.iter().any(|h|h.eq_ignore_ascii_case("accept: text/css,*/*;q=0.1")),"{headers:?}");
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            ("302 Found\r\nLocation: /static/css/site.css".into(),"text/plain".into(),vec![])
+        }
+        "/static/css/site.css"=>("200 OK".into(),"Text/CSS; charset=UTF-8".into(),br#"
+            /* @font-face{font-family:Fake;src:url(skip.woff2)} */
+            @font-face{font-family:Square;src:url("../fonts/square.woff2") format("woff2")}
+            div{font:32px Square}
+        "#.to_vec()),
+        "/static/fonts/square.woff2"=>("200 OK".into(),"font/woff2".into(),include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec()),
+        _=>panic!("unexpected request {path}"),
+    }
+    });
+    assert_eq!(
+        title, "First,Square,Last loaded 64 2 true true",
+        "{requests:?}"
+    );
+    assert_eq!(
+        requests,
+        [
+            "/page/index.html",
+            "/start.css",
+            "/static/css/site.css",
+            "/static/fonts/square.woff2"
+        ]
+    );
+}
+
+#[test]
+fn webfont_linked_css_origin_and_mime() {
+    use std::net::TcpListener;
+    let main = TcpListener::bind("127.0.0.1:0").unwrap();
+    let start = main.local_addr().unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let external = other.local_addr().unwrap();
+    let rule = b"@font-face{font-family:Hidden;src:url(secret.woff2) format(woff2)}";
+    let (title, requests) = super::modules::serve_listeners(
+        "/index.html",
+        "127.0.0.1",
+        vec![main, other],
+        None,
+        move |path, _, _, _| {
+            match path{
+            "/index.html"=>("200 OK".into(),"text/html".into(),format!(r#"<!doctype html>
+              <link rel=stylesheet href="/wrong.css">
+              <link rel=stylesheet href="/out.css">
+              <link rel=stylesheet href="http://{external}/other.css">
+              <style media="print">@font-face{{font-family:Print;src:url(print.woff2) format(woff2)}}</style>
+              <script>document.title=String(document.fonts.size)</script>"#).into_bytes()),
+            "/wrong.css"=>("200 OK".into(),"text/plain".into(),rule.to_vec()),
+            "/out.css"=>(format!("302 Found\r\nLocation: http://{external}/middle.css"),"text/plain".into(),vec![]),
+            "/middle.css"=>(format!("302 Found\r\nLocation: http://{start}/back.css"),"text/plain".into(),vec![]),
+            "/back.css"|"/other.css"=>("200 OK".into(),"text/css".into(),rule.to_vec()),
+            _=>panic!("unexpected request {path}"),
+        }
+        },
+        |_, _| false,
+    );
+    assert_eq!(title, "0", "{requests:?}");
+    assert!(requests.iter().any(|p| p == "/back.css"), "{requests:?}");
+}
+
+#[test]
+fn webfont_linked_css_without_scripts() {
+    let (_, requests) = serve_raw("/index.html", |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+            <link rel="stylesheet" href="css/typography.css">
+            <div>AA</div>"#
+                .to_vec(),
+        ),
+        "/css/typography.css" => (
+            "200 OK".into(),
+            "text/css".into(),
+            br#"
+            @font-face{font-family:Square;src:url(used.woff2) format(woff2)}
+            @font-face{font-family:Other;src:url(unused.woff2) format(woff2)}
+            div{font:32px Square}
+        "#
+            .to_vec(),
+        ),
+        "/css/used.woff2" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(
+        requests,
+        ["/index.html", "/css/typography.css", "/css/used.woff2"]
+    );
+}

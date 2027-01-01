@@ -1,0 +1,39 @@
+/* Platform 52 is an original seven-segment font shared by the browser examples. */
+@font-face {
+  font-family: Finish;
+  src: url("../fonts/platform.woff2") format("woff2");
+  unicode-range: U+0030-003A;
+}
+*{box-sizing:border-box}
+body{background:#f4f2e9;color:#123e37;margin:0;font:16px sans-serif}
+main{max-width:900px;padding:28px 6vw;margin:auto}
+header,section,.row{display:flex;align-items:center}
+header{justify-content:space-between;margin-bottom:22px}
+header div{font-size:25px;font-weight:bold;letter-spacing:-1px}
+i{display:inline-block;width:7px;height:21px;transform:skew(-20deg);margin-right:3px;background:#ff6947}
+header b{font-size:13px;letter-spacing:1px}
+section{background:#113f37;color:#eaf6ec;border-radius:19px;overflow:hidden;position:relative;height:191px}
+.summary{padding-left:5vw}
+.summary strong{font-size:15px}
+time{font:24px/1.2 Finish,monospace;letter-spacing:1px}
+.summary time{display:block;color:#d7f773;font-size:80px;margin:5px 0;letter-spacing:3px}
+.track{position:absolute;right:-108px;top:-23px;width:63%;height:275px;transform:rotate(-23deg)}
+.track,.track div{border:3px solid #80b7a0;border-radius:200px;padding:13px}
+.track div{height:100%}
+.track div div div{border-color:#ff704c}
+.track div div div div{border-color:#80b7a0}
+article{padding:5px 0}
+.row{padding:12px 14px;border-bottom:1px solid #d2d7c9}
+.row>*{width:28%}
+.row>:first-child{width:16%}
+.row>:last-child{text-align:right}
+.row b{font: bold 16px monospace;color:#347560}
+.labels,footer{font-size:13px;color:#496960}
+.labels{padding-top:17px}
+footer{padding-top:12px}
+@media(max-width:580px){
+  main{padding:22px 5vw}header div{font-size:19px}header b{font-size:11px}
+  section{height:163px}.summary time{font-size:60px}
+  .track{right:-150px;width:74%}.track,.track div{padding:9px}
+  .row{font-size:14px;padding:12px 5px}time{font-size:21px}
+}

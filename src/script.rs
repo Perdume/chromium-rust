@@ -460,6 +460,9 @@ impl Worker {
             }
         }
         request["images"] = Value::Array(images);
+        if let Some(sheets) = page.queue.sheets().and_then(|s| s.take()) {
+            request["fontSheets"] = sheets;
+        }
         request["base"] = json!(page.queue.base(&page.doc).as_str());
         self.exchange(page, request)
     }

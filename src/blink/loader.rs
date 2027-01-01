@@ -203,6 +203,9 @@ impl Queue {
     pub fn script_url(&self, id: NodeId) -> Option<&Url> {
         self.script_urls.get(&id)
     }
+    pub(crate) fn sheets(&self) -> Option<&crate::network::Sheets> {
+        self.resources.as_ref()?.sheets.as_deref()
+    }
     pub fn can_advance(&self) -> bool {
         self.parser.is_some() && self.ordered.is_empty()
     }
@@ -387,12 +390,15 @@ impl Queue {
             self.ordered.push_back(pending)
         }
     }
-    pub fn drain_ready(&mut self, resources_ready: bool) -> Vec<Value> {
+    pub fn drain_ready(&mut self, images_ready: bool, styles_ready: bool) -> Vec<Value> {
         let mut batch = Vec::new();
-        while self
-            .ordered
-            .front_mut()
-            .is_some_and(|s| s.ready(&mut self.sources))
+        // HTMLParserScriptRunner checks IsScriptExecutionReady before
+        // running parser-blocking scripts. Async scripts stay independent.
+        while styles_ready
+            && self
+                .ordered
+                .front_mut()
+                .is_some_and(|s| s.ready(&mut self.sources))
         {
             match self.ordered.pop_front() {
                 Some(Script::Ready(id, code)) if !code.is_empty() => {
@@ -419,7 +425,8 @@ impl Queue {
         });
         if self.loading
             && self.parser.is_none()
-            && resources_ready
+            && images_ready
+            && styles_ready
             && self.asynchronous.is_empty()
             && self.ordered.is_empty()
         {
@@ -531,6 +538,21 @@ mod tests {
         }
     }
     #[test]
+    fn blocking_stylesheets_hold_classic_but_not_async_scripts() {
+        let id = NodeId::from_u64(7);
+        let mut q = Queue {
+            ordered: VecDeque::from([Script::Ready(id, "ordered".into())]),
+            asynchronous: vec![Script::Ready(id, "async".into())],
+            ..Queue::default()
+        };
+        assert_eq!(q.drain_ready(true, false), [json!({"at":7,"code":"async"})]);
+        assert!(q.drain_ready(true, false).is_empty());
+        assert_eq!(
+            q.drain_ready(false, true),
+            [json!({"at":7,"code":"ordered"})]
+        );
+    }
+    #[test]
     fn async_can_run_while_ordered_scripts_wait() {
         let (tx, rx) = mpsc::channel();
         let id = NodeId::from_u64(1);
@@ -540,7 +562,7 @@ mod tests {
             asynchronous: vec![Script::Ready(id, "async".into())],
             ..Queue::default()
         };
-        assert_eq!(q.drain_ready(true), [json!({"at":1,"code":"async"})]);
+        assert_eq!(q.drain_ready(true, true), [json!({"at":1,"code":"async"})]);
         tx.send(Some(LoadedScript {
             code: "first".into(),
             source: ScriptSource {
@@ -552,12 +574,12 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            q.drain_ready(true),
+            q.drain_ready(true, true),
             [
                 json!({"at":1,"code":"first","external":true,"moduleId":0,"moduleUrl":"https://a.test/s","muted":false}),
                 json!({"at":1,"code":"second"})
             ]
         );
-        assert!(q.drain_ready(true).is_empty());
+        assert!(q.drain_ready(true, true).is_empty());
     }
 }

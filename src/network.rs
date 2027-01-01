@@ -1,4 +1,6 @@
 mod cors;
+mod sheets;
+pub(crate) use sheets::Sheets;
 mod fetch;
 mod redirect;
 mod referrer;
@@ -68,13 +70,28 @@ impl Client {
         }
     }
     fn get(&self, url: &Url) -> Result<ureq::http::Response<ureq::Body>, String> {
+        self.get_render(url, false)
+    }
+    fn get_render(
+        &self,
+        url: &Url,
+        sheet: bool,
+    ) -> Result<ureq::http::Response<ureq::Body>, String> {
         if !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
             || url.password().is_some()
         {
             return Err("HTTP 또는 HTTPS 주소만 허용됩니다.".into());
         }
-        self.web.get(url.as_str()).call().map_err(|e| e.to_string())
+        let mut request = self.web.get(url.as_str());
+        if sheet {
+            request = request.header("accept", sheets::ACCEPT);
+        }
+        let response = request.call().map_err(|e| e.to_string())?;
+        if sheet {
+            sheets::check(&response)?;
+        }
+        Ok(response)
     }
     pub fn page(&self, url: &Url) -> Result<(String, String, Policy), String> {
         let mut response = self.get(url)?;
@@ -211,10 +228,10 @@ impl Client {
             std::thread::spawn(move || {
                 loop {
                     let job = rx.lock().unwrap().recv();
-                    let (request, handler, tracker, image) = match job {
+                    let (request, handler, tracker, image, sheets) = match job {
                         Err(_) => break,
-                        Ok(Job::Render(req, handler, tracker, image)) => {
-                            (req, handler, tracker, image)
+                        Ok(Job::Render(req, handler, tracker, image, sheets)) => {
+                            (req, handler, tracker, image, sheets)
                         }
                         Ok(Job::Script(url, kind, sender, tracker)) => {
                             let _ = sender.send(agent.read_script(&url, kind));
@@ -223,29 +240,48 @@ impl Client {
                         }
                     };
                     let uri = request.url.to_string();
-                    let result = agent.get(&request.url).and_then(|mut response| {
-                        let dest = response.get_uri().to_string();
-                        // The image provider must also check this request's
-                        // origin against the document before sharing bytes.
-                        if let Some(clean) = image {
-                            let origin = request.url.origin();
-                            let allowed = response.get_redirect_history().is_some_and(|h| {
-                                !h.is_empty()
-                                    && h.iter().all(|hop| {
-                                        Url::parse(&hop.to_string())
-                                            .is_ok_and(|u| u.origin() == origin)
-                                    })
-                            });
-                            clean.store(allowed, Ordering::Release);
-                        }
-                        response
-                            .body_mut()
-                            .with_config()
-                            .limit(5_000_000)
-                            .read_to_vec()
-                            .map(|bytes| (dest, bytes))
-                            .map_err(|e| e.to_string())
-                    });
+                    let result = agent
+                        .get_render(&request.url, sheets::is_sheet(&request))
+                        .and_then(|mut response| {
+                            let dest = response.get_uri().to_string();
+                            // The image provider must also check this request's
+                            // origin against the document before sharing bytes.
+                            let mut capture = None;
+                            if image.is_some() || sheets.is_some() {
+                                let origin = request.url.origin();
+                                let allowed = response.get_redirect_history().is_some_and(|h| {
+                                    !h.is_empty()
+                                        && h.iter().all(|hop| {
+                                            Url::parse(&hop.to_string())
+                                                .is_ok_and(|u| u.origin() == origin)
+                                        })
+                                });
+                                if let Some(clean) = image {
+                                    clean.store(allowed, Ordering::Release);
+                                }
+                                if allowed {
+                                    capture = sheets;
+                                }
+                            }
+                            let charset = response.body().charset().map(str::to_owned);
+                            response
+                                .body_mut()
+                                .with_config()
+                                .limit(5_000_000)
+                                .read_to_vec()
+                                .map(|bytes| {
+                                    if let Some(sheets) = capture {
+                                        sheets.store(
+                                            &request.url,
+                                            &dest,
+                                            &bytes,
+                                            charset.as_deref(),
+                                        );
+                                    }
+                                    (dest, bytes)
+                                })
+                                .map_err(|e| e.to_string())
+                        });
                     match result {
                         Ok((dest, bytes)) => handler.bytes(dest, bytes.into()),
                         Err(e) => handler.error(uri, e),
@@ -258,6 +294,7 @@ impl Client {
             tx,
             downloads,
             tracker: Arc::default(),
+            sheets: None,
         })
     }
 }
@@ -292,6 +329,7 @@ enum Job {
         Box<dyn NetHandler>,
         Arc<Tracker>,
         Option<Arc<AtomicBool>>,
+        Option<Arc<Sheets>>,
     ),
     Script(
         Url,
@@ -308,12 +346,19 @@ pub struct FetchHandle {
     _owner: Arc<()>,
 }
 
+#[derive(Clone)]
 pub struct Resources {
+    pub(crate) sheets: Option<Arc<Sheets>>,
     downloads: mpsc::SyncSender<Download>,
     tx: mpsc::SyncSender<Job>,
     pub tracker: Arc<Tracker>,
 }
 impl Resources {
+    pub(crate) fn for_document(&self, url: &str) -> Arc<Self> {
+        let mut resources = self.clone();
+        resources.sheets = Url::parse(url).ok().map(|url| Arc::new(Sheets::new(&url)));
+        Arc::new(resources)
+    }
     pub fn window_fetch(&self, input: Fetch, inflight: usize) -> Option<FetchHandle> {
         // ResourceFetcher::kKeepaliveInflightBytesQuota counts bytes across
         // pending requests for this document, including the encoded boundary.
@@ -364,15 +409,23 @@ impl Resources {
             self.tracker.revision.fetch_add(1, Ordering::SeqCst);
             return;
         }
+        let sheets = self
+            .sheets
+            .as_ref()
+            .filter(|s| sheets::is_sheet(&req) && s.accepts(&req.url))
+            .cloned();
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);
-        if let Err(error) = self
-            .tx
-            .try_send(Job::Render(req, handler, self.tracker.clone(), image))
-        {
+        if let Err(error) = self.tx.try_send(Job::Render(
+            req,
+            handler,
+            self.tracker.clone(),
+            image,
+            sheets,
+        )) {
             let job = match error {
                 mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j,
             };
-            if let Job::Render(request, handler, _, _) = job {
+            if let Job::Render(request, handler, _, _, _) = job {
                 handler.error(request.url.to_string(), "resource limit".into());
             }
             self.tracker.pending.fetch_sub(1, Ordering::SeqCst);

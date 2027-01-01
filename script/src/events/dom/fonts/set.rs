@@ -3,10 +3,18 @@
 use super::*;
 use crate::pair_iterable::PairIterable;
 
+#[derive(PartialEq)]
+struct Source {
+    node: JsObject,
+    base: Option<url::Url>,
+    text: JsString,
+}
+
 pub(super) struct Registry {
     pub doc: JsObject,
     set: JsObject,
-    sheets: Vec<(JsObject, JsString, Vec<JsObject>)>,
+    sheets: Vec<(Source, Vec<JsObject>)>,
+    external: std::collections::HashMap<String, (url::Url, JsString)>,
 }
 pub(super) fn registry(cx: &Context) -> &Registry {
     cx.get_data::<Registry>().unwrap()
@@ -56,6 +64,7 @@ pub(crate) fn install(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
         doc: doc.clone(),
         set,
         sheets: vec![],
+        external: Default::default(),
     });
     let getter = FunctionObjectBuilder::new(
         cx.realm(),
@@ -77,47 +86,96 @@ pub(crate) fn install(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
     )?;
     Ok(())
 }
+// Only the host supplies these entries. The CSS URL after redirects
+// resolves relative font sources, independently of the HTML base element.
+pub(super) fn external(sheets: &serde_json::Map<String, serde_json::Value>, cx: &mut Context) {
+    let reg = cx.host_defined_mut().get_mut::<Registry>().unwrap();
+    reg.external = sheets
+        .iter()
+        .filter_map(|(key, value)| {
+            let base = url::Url::parse(value[0].as_str()?).ok()?;
+            Some((key.clone(), (base, JsString::from(value[1].as_str()?))))
+        })
+        .collect();
+}
+
+fn stylesheet(
+    node: JsObject,
+    reg: &Registry,
+    base: Option<&url::Url>,
+    screen: blink_media::Media,
+) -> Option<Source> {
+    let link = get(&node, |n| match n.kind {
+        1 if n.name == "STYLE" => Some(false),
+        1 if n.name == "LINK" => Some(true),
+        _ => None,
+    })?;
+    if attr(&node, "disabled").is_some()
+        || attr(&node, "type").is_some_and(|v| {
+            !v.is_empty() && !v.to_std_string_lossy().eq_ignore_ascii_case("text/css")
+        })
+        || attr(&node, "media")
+            .is_some_and(|v| !v.is_empty() && !screen.matches(&v.to_std_string_lossy()))
+    {
+        return None;
+    }
+    if !link {
+        return Some(Source {
+            text: scripts::text(&node),
+            node,
+            base: base.cloned(),
+        });
+    }
+    let relation = attr(&node, "rel")?.to_std_string_lossy();
+    let has = |token: &str| {
+        relation
+            .split_ascii_whitespace()
+            .any(|v| v.eq_ignore_ascii_case(token))
+    };
+    if !has("stylesheet") || has("alternate") {
+        return None;
+    }
+    let href = attr(&node, "href")?.to_std_string_lossy();
+    let request = base?.join(&href).ok()?;
+    let (resolved, text) = reg.external.get(request.as_str())?;
+    Some(Source {
+        node,
+        text: text.clone(),
+        base: Some(resolved.clone()),
+    })
+}
+
 pub(super) fn refresh(cx: &mut Context) -> JsResult<JsObject> {
     let reg = registry(cx);
     let doc = reg.doc.clone();
     let set = reg.set.clone();
+    let base = url::Url::parse(&scripts::base_uri(&doc, cx)).ok();
+    let screen = crate::media::screen(cx);
     let styles: Vec<_> = descendants(&doc)
-        .filter(|o| {
-            get(o, |n| n.kind == 1 && n.name == "STYLE")
-                && attr(o, "type").is_none_or(|t| t.is_empty() || t == "text/css")
-                && attr(o, "media").is_none_or(|m| m.is_empty() || m == "all" || m == "screen")
-        })
-        .map(|o| {
-            let text = scripts::text(&o);
-            (o, text)
-        })
+        .filter_map(|o| stylesheet(o, reg, base.as_ref(), screen))
         .collect();
-    if styles.len() == reg.sheets.len()
-        && styles
-            .iter()
-            .zip(&reg.sheets)
-            .all(|((n, t), (o, s, _))| n == o && t == s)
+    if styles
+        .iter()
+        .eq(reg.sheets.iter().map(|(source, _)| source))
     {
         return Ok(set);
     }
-    let base = url::Url::parse(&scripts::base_uri(&doc, cx)).ok();
+    // FontFaceCache keeps existing faces and loading state for an
+    // unchanged rule when another sheet is inserted or removed.
     let mut sheets = vec![];
     let mut linked = vec![];
-    for (node, text) in styles {
-        let faces = if let Some((_, _, faces)) = registry(cx)
-            .sheets
-            .iter()
-            .find(|(o, s, _)| *o == node && *s == text)
-        {
-            faces.clone()
-        } else {
-            css::rules(&text.to_std_string_lossy(), base.as_ref())
-                .into_iter()
-                .map(|f| Face::from_data(f, cx))
-                .collect::<JsResult<Vec<_>>>()?
-        };
+    for source in styles {
+        let faces =
+            if let Some((_, faces)) = registry(cx).sheets.iter().find(|(old, _)| *old == source) {
+                faces.clone()
+            } else {
+                css::rules(&source.text.to_std_string_lossy(), source.base.as_ref())
+                    .into_iter()
+                    .map(|f| Face::from_data(f, cx))
+                    .collect::<JsResult<Vec<_>>>()?
+            };
         linked.extend(faces.iter().cloned());
-        sheets.push((node, text, faces));
+        sheets.push((source, faces));
     }
     cx.host_defined_mut().get_mut::<Registry>().unwrap().sheets = sheets;
     {

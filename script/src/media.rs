@@ -409,6 +409,10 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
     )
 }
 
+pub(crate) fn screen(cx: &Context) -> Media {
+    cx.get_data::<Matcher>().unwrap().screen()
+}
+
 pub fn update(cx: &mut Context, view: Media) {
     let matcher = Matcher::get(cx);
     if matcher.view == Some(view) {

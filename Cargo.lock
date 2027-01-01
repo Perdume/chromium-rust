@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.55.0"
+version = "0.56.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -436,6 +436,7 @@ dependencies = [
  "blitz-paint",
  "blitz-traits",
  "clap",
+ "cssparser",
  "encoding_rs",
  "html5ever",
  "parley",
