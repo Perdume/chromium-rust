@@ -486,7 +486,10 @@ mod tests {
                 };
                 map.entries.borrow_mut().insert(
                     (url(id), Kind::JavaScript),
-                    Record::parse(&src, url(id).as_str(), &map, &mut cx),
+                    (
+                        url(id).to_string(),
+                        Record::parse(&src, url(id).as_str(), &map, &mut cx),
+                    ),
                 );
             }
             for (root, expected) in v[8..].iter().copied().enumerate() {

@@ -1,7 +1,8 @@
 // Window.fetch IPC boundary. The document URL is owned by the browser.
 // Validate each redirect before opening a connection, including after a
 // same-origin first hop. Never use the navigation agent's cookie jar.
-use super::cors::{Cors, Mode, NoCors};
+use super::cors::{Chain, Cors, Mode, NoCors};
+use super::redirect::{MAX_REDIRECTS, location};
 use crate::blink::integrity;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
@@ -11,25 +12,19 @@ use url::Url;
 
 enum Filter {
     SameOrigin,
-    Cors { policy: Cors, active: bool },
+    Cors(Chain),
     NoCors(NoCors),
 }
 impl Filter {
     fn cors(&self) -> Option<&Cors> {
         match self {
-            Self::Cors {
-                policy,
-                active: true,
-            } => Some(policy),
+            Self::Cors(chain) if chain.active => Some(&chain.policy),
             _ => None,
         }
     }
 
     fn cors_request(document: &Url, target: &Url, credentials: &str) -> Option<Self> {
-        Some(Self::Cors {
-            policy: Cors::new(document, credentials)?,
-            active: document.origin() != target.origin(),
-        })
+        Chain::new(document, target, credentials).map(Self::Cors)
     }
 
     fn redirect(&mut self, current: &Url, location: &str, integrity: &str) -> Option<Url> {
@@ -39,15 +34,7 @@ impl Filter {
         let next = target(current, location, true)?;
         match self {
             Self::NoCors(state) => state.redirect(current, &next, integrity)?,
-            Self::Cors { active, policy } if current.origin() != next.origin() => {
-                // CorsURLLoader::{CheckTainted,SetCorsFlagIfNeeded}. Once the
-                // flag is set another origin change permanently taints the
-                // initiator, even if it returns to the document's origin.
-                if *active {
-                    policy.origin = String::from("null");
-                }
-                *active = true;
-            }
+            Self::Cors(chain) => chain.follow(current, &next),
             _ => (),
         }
         Some(next)
@@ -83,11 +70,17 @@ fn checked(origin: &Url, raw: &str) -> Option<Url> {
     target(origin, raw, false)
 }
 
-pub(super) fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
+fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
+    let mut url = resolve(origin, raw, allow_cross_origin)?;
+    url.set_fragment(None);
+    Some(url)
+}
+
+pub(super) fn resolve(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
     if raw.len() > 65536 {
         return None;
     }
-    let mut url = origin.join(raw).ok()?;
+    let url = origin.join(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || !matches!(origin.scheme(), "http" | "https")
         || (url.origin() != origin.origin()
@@ -98,7 +91,6 @@ pub(super) fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Optio
     {
         return None;
     }
-    url.set_fragment(None);
     Some(url)
 }
 
@@ -239,7 +231,7 @@ impl Fetch {
         sender: &SyncSender<Option<Value>>,
     ) -> Option<Value> {
         // URLRequest::kMaxRedirects
-        for hop in 0..=20 {
+        for hop in 0..=MAX_REDIRECTS {
             if owner.strong_count() == 0 {
                 return None;
             }
@@ -297,17 +289,12 @@ impl Fetch {
                 return None;
             }
             match &self.filter {
-                Filter::Cors {
-                    policy,
-                    active: true,
-                } => policy.check(response.headers())?,
+                Filter::Cors(chain) => chain.check(response.headers())?,
                 Filter::NoCors(state) => state.check(&self.url, response.headers())?,
                 _ => (),
             }
             let code = response.status();
-            if matches!(code.as_u16(), 301 | 302 | 303 | 307 | 308)
-                && let Some(location) = response.headers().get("location")
-            {
+            if let Some(location) = location(code.as_u16(), response.headers()).ok()? {
                 match self.redirect.as_str() {
                     "manual" if self.integrity.is_empty() => {
                         return Some(
@@ -317,8 +304,9 @@ impl Fetch {
                     "follow" => (),
                     _ => return None,
                 }
-                let location = location.to_str().ok()?;
-                let destination = self.filter.redirect(&self.url, location, &self.integrity)?;
+                let destination = self
+                    .filter
+                    .redirect(&self.url, &location, &self.integrity)?;
                 // Blink ResourceLoader strips credentials before the next
                 // preflight is built. Do not restore them on a return hop.
                 if destination.origin() != self.url.origin() {

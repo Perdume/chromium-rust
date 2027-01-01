@@ -1,4 +1,4 @@
-# Chromium Rust 0.39.0
+# Chromium Rust 0.40.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -101,6 +101,10 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.39.0부터 JavaScript와 JSON 모듈을 다른 출처에서도 가져올 수 있습니다. 예를 들어 `http://localhost:8000` 문서에서 `http://localhost:8001/app.js`를 가져올 때 서버가 문서 출처를 CORS로 허용해야 합니다. 이 검사는 모듈의 정적·동적 import에도 적용합니다. 허용 범위는 같은 호스트의 다른 포트, HTTP에서 HTTPS로의 전환, 루프백 주소 사이의 요청입니다.
 
 `<script type="module" crossorigin="use-credentials">`는 정확한 문서 출처와 `Access-Control-Allow-Credentials: true`를 요구합니다. 교차 출처 모듈에 쿠키는 아직 보내지 않습니다. 하위 모듈 요청의 `Referer`는 상위 모듈 URL과 정책에 따라 결정됩니다. 상위 응답에서 유효한 `Referrer-Policy`를 받으면 이후 하위 요청에 적용합니다.
+
+0.40.0부터 JavaScript와 JSON 모듈 요청에서 HTTP 리디렉션을 최대 20회 따라갑니다. 각 단계에서 목적지와 응답의 CORS 허용 여부를 검사합니다. 최종 응답이 MIME 유형과 무결성 검사를 통과해야 모듈을 실행합니다.
+
+예를 들어 `/start.js`가 `/v2/app.js`로 연결되면 그 안의 `import "./data.js"`는 `/v2/data.js`를 가져옵니다. `import.meta.url`과 `import.meta.resolve()`도 최종 주소를 사용합니다. 같은 문서에서 `/start.js`를 다시 가져오면 기존 모듈을 재사용합니다. `/v2/app.js`를 직접 가져오면 별개의 모듈로 처리합니다.
 
 ## 실행 패키지
 
@@ -212,7 +216,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `DOMException`의 이름과 메시지, 기존 오류 코드 및 상수와 `Error.isError()`를 지원합니다. 쿼리를 지울 때 일부 주소의 끝 공백 처리와 예외 스택에서 웹 표준 테스트의 기대값과 다른 결과가 있습니다. [검증 결과](upstream/README.md#검증)에서 Chromium과의 차이를 확인할 수 있습니다.
 
-문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 스크립트 요청은 리디렉션을 따라가지 않습니다. 외부 스크립트의 `integrity` 속성과 모듈의 import map에 지정한 SHA-256, SHA-384, SHA-512 해시를 디코딩 전에 확인합니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
+문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 일반 스크립트 요청은 리디렉션을 따라가지 않습니다. 외부 스크립트의 `integrity` 속성과 모듈의 import map에 지정한 SHA-256, SHA-384, SHA-512 해시를 디코딩 전에 확인합니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
 
 타이머 API는 `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`을 지원합니다. `queueMicrotask`와 Promise 작업은 타이머 콜백이 끝날 때마다 실행합니다. `performance.now()`는 문서의 JS 실행 환경을 만든 뒤 경과한 시간을 밀리초로 돌려줍니다. 실제 창의 시간 간격은 화면을 그리는 비용과 프로세스 통신에 따라 달라질 수 있습니다. 백그라운드 탭의 타이머 제한과 문자열 콜백의 콘텐츠 보안 정책 검사는 구현하지 않았습니다.
 

@@ -1,6 +1,7 @@
 mod cors;
 mod fetch;
 mod module;
+mod redirect;
 mod referrer;
 pub use module::{ModuleRequest, ModuleSource};
 pub struct LoadedScript {
@@ -45,7 +46,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.39 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.40 (Linux; Blitz)")
             .build();
         Self {
             web: config.into(),
@@ -97,9 +98,10 @@ impl Client {
         Ok((dest, source, policy))
     }
 
-    fn read_script(&self, url: &Url, kind: ScriptKind) -> Option<LoadedScript> {
-        let mut response = match &kind {
-            ScriptKind::Module { request, .. } => request.load(&self.web, url)?,
+    fn read_script(&self, url: &Url, mut kind: ScriptKind) -> Option<LoadedScript> {
+        let mut final_url = url.clone();
+        let mut response = match &mut kind {
+            ScriptKind::Module { request, .. } => request.load(&self.web, &mut final_url)?,
             ScriptKind::Classic { .. } => self
                 .web
                 .get(url.as_str())
@@ -155,7 +157,7 @@ impl Client {
         }
         if let ScriptKind::Module { request, .. } = kind {
             return Some(LoadedScript {
-                module: Some(request.source(url, response.headers())),
+                module: Some(request.source(&final_url, response.headers())),
                 code: String::from_utf8_lossy(
                     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
                 )

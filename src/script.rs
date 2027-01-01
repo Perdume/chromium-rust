@@ -114,6 +114,7 @@ pub fn resume_module(page: &mut Page) -> bool {
     if let Some(loaded) = reply {
         if let Some(module) = loaded.module {
             response["moduleId"] = json!(page.queue.modules.len());
+            response["moduleUrl"] = json!(module.url.as_str());
             page.queue.modules.push(module);
         }
         response["moduleResult"] = loaded.code.into();

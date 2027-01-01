@@ -305,7 +305,7 @@ fn shared_bindings_url_resolution_json_and_utf8() {
 }
 
 #[test]
-fn refused_modules_do_not_execute_or_follow_redirects() {
+fn refused_modules_do_not_execute_or_follow_disallowed_redirects() {
     let (title, requests) = serve("/index.html", |path| {
         match path{
         "/index.html"=>("200 OK","text/html",r#"<!doctype html>
@@ -320,7 +320,7 @@ fn refused_modules_do_not_execute_or_follow_redirects() {
         }
         </script>"#.into()),
         "/wrong.js"=>("200 OK","text/plain","log.push('unsafe')".into()),
-        "/redirect.js"=>("302 Found\r\nLocation: /blocked.js","application/javascript","".into()),
+        "/redirect.js"=>("302 Found\r\nLocation: https://example.invalid/blocked.js","application/javascript","".into()),
         "/missing.js"=>("404 Not Found","text/javascript","log.push('unsafe')".into()),
         "/json"=>("200 OK","application/json","log.push('unsafe')".into()),
         _=>panic!("unexpected request {path}"),

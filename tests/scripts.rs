@@ -160,6 +160,8 @@ mod file_api;
 mod frames;
 #[path = "scripts/module_cors.rs"]
 mod module_cors;
+#[path = "scripts/module_redirect.rs"]
+mod module_redirect;
 #[path = "scripts/modules.rs"]
 mod modules;
 #[path = "scripts/network_fetch.rs"]

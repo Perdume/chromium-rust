@@ -11,6 +11,36 @@ use std::collections::HashSet;
 use ureq::http::{HeaderMap, HeaderName, Request};
 use url::Url;
 
+// CorsURLLoader::{CheckTainted,SetCorsFlagIfNeeded}. Only the original
+// document origin can initiate a chain. A second change after the CORS
+// flag is set permanently taints the origin, including on a return hop.
+pub(super) struct Chain {
+    pub policy: Cors,
+    pub active: bool,
+}
+impl Chain {
+    pub fn new(document: &Url, target: &Url, mode: &str) -> Option<Self> {
+        Some(Self {
+            policy: Cors::new(document, mode)?,
+            active: document.origin() != target.origin(),
+        })
+    }
+    pub fn follow(&mut self, current: &Url, next: &Url) {
+        if current.origin() != next.origin() {
+            if self.active {
+                self.policy.origin = String::from("null");
+            }
+            self.active = true;
+        }
+    }
+    pub fn check(&self, headers: &HeaderMap) -> Option<()> {
+        if self.active {
+            self.policy.check(headers)?;
+        }
+        Some(())
+    }
+}
+
 pub(super) struct Cors {
     pub origin: String,
     include: bool,

@@ -18,6 +18,8 @@
 | --- | --- | --- |
 | Blink core/fetch/fetch_manager.cc, body_stream_buffer.cc, place_holder_bytes_consumer.{cc,h}, platform/loader/fetch/bytes_consumer.{cc,h}, data_pipe_bytes_consumer.{cc,h}, buffering_bytes_consumer.{cc,h} | src/network/fetch.rs, src/script.rs, script/src/fetch/request/loader.rs, script/src/blob/streams/network.rs | 헤더와 본문 전달 분리, 읽기와 BYOB 대기 처리, 남은 바이트 소비 후 종료, 전송 실패 및 취소 전파. Mojo와 같은 청크 크기 및 버퍼링 시점은 보장하지 않음 |
 | Blink core/fetch/body_stream_buffer.cc, form_data_bytes_consumer.cc, bytes_consumer_tee.cc, platform/loader/fetch/resource_fetcher.{cc,h} | script/src/blob/streams/body.rs, script/src/fetch/request/loader.rs, src/network.rs, src/script.rs | 메모리 기반 본문 읽기 및 독립 복제, 진행 중인 keepalive 요청의 64 KiB 한도. 스트림 전송과 문서 종료 후 전송은 미구현 |
+| net/http/{http_response_headers,http_stream_parser,http_util}.cc, http_status_code_list.h, base/strings/escape.cc | src/network/redirect.rs | Fetch와 모듈 요청에 공통으로 적용하는 상태 코드 판정, 값이 다른 중복 Location 거부, 비ASCII 바이트 이스케이프 |
+| Blink document_module_script_fetcher.cc, resource_response.cc, module_map.cc, module_import_meta.cc, net/url_request/redirect_info.cc, services/network/cors/cors_url_loader.cc | src/network/{module,cors}.rs, src/script.rs, script/src/modules.rs | 요청 URL과 모듈 유형별 캐시, 최종 URL을 기준으로 의존성 해석 및 오류 보고, URL 조각 상속, 단계별 CORS 검사와 출처 변경 |
 | net/url_request/redirect_info.cc, redirect_util.cc, url_request.h | src/network/fetch.rs | 메서드와 요청 본문 유지 여부, 본문 헤더 삭제, 리디렉션 최대 20회. 각 단계에서 출처와 포트 재검사 |
 | Blink core/frame/location.{cc,h,idl} | script/src/web_url.rs, script/src/main.rs | 문서 주소의 구성 요소와 문자열 변환. 읽기 전용이며 이동 및 재로드는 미구현 |
 | Blink core/fetch/global_fetch.{cc,h}, fetch_manager.{cc,h}, net/base/data_url.cc, port_util.cc | script/src/fetch/request/loader.rs, script/src/fetch/response.rs, src/script.rs, src/network/fetch.rs | Window.fetch의 요청 생성, 취소와 Promise 처리, 동일 출처 검사와 리디렉션, 제한 포트, 불변 헤더 및 본문 전달. data: 디코딩은 data-url 크레이트 사용 |
@@ -172,6 +174,7 @@ done
 ./upstream/compare-opaque.sh ../reference
 ./upstream/compare-preflight.sh ../reference
 ./upstream/compare-cors.sh ../reference
+./upstream/compare-location.sh ../reference
 ./upstream/compare-redirect.sh ../reference
 ./upstream/compare-ports.sh ../reference
 ./upstream/compare-request.sh ../reference
@@ -197,6 +200,7 @@ done
 - `compare-opaque.sh`는 Chromium의 CheckTainted, ShouldCheckCors, SetCorsFlagIfNeeded, CalculateResponseTainting을 추출합니다. 네 출처를 다섯 단계로 조합한 1,024개 경로에서 출처가 null로 바뀌는지와 응답 유형을 cors와 no-cors 모드별로 각각 5,120단계에 걸쳐 비교합니다. 출처는 서로 다른 정수로 표현합니다. HTTP(S) 요청을 검사하며 확장 프로그램 예외와 격리된 실행 영역은 제외합니다.
 - `compare-preflight.sh`는 Chromium에서 ParseAccessControlMaxAge 및 StringToInt64와 정수 파서 코드를 추출합니다. 초 단위 시간 형식과 ASCII 공백 판별 함수를 제공해 100,017개 입력의 유효 기간을 비교합니다. 헤더 누락, 음수, 공백, 부호, 64비트 정수의 경계와 범위 초과를 포함합니다.
 - `compare-cors.sh`는 고정한 Chromium의 CheckAccess를 추출해 HTTP(S) 요청의 허용 여부 360건을 비교합니다. 문서 출처 3종, 허용 출처 10종, 자격 증명 응답 값 6종과 자격 증명 모드 2종을 조합합니다. URL 유효성에 따른 거부 사유 구분과 네트워크 전체 동작은 이 비교에 포함하지 않습니다.
+- `compare-location.sh`는 Chromium의 IsRedirectResponseCode, IsRedirect, HeadersContainMultipleCopiesOfField, EscapeNonASCII와 Escape를 추출합니다. 상태 코드 100~599와 Location 7종의 조합에 비ASCII 바이트 128종을 더한 3,628건을 비교합니다. C++ 쪽에서는 파싱된 필드를 전달하고 문자열 조회와 16진수 출력을 제공합니다. HTTP 메시지 자체의 파싱과 URL의 유효성 검사는 이 비교에 포함되지 않습니다.
 - `compare-redirect.sh`는 Chromium의 ComputeMethodForRedirect를 추출해 메서드 10종과 HTTP 상태 코드 100~599의 조합 5,000건을 Rust와 비교합니다.
 - `compare-ports.sh`는 Chromium의 kRestrictedPorts 배열에서 만든 65,536개 포트의 기본 허용 여부를 Rust의 HTTP 요청 검사와 비교합니다. 기업별 정책과 실험 설정에 따른 예외는 적용하지 않습니다.
 - `compare-request.sh`는 Blink의 NormalizeMethod와 네트워크 계층의 IsForbiddenMethod, IsCorsSafelistedMethod, IsCorsUnsafeRequestHeaderByte를 추출합니다. HTTP 메서드 14종의 대소문자 조합 1,360개와 헤더 바이트 256개를 대조합니다.
@@ -238,6 +242,8 @@ done
 - `compare-form.sh`는 Blink FormDataEncoder의 원본 함수 4개를 추출해 유니코드 스칼라 값 1,112,064개를 각각 키와 값에 넣습니다. 256쌍씩 묶어서 구분자를 포함한 모든 출력 바이트를 대조하고 다시 파싱해 원래 목록과 비교합니다. 텍스트 폼의 개행 정규화와 multipart는 이 검사에 포함되지 않습니다.
 - `tests/scripts/events.rs`는 Web IDL의 DOMException WPT 6개에서 125개 항목을 Window 환경으로 검사합니다. 120개가 통과합니다. custom-bindings의 실패 1건은 원본 기대 파일과 일치하고 stack-accessor의 실패 4건은 원본 실패 6건의 일부입니다. Boa에 있는 `Error.prototype.stack` 접근자가 이 버전의 V8에는 없어서 속성 설명자 및 대입 결과를 검사하는 두 항목은 Rust에서만 통과합니다. 이 차이를 테스트에서 명시적으로 확인합니다.
 - 별도로 WPT url-statics-parse, url-statics-canparse, url-tojson, url-setters-stripping 원본 네 파일에서 277개 항목을 JS 실행 프로세스의 Window 환경에서 검사합니다. 추가 HTTP 테스트는 base 요소의 교체, JSON 모듈 매핑, 동적 스크립트의 해시와 이벤트, HTML의 명시적 integrity 속성이 맵보다 우선하는 경우를 확인합니다.
+- `tests/scripts/module_redirect.rs`는 import-meta의 원본 JS 3개를 Window의 외부 모듈로 실행하고 import-meta-resolve-importmap.html을 엽니다. url 3개, object 3개, resolve 7개와 import map 4개가 통과합니다. 원본 JS의 Worker 환경은 검증하지 않았습니다. 고정한 Chromium의 import-meta-url-expected.txt는 모듈의 URL 조각이 사라지는 1건을 실패로 기록합니다. Rust는 이 조각을 유지해 WPT의 표준 기대값을 충족합니다. 따라서 이 사례의 동작은 고정 버전과 다릅니다.
+- 추가 HTTP 검사는 301·302·303·307·308, 20회와 21회 경계, 상대 및 동적 import, JSON, 범위가 있는 import map, URL 조각 상속·교체·초기화, 모듈별 실행 횟수와 캐시된 구문 오류의 파일명을 다룹니다. 세 출처 사이의 리디렉션에서 응답별 CORS, 출처가 null로 바뀐 뒤 쿠키 격리, Referer 축소, 거부된 응답 뒤에 요청을 보내지 않는지 확인합니다. 모듈이 가져오는 새 의존성은 문서의 원래 출처를 사용합니다.
 - `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 41개 문서, 85개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
 - 0.16에서 실패한 `choice-of-error-1.html`과 `instantiation-error-3.html`부터 `instantiation-error-5.html`까지 4개 문서를 기본 검사로 옮겼습니다. 추가 회귀 검사는 경로가 다른 별칭으로 같은 변수를 공유하는 경우, 세미콜론 없이 끝나는 export 목록, 오류 파일과 메시지, 파일 요청 실패와 구문 오류가 함께 발생하는 경우, 동적 import 예외를 다시 던지는 경우를 다룹니다.
 - `compare-module-credentials.sh`는 Blink의 GetCrossOriginAttributeValue 및 ScriptLoader::ModuleScriptCredentialsMode를 추출합니다. `use-credentials`의 대소문자 조합 16,384개와 속성 누락, 빈 값, 공백 등 9개에서 Rust와 자격 증명 모드가 일치합니다. C++ 테스트의 문자열 연산은 ASCII만 다룹니다.
@@ -245,7 +251,7 @@ done
 - 별도로 `crossorigin.html`이 지정한 하위 문서 8개를 각각 최상위 문서로 열고 load 시점의 로그를 부모 문서 원본의 기대값과 대조합니다. 허용된 스크립트의 ReferenceError와 헤더 누락·불일치로 인한 로드 실패를 구별합니다. iframe 탐색과 부모 프레임의 testharness 실행은 검증하지 않았습니다.
 - 자체 통합 검사는 다른 포트의 JS·JSON 그래프, 자격 증명 모드 상속, 동적 삽입과 import, 탐색 쿠키 분리, 중복 응답 헤더와 무결성·MIME 불일치 차단을 확인합니다. 호스트는 검증한 응답에만 문서별 번호를 발급하고, 번호가 가리키는 상위 모듈에서 URL과 정책을 가져옵니다. 스크립트가 표시용 window.origin 값을 바꿔도 요청의 출처는 문서 URL에서 정합니다.
 - `compare-modules.sh`는 고정된 Blink에서 FindFirstParseError 함수를 추출합니다. 모듈 6개로 구성한 그래프 512개에 진입점 4개씩을 적용해 구문 오류가 없거나 두 오류 중 어느 것을 먼저 선택하는지 총 2,048건을 비교합니다. C++ 쪽에서는 URL을 정수로 나타내고 파일 요청은 모두 성공한 것으로 두며 오류 두 개를 미리 지정합니다. Rust 쪽은 import 문과 구문 오류가 있는 코드를 실제로 파싱합니다. 이 비교에는 V8의 모듈 연결 및 실행이 포함되지 않습니다.
-- 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 허용되지 않은 출처·리디렉션·잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
+- 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 허용되지 않은 출처로의 리디렉션과 잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
 - `tests/scripts/dom.rs`는 WPT dom/nodes의 HTML 37개와 공용 보조 스크립트 4개를 사용합니다. 564개 항목에서 삽입 오류의 우선순위, 같은 노드를 여러 번 전달할 때의 순서, 조각 이동과 비우기, 형제 탐색, 실시간 자식 목록, textContent, 템플릿, Range와 변경 기록 등을 확인합니다. 이 중 143개는 MutationObserver 계열 문서 12개에 포함됩니다. dom/events의 두 문서에서는 전파 중 노드가 이동하거나 삭제되는 경우를 검사합니다. 각 원본 파일의 해시는 SHA256SUMS에 있습니다.
@@ -291,11 +297,11 @@ MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽�
 
 Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기 이름을 얻기 위해 임시 스코프에서 한 번 더 파싱합니다. Rust에서 그래프를 검사한 뒤 Boa가 최종 연결과 실행을 담당합니다. 동일 모듈 안에서 오류가 여러 개일 때의 진단 순서, 모든 구문 오류 메시지 및 스택 추적의 일치는 검증하지 않았습니다.
 
-모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON 모듈은 Fetch와 같은 호스트 제한과 CORS 응답 검사를 적용하며 리디렉션을 거부합니다. 교차 출처 모듈에는 탐색 쿠키를 전달하지 않습니다. 일반 스크립트는 같은 출처로 제한합니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, 모든 호스트에 대한 CORS와 쿠키 처리, CSP, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic, module, importmap에 참을 반환합니다.
+모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON 모듈은 Fetch와 같은 호스트 제한과 CORS 응답 검사를 적용합니다. 모듈 하나의 요청에 리디렉션을 최대 20회 허용하며 전체 요청의 제한 시간은 14초입니다. 리디렉션은 문서별 모듈 요청 횟수에 따로 더하지 않습니다. 교차 출처 모듈에는 탐색 쿠키를 전달하지 않습니다. 일반 스크립트는 같은 출처로 제한하고 리디렉션을 거부합니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, 모든 호스트에 대한 CORS와 쿠키 처리, CSP, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic, module, importmap에 참을 반환합니다.
 
 import-maps에서 추가로 살펴본 `multiple-import-maps/already-resolved-dropped.html`은 기존 주소로 요청하지만 동적 가져오기가 너무 일찍 실행돼 기록 순서가 다릅니다. `resolution-consistency-in-module-tree*.html`에서 지연 응답 중 타이머로 맵을 등록하는 흐름은 구현하지 못했습니다. worker, iframe, 이미지 로드 이벤트, modulepreload에 의존하는 문서와 전체 dynamic-integrity 및 nonimport-integrity 문서는 통과 수에서 제외했습니다.
 
-import map의 integrity 항목은 요청할 모듈의 최종 URL에 적용합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. FormData를 HTML 폼에서 초기화하는 기능과 multipart 전송은 지원하지 않습니다. 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
+import map의 integrity 항목은 리디렉션 전 요청 URL로 찾고 최종 응답의 바이트를 검증합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. FormData를 HTML 폼에서 초기화하는 기능과 multipart 전송은 지원하지 않습니다. 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
 
 오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 모듈 그래프 검사에서 발견한 구문 오류와 이름 연결 오류는 해당 소스 파일을 보고합니다. 여러 줄에 코드가 걸치거나 의존 모듈 실행 중에 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
 

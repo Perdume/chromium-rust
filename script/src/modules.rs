@@ -77,7 +77,9 @@ pub struct Map {
     document: RefCell<Option<Url>>,
     imports: RefCell<import_map::ImportMaps>,
     dynamic: RefCell<VecDeque<Pending>>,
-    entries: RefCell<HashMap<(Url, Kind), Cached>>,
+    // ModuleMap is keyed by request URL, even when the script's base URL
+    // and the filename associated with a parse failure are redirected.
+    entries: RefCell<HashMap<(Url, Kind), (String, Cached)>>,
 }
 
 pub fn init(data: &Value, cx: &Context) {
@@ -107,12 +109,13 @@ pub fn base(cx: &Context) -> String {
         .clone()
 }
 
-fn request(
-    url: &Url,
-    kind: &str,
-    integrity: Option<&str>,
-    options: &Options,
-) -> JsResult<(String, Option<u64>)> {
+struct Loaded {
+    text: String,
+    id: Option<u64>,
+    url: Option<String>,
+}
+
+fn request(url: &Url, kind: &str, integrity: Option<&str>, options: &Options) -> JsResult<Loaded> {
     let message = json!({"fetchModule":{
         "url":url.as_str(),"kind":kind,"integrity":integrity,
         "parent":options.parent,"include":options.include,"policy":options.policy
@@ -126,7 +129,11 @@ fn request(
     io::stdin().read_line(&mut reply).map_err(|_| failure())?;
     let mut data: Value = serde_json::from_str(&reply).map_err(|_| failure())?;
     match data["moduleResult"].take() {
-        Value::String(code) => Ok((code, data["moduleId"].as_u64())),
+        Value::String(text) => Ok(Loaded {
+            text,
+            id: data["moduleId"].as_u64(),
+            url: data["moduleUrl"].as_str().map(str::to_owned),
+        }),
         _ => Err(failure()),
     }
 }
@@ -169,12 +176,11 @@ impl Map {
     ) -> Result<Rc<Record>, Fault> {
         self.check(&url, false).map_err(|_| Fault::Fetch)?;
         let key = (url, kind);
-        let at_url = |error| Fault::Script {
-            file: key.0.to_string(),
-            error,
-        };
-        if let Some(cached) = self.entries.borrow().get(&key) {
-            return cached.clone().map_err(at_url);
+        if let Some((file, cached)) = self.entries.borrow().get(&key) {
+            return cached.clone().map_err(|error| Fault::Script {
+                file: file.clone(),
+                error,
+            });
         }
         if self.entries.borrow().len() >= 32 {
             return Err(Fault::Fetch);
@@ -183,7 +189,7 @@ impl Map {
         // module record and are cached with its URL and expected type.
         let rules = self.imports.borrow();
         let integrity = integrity.or_else(|| rules.integrity(&key.0));
-        let (text, id) = request(
+        let Loaded { text, id, url } = request(
             &key.0,
             if kind == Kind::Json { "json" } else { "js" },
             integrity,
@@ -191,9 +197,10 @@ impl Map {
         )
         .map_err(|_| Fault::Fetch)?;
         let id = id.ok_or(Fault::Fetch)?;
+        let file = url.ok_or(Fault::Fetch)?;
         drop(rules);
         let parsed = match kind {
-            Kind::JavaScript => Record::parse(&text, key.0.as_str(), self, cx),
+            Kind::JavaScript => Record::parse(&text, &file, self, cx),
             Kind::Json => Module::parse_json(JsString::from(text), cx).map(Record::json),
         }
         .map_err(|err| match err.into_opaque(cx) {
@@ -213,8 +220,11 @@ impl Map {
                 },
             );
         }
-        let result = parsed.clone().map_err(at_url);
-        self.entries.borrow_mut().insert(key, parsed);
+        let result = parsed.clone().map_err(|error| Fault::Script {
+            file: file.clone(),
+            error,
+        });
+        self.entries.borrow_mut().insert(key, (file, parsed));
         result
     }
 }
@@ -304,7 +314,8 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
                 .map_err(|_| failure())
                 .and_then(|url| {
                     map.check(&url, true)?;
-                    request(&url, "classic", integrity.as_deref(), &Options::default()).map(|r| r.0)
+                    request(&url, "classic", integrity.as_deref(), &Options::default())
+                        .map(|r| r.text)
                 });
             let event = if let Ok(text) = code {
                 crate::events::dom::execute(&script.doc, Some(target), &text, &script.url, 1, cx);
@@ -408,9 +419,12 @@ pub fn start(
             .map_err(|_| Fault::Fetch)
             .and_then(|u| map.fetch(u, Kind::JavaScript, integrity, &options, cx)),
     };
-    let result = record
-        .and_then(|m| m.prepare(&map, cx))
-        .and_then(|m| evaluate(&m, cx).map_err(at_root));
+    let result = record.and_then(|m| m.prepare(&map, cx)).and_then(|m| {
+        evaluate(&m, cx).map_err(|error| Fault::Script {
+            file: m.path().and_then(Path::to_str).unwrap_or(url).into(),
+            error,
+        })
+    });
     let event = match result {
         Ok(()) => "load",
         Err(Fault::Fetch) => "error",
