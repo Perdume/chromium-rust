@@ -2,11 +2,18 @@
 // querySelectorAll NodeList instead owns a snapshot of the matched nodes.
 use super::*;
 use boa_engine::{JsSymbol, object::builtins::JsProxy, property::PropertyKey};
+use indexed::Indexed;
+use std::collections::HashSet;
 
 #[derive(Trace, Finalize, JsData)]
 enum Source {
     Children(JsObject, bool),
-    Tags(JsObject, String),
+    Tags {
+        root: JsObject,
+        original: JsString,
+        lower: JsString,
+    },
+    Namespace(JsObject, Option<JsString>, JsString),
     Classes(JsObject, Vec<JsString>, bool),
     Window(JsObject, JsString),
     Static(Vec<JsObject>),
@@ -18,11 +25,33 @@ impl Source {
                 .into_iter()
                 .filter(|n| !*elements || kind(n) == 1)
                 .collect(),
-            Self::Tags(o, q) => descendants(o)
-                .filter(|n| {
-                    kind(n) == 1
-                        && (q == "*"
-                            || get(n, |v| v.name.to_std_string_lossy().eq_ignore_ascii_case(q)))
+            Self::Tags {
+                root,
+                original,
+                lower,
+            } => descendants(root)
+                .filter(|node| {
+                    get(node, |n| {
+                        n.kind == 1
+                            && (original == "*"
+                                || &n.qualified_name()
+                                    == if n.html()
+                                        && !n.owner.as_ref().is_some_and(|doc| get(doc, |d| d.xml))
+                                    {
+                                        lower
+                                    } else {
+                                        original
+                                    })
+                    })
+                })
+                .collect(),
+            Self::Namespace(root, ns, local) => descendants(root)
+                .filter(|node| {
+                    get(node, |n| {
+                        n.kind == 1
+                            && (local == "*" || n.local_name() == *local)
+                            && (ns.as_ref().is_some_and(|s| s == "*") || *ns == n.namespace)
+                    })
                 })
                 .collect(),
             Self::Classes(_, names, _) if names.is_empty() => vec![],
@@ -39,81 +68,96 @@ impl Source {
             Self::Static(items) => items.clone(),
         }
     }
+    fn collection(&self) -> bool {
+        !matches!(self, Self::Static(_) | Self::Children(_, false))
+    }
+    fn len(&self) -> usize {
+        match self {
+            Self::Static(items) => items.len(),
+            Self::Children(o, false) => get(o, |n| n.children.len()),
+            _ => self.items().len(),
+        }
+    }
     fn wrap(self, cx: &mut Context) -> JsResult<JsObject> {
         let proto = &cx.get_data::<State>().unwrap().prototypes;
-        let proto = match self {
-            Self::Children(_, true) | Self::Tags(..) | Self::Classes(..) | Self::Window(..) => {
-                &proto.html_collection
-            }
-            _ => &proto.node_list,
+        let proto = if self.collection() {
+            &proto.html_collection
+        } else {
+            &proto.node_list
         }
         .clone();
         let target = ObjectInitializer::with_native_data_and_proto(self, proto, cx).build();
-        Ok(JsProxy::builder(target)
-            .get(|_, args, cx| {
-                let o = args[0].as_object().unwrap();
-                let key = args[1].to_property_key(cx)?;
-                if o.has_own_property(key.clone(),cx)? {
-                    return o.get(key,cx);
-                }
-                match key {
-                    PropertyKey::Index(i) => Ok(o
-                        .downcast_ref::<Source>()
-                        .unwrap()
-                        .items()
-                        .get(i.get() as usize)
-                        .cloned()
-                        .map(Into::into)
-                        .unwrap_or_else(JsValue::undefined)),
-                    PropertyKey::String(ref s) if s == "length" => {
-                        Ok(o.downcast_ref::<Source>().unwrap().items().len().into())
-                    }
-                    _ => o.get(key, cx),
-                }
-            })
-            .get_own_property_descriptor(|_, args, cx| {
-                let o = args[0].as_object().unwrap();
-                if let PropertyKey::Index(i) = args[1].to_property_key(cx)? {
-                    let item = o
-                        .downcast_ref::<Source>()
-                        .unwrap()
-                        .items()
-                        .get(i.get() as usize)
-                        .cloned();
-                    if let Some(value) = item {
-                        return Ok(ObjectInitializer::new(cx)
-                            .property(js_string!("value"), value, Attribute::all())
-                            .property(js_string!("writable"), false, Attribute::all())
-                            .property(js_string!("enumerable"), true, Attribute::all())
-                            .property(js_string!("configurable"), true, Attribute::all())
-                            .build()
-                            .into());
-                    }
-                }
-                boa_engine::builtins::object::OrdinaryObject::get_own_property_descriptor(&JsValue::undefined(),args,cx)
-            })
-            .own_keys(|_, args, cx| {
-                let o = args[0].as_object().unwrap();
-                let len = o.downcast_ref::<Source>().unwrap().items().len();
-                Ok(boa_engine::object::builtins::JsArray::from_iter(
-                    (0..len).map(|i| JsValue::from(JsString::from(i.to_string()))).chain(o.own_property_keys(cx)?.into_iter().filter(|key| !matches!(key,PropertyKey::Index(i) if (i.get() as usize)<len)).map(JsValue::from)),
-                    cx,
-                )
-                .into())
-            })
-            .has(|_, args, cx| {
-                let o = args[0].as_object().unwrap();
-                let key = args[1].to_property_key(cx)?;
-                match key {
-                    PropertyKey::Index(i) => Ok(((i.get() as usize)
-                        < o.downcast_ref::<Source>().unwrap().items().len())
-                    .into()),
-                    PropertyKey::String(ref s) if s == "length" => Ok(true.into()),
-                    _ => o.has_property(key, cx).map(Into::into),
-                }
-            })
-            .build(cx)?
-            .into())
+        indexed::wrap::<Self>(target, cx)
+    }
+}
+
+// Blink's UpdateIdNameCache keeps separate id and name lists. For a single
+// lookup, save just the first matching name and keep looking for an id.
+fn find_name(
+    entries: impl Iterator<Item = (Option<JsString>, Option<JsString>)>,
+    key: &JsString,
+) -> Option<usize> {
+    if key.is_empty() {
+        return None;
+    }
+    let mut fallback = None;
+    for (i, (id, name)) in entries.enumerate() {
+        if id.as_ref() == Some(key) {
+            return Some(i);
+        }
+        if fallback.is_none() && name.as_ref() == Some(key) {
+            fallback = Some(i);
+        }
+    }
+    fallback
+}
+
+fn supported(entries: impl Iterator<Item = (Option<JsString>, Option<JsString>)>) -> Vec<JsString> {
+    let mut seen = HashSet::new();
+    entries
+        .flat_map(|(id, name)| [id, name])
+        .flatten()
+        .filter(|s| !s.is_empty() && seen.insert(s.clone()))
+        .collect()
+}
+
+fn attributes(node: &JsObject) -> (Option<JsString>, Option<JsString>) {
+    (
+        attr(node, "id"),
+        if get(node, Node::html) {
+            attr(node, "name")
+        } else {
+            None
+        },
+    )
+}
+
+impl Indexed for Source {
+    fn index(target: &JsObject, i: usize) -> Option<JsValue> {
+        let source = target.downcast_ref::<Self>().unwrap();
+        let value = match &*source {
+            Self::Static(items) => items.get(i).cloned(),
+            Self::Children(o, false) => get(o, |n| n.children.get(i).cloned()),
+            _ => source.items().get(i).cloned(),
+        };
+        value.map(Into::into)
+    }
+    fn keys(target: &JsObject) -> (usize, Vec<JsString>) {
+        let source = target.downcast_ref::<Self>().unwrap();
+        if !source.collection() {
+            return (source.len(), vec![]);
+        }
+        let items = source.items();
+        (items.len(), supported(items.iter().map(attributes)))
+    }
+    fn named(target: &JsObject, key: &JsString) -> Option<JsObject> {
+        let source = target.downcast_ref::<Self>().unwrap();
+        if !source.collection() || key.is_empty() {
+            return None;
+        }
+        let items = source.items();
+        let i = find_name(items.iter().map(attributes), key)?;
+        Some(items[i].clone())
     }
 }
 pub(super) fn live(o: &JsObject, elements: bool, cx: &mut Context) -> JsResult<JsValue> {
@@ -134,55 +178,96 @@ pub(super) fn by_class(root: &JsObject, raw: JsString, cx: &mut Context) -> JsRe
         .map(Into::into)
 }
 pub(super) fn tags(o: &JsObject, q: String, cx: &mut Context) -> JsResult<JsValue> {
-    Ok(Source::Tags(o.clone(), q).wrap(cx)?.into())
+    Ok(Source::Tags {
+        root: o.clone(),
+        lower: JsString::from(q.to_ascii_lowercase()),
+        original: JsString::from(q),
+    }
+    .wrap(cx)?
+    .into())
 }
 pub(super) fn snapshot(items: Vec<JsObject>, cx: &mut Context) -> JsResult<JsValue> {
     Ok(Source::Static(items).wrap(cx)?.into())
 }
-fn item(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
-    let idx = required(args, 0)?.to_u32(cx)?;
-    let value = this.to_object(cx)?.get(idx, cx)?;
-    Ok(if value.is_undefined() {
-        JsValue::null()
+pub(super) fn by_namespace(
+    root: &JsObject,
+    args: &[JsValue],
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    required(args, 1)?;
+    let ns = if args[0].is_null_or_undefined() {
+        None
     } else {
-        value
-    })
+        Some(args[0].to_string(cx)?).filter(|s| !s.is_empty())
+    };
+    Source::Namespace(root.clone(), ns, args[1].to_string(cx)?)
+        .wrap(cx)
+        .map(Into::into)
 }
+
+fn receiver(this: &JsValue, collection: bool, cx: &mut Context) -> JsResult<JsObject> {
+    let target = indexed::target::<Source>(this, cx)?;
+    if target.downcast_ref::<Source>().unwrap().collection() != collection {
+        return Err(invalid("Incorrect list receiver"));
+    }
+    Ok(target)
+}
+
 fn named(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let target = receiver(this, true, cx)?;
     let key = required(args, 0)?.to_string(cx)?;
-    if key.is_empty() {
-        return Ok(JsValue::null());
-    }
-    let list = this.to_object(cx)?;
-    let len = list.get(js_string!("length"), cx)?.to_u32(cx)?;
-    for i in 0..len {
-        let child = node(&list.get(i, cx)?)?;
-        if ["id", "name"]
-            .iter()
-            .any(|k| attr(&child, k).as_ref() == Some(&key))
-        {
-            return Ok(child.into());
-        }
-    }
-    Ok(JsValue::null())
+    Ok(Source::named(&target, &key)
+        .map(Into::into)
+        .unwrap_or_else(JsValue::null))
 }
+
 pub(super) fn install(cx: &mut Context) -> JsResult<(JsObject, JsObject)> {
     let base = cx.intrinsics().constructors().object().prototype();
     let node_list = prototype("NodeList", 255, &base, cx)?;
     let html_collection = prototype("HTMLCollection", 255, &base, cx)?;
     let array = cx.intrinsics().constructors().array().prototype();
-    for proto in [&node_list, &html_collection] {
-        let f = FunctionObjectBuilder::new(cx.realm(), NativeFunction::from_fn_ptr(item))
-            .length(1)
-            .build();
-        proto.create_data_property_or_throw(js_string!("item"), f, cx)?;
-        proto.create_data_property_or_throw(
+    for (proto, collection) in [(&node_list, false), (&html_collection, true)] {
+        let len = FunctionObjectBuilder::new(
+            cx.realm(),
+            NativeFunction::from_copy_closure(move |this, _, cx| {
+                let target = receiver(this, collection, cx)?;
+                let len = target.downcast_ref::<Source>().unwrap().len();
+                Ok(len.into())
+            }),
+        )
+        .name(js_string!("get length"))
+        .build();
+        proto.define_property_or_throw(
+            js_string!("length"),
+            PropertyDescriptor::builder()
+                .get(len)
+                .configurable(true)
+                .enumerable(true),
+            cx,
+        )?;
+        let item = FunctionObjectBuilder::new(
+            cx.realm(),
+            NativeFunction::from_copy_closure(move |this, args, cx| {
+                let target = receiver(this, collection, cx)?;
+                let i = required(args, 0)?.to_u32(cx)? as usize;
+                Ok(Source::index(&target, i).unwrap_or_else(JsValue::null))
+            }),
+        )
+        .name(js_string!("item"))
+        .length(1)
+        .build();
+        proto.create_data_property_or_throw(js_string!("item"), item, cx)?;
+        proto.define_property_or_throw(
             JsSymbol::iterator(),
-            array.get(JsSymbol::iterator(), cx)?,
+            PropertyDescriptor::builder()
+                .value(array.get(JsSymbol::iterator(), cx)?)
+                .writable(true)
+                .configurable(true),
             cx,
         )?;
     }
     let f = FunctionObjectBuilder::new(cx.realm(), NativeFunction::from_fn_ptr(named))
+        .name(js_string!("namedItem"))
         .length(1)
         .build();
     html_collection.create_data_property_or_throw(js_string!("namedItem"), f, cx)?;
@@ -261,4 +346,45 @@ pub(super) fn window_names(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
         .build(cx)?;
     global.set_prototype(Some(names.into()));
     Ok(())
+}
+
+#[test]
+#[ignore = "requires upstream/compare-collections.sh"]
+fn blink_collections() {
+    let mut realm = crate::Realm::new(&serde_json::json!({"nodes":[],"virtualTime":true})).unwrap();
+    let nodes: [JsObject; 3] = std::array::from_fn(|_| element("p", None, &mut realm.cx));
+    let keys = ["", "a", "b", "c"].map(JsString::from);
+    let bytes = std::fs::read(std::env::var_os("BLINK_COLLECTION_VECTORS").unwrap()).unwrap();
+    let mut data = bytes.into_iter();
+    for mask in 0..32768usize {
+        let mut bits = mask;
+        for node in &nodes {
+            update(node, |n| {
+                n.namespace =
+                    (bits & 16 != 0).then_some(js_string!("http://www.w3.org/1999/xhtml"));
+                n.attrs = vec![
+                    ("id".into(), keys[bits & 3].clone()),
+                    ("name".into(), keys[(bits >> 2) & 3].clone()),
+                ];
+            });
+            bits >>= 5;
+        }
+        for key in &keys {
+            let found = find_name(nodes.iter().map(attributes), key);
+            assert_eq!(
+                found.map_or(0, |i| i as u8 + 1),
+                data.next().unwrap(),
+                "mask {mask}, key {key:?}"
+            );
+        }
+        for name in supported(nodes.iter().map(attributes)) {
+            assert_eq!(
+                name.to_std_string_lossy().as_bytes(),
+                &[data.next().unwrap()],
+                "mask {mask}"
+            );
+        }
+        assert_eq!(data.next(), Some(0), "mask {mask}");
+    }
+    assert!(data.next().is_none());
 }

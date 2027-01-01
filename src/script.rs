@@ -257,6 +257,10 @@ fn collect(
             attrs.insert(key.into(), json!(a.value));
         }
         let mut item = json!({"attrs":attrs,"tagName":tag.to_ascii_uppercase(),"style":{}});
+        if el.name.ns != html5ever::ns!(html) {
+            item["namespaceURI"] = json!(el.name.ns.to_string());
+            item["tagName"] = json!(tag);
+        }
         if let Some(fragment) = el.template_contents.and_then(|id| page.doc.get_node(id)) {
             let mut markup = String::new();
             for &child in &fragment.children {

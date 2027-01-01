@@ -43,6 +43,11 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
         if tag.is_empty() || (!old[i].is_null() && old[i]["tagName"] != tag) {
             return Err("unexpected tag".into());
         }
+        if row.get("namespaceURI").is_some_and(|ns| !ns.is_string())
+            || (!old[i].is_null() && row["namespaceURI"] != old[i]["namespaceURI"])
+        {
+            return Err("unexpected namespace".into());
+        }
         if !row["attrs"]
             .as_object()
             .is_some_and(|attrs| attrs.values().all(Value::is_string))
@@ -116,8 +121,16 @@ pub(super) fn apply(
     let mut dom = page.doc.mutate();
     let mut changed = false;
     for row in &rows[ids.len()..] {
-        let tag = row["tagName"].as_str().unwrap().to_ascii_lowercase();
-        ids.push(dom.create_element(QualName::new(None, ns!(html), tag.as_str().into()), vec![]));
+        let tag = row["tagName"].as_str().unwrap();
+        let name = if let Some(ns) = row["namespaceURI"].as_str() {
+            let (prefix, local) = tag
+                .split_once(':')
+                .map_or((None, tag), |(p, l)| (Some(p.into()), l));
+            QualName::new(prefix, ns.into(), local.into())
+        } else {
+            QualName::new(None, ns!(html), tag.to_ascii_lowercase().as_str().into())
+        };
+        ids.push(dom.create_element(name, vec![]));
     }
     let mirrored: HashSet<_> = ids.iter().copied().collect();
     let mut rebuild = Vec::new();
@@ -230,6 +243,22 @@ mod tests {
             assert!(canvas_frame(&bad, &mut budget).is_err());
         }
     }
+    #[test]
+    fn validates_namespace_identity_before_mutation() {
+        let html = json!({"tagName":"A","attrs":{},"children":[]});
+        let svg = json!({"tagName":"A","namespaceURI":"http://www.w3.org/2000/svg","attrs":{},"children":[]});
+        let initial = json!([html, svg]);
+        let rows = initial.as_array().unwrap();
+        assert!(validate(&initial, rows).is_ok());
+        assert!(validate(&json!([svg, html]), rows).is_err());
+        assert!(validate(&json!([html, html]), rows).is_err());
+        for bad in [json!(false), json!(42), json!(null), json!([])] {
+            let mut extra = svg.clone();
+            extra["namespaceURI"] = bad;
+            assert!(validate(&json!([]), &[extra]).is_err());
+        }
+    }
+
     #[test]
     fn rejects_cycles_and_bad_references_before_mutation() {
         let old = json!([]);

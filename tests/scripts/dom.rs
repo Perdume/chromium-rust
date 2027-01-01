@@ -190,3 +190,169 @@ fn class_document_mode_survives_parser_pauses() {
         assert_eq!(title, expected, "{prefix}");
     }
 }
+
+#[test]
+fn collection_wpt() {
+    run_wpt(
+        "dom-collections",
+        &[
+            ("HTMLCollection-delete.html", 4),
+            ("HTMLCollection-empty-name.html", 7),
+            ("HTMLCollection-iterator.html", 6),
+            ("HTMLCollection-live-item-removal.html", 2),
+            ("HTMLCollection-live-mutations.window.js", 5),
+            ("HTMLCollection-own-props.html", 8),
+            ("HTMLCollection-supported-property-indices.html", 7),
+            ("HTMLCollection-supported-property-names.html", 6),
+        ],
+        &[],
+        45,
+    );
+    run_wpt(
+        "dom-live-lists",
+        &[
+            ("NodeList-Iterable.html", 8),
+            ("NodeList-live-mutations.window.js", 4),
+            ("live-collections-batched-mutations.window.js", 2),
+        ],
+        &[],
+        14,
+    );
+    run_wpt(
+        "dom-tags",
+        &[
+            ("Document-getElementsByTagName.html", 18),
+            ("Document-getElementsByTagNameNS.html", 14),
+            ("Element-getElementsByTagName.html", 19),
+            ("Element-getElementsByTagNameNS.html", 16),
+        ],
+        &[
+            "Document-Element-getElementsByTagName.js",
+            "Document-Element-getElementsByTagNameNS.js",
+        ],
+        67,
+    );
+}
+
+#[test]
+fn collection_prototype_chromium_baseline() {
+    // One of the two assertions differs from WPT in the pinned Chromium.
+    // Require the complete original failure message and a successful harness.
+    use super::events::{HARNESS, REPORT, check_result_baseline};
+    let (title, _) = super::modules::serve_raw(
+        "/HTMLCollection-as-prototype.html",
+        |path, _, _, _| {
+            let (mime, data) = match path {
+                "/resources/testharness.js" => ("text/javascript", HARNESS),
+                "/resources/testharnessreport.js" => ("text/javascript", REPORT),
+                "/HTMLCollection-as-prototype.html" => (
+                    "text/html",
+                    include_str!(
+                        "../../script/tests/upstream/dom-collection-baseline/HTMLCollection-as-prototype.html"
+                    ),
+                ),
+                _ => panic!("unexpected request {path}"),
+            };
+            ("200 OK".into(), mime.into(), data.as_bytes().to_vec())
+        },
+    );
+    check_result_baseline(
+        &serde_json::from_str(&title).unwrap(),
+        2,
+        include_str!(
+            "../../script/tests/upstream/dom-collection-baseline/HTMLCollection-as-prototype-expected.txt"
+        ),
+    );
+}
+
+#[test]
+fn collection_name_precedence_and_namespaces() {
+    let result = super::file_api::run(vec![r#"
+    test(()=>{
+        const root=document.createElement("div");
+        root.innerHTML='<span name="slot"></span><span id="slot"></span><span id="slot"></span><span id="item"></span>';
+        const list=root.children;
+        assert_equals(list.slot,list[1]);
+        assert_equals(list.namedItem("slot"),list[1]);
+        assert_equals(list.item,HTMLCollection.prototype.item);
+        assert_equals(list.namedItem("item"),list[3]);
+        assert_array_equals(Object.keys(list),["0","1","2","3"]);
+        list[1].remove();
+        assert_equals(list.slot,list[1]);
+        list[1].id="new";
+        assert_equals(list.slot,list[0]);
+        list[0].removeAttribute("name");
+        assert_false("slot" in list);
+        assert_equals(list.new,list[1]);
+        assert_equals(list.namedItem({toString(){list[1].remove();return "new"}}),null);
+    },"All IDs precede names, with a live first match in each group");
+    test(()=>{
+        const list=document.createElement("p").childNodes;
+        assert_throws_js(TypeError,()=>HTMLCollection.prototype.item.call(list,0));
+        assert_throws_js(TypeError,()=>NodeList.prototype.item.call(document.body.children,0));
+        assert_throws_js(TypeError,()=>HTMLCollection.prototype.namedItem.call({},"foo"));
+        assert_false(Reflect.preventExtensions(list));
+        const parent=document.createElement("div");
+        parent.innerHTML="<i></i><b></b>";
+        const fixed=parent.querySelectorAll("*"), second=parent.lastElementChild;
+        Object.defineProperty(fixed,"length",{get(){return 1}});
+        assert_equals(fixed.item(1),second);
+        assert_array_equals([...fixed],[parent.firstElementChild]);
+        parent.textContent="";
+        assert_equals(fixed[1],second);
+        assert_equals(parent.children.length,0);
+    },"List methods check their receivers and use the actual collection for item()");
+    test(()=>{
+        const d=new DOMParser().parseFromString('<r xmlns:a="urn:s"><a:Entry id="one" name="two"/><Entry/></r>',"application/xml");
+        const items=d.getElementsByTagNameNS("urn:s","Entry");
+        assert_equals(items.length,1);
+        assert_equals(items[0].prefix,"a");
+        assert_equals(items[0].localName,"Entry");
+        assert_equals(d.getElementsByTagName("a:Entry")[0],items.one);
+        assert_equals(d.getElementsByTagName("a:entry").length,0);
+        assert_equals(d.getElementsByTagNameNS(null,"Entry").length,1);
+        assert_equals(items.namedItem("two"),null);
+        const copy=items[0].cloneNode(true);
+        d.documentElement.appendChild(copy);
+        assert_equals(items[1],copy);
+    },"XML namespace aliases and qualified names survive clone and insertion");
+    test(()=>{
+        const el=document.createElement("span");
+        el.id="id한";el.className="café";
+        document.body.append(el);
+        assert_equals(document.getElementById("id"),null);
+        assert_equals(document.getElementById("id한"),el);
+        assert_equals(document.querySelector(".café"),el);
+        assert_equals(document.querySelector(".cafÃ©"),null);
+    },"DOM lookup compares complete strings across encodings");
+    "#.to_owned()]);
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":4,"failures":[]})
+    );
+}
+
+#[test]
+fn collection_svg_parser_and_fragment() {
+    let (title, _) = super::modules::serve_raw("/index.html", |_, _, _, _| {
+        let html = r#"<!doctype html><title>pending</title><body>
+          <svg id="icon"><linearGradient id="first" name="ignored"></linearGradient></svg>
+          <script>
+          const svg=document.getElementById("icon"), ns="http://www.w3.org/2000/svg";
+          const list=document.getElementsByTagNameNS(ns,"linearGradient");
+          const log=[list.length,svg.namespaceURI===ns,list.first===svg.firstElementChild,
+            list.ignored===undefined,document.getElementsByTagName("lineargradient").length];
+          svg.innerHTML='<linearGradient id="second"></linearGradient>';
+          log.push(list.length,list.first===undefined,list.second===svg.firstElementChild);
+          </script>
+          <svg><linearGradient id="third"/></svg><script>
+          document.title=[...log,list.length,list.third===list[1]].join(" ");
+          </script>"#;
+        (
+            "200 OK".into(),
+            "text/html".into(),
+            html.as_bytes().to_vec(),
+        )
+    });
+    assert_eq!(title, "1 true true true 0 1 true true 2 true");
+}

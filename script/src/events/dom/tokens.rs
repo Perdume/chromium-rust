@@ -1,10 +1,6 @@
 // Blink DOMTokenList and SpaceSplitString. See upstream/NOTICES and LGPL-2.1.
 use super::*;
-use boa_engine::{
-    JsSymbol,
-    object::builtins::{JsArray, JsProxy, JsWeakMap},
-    property::PropertyKey,
-};
+use boa_engine::JsSymbol;
 use std::collections::HashSet;
 
 fn space(c: u16) -> bool {
@@ -68,23 +64,8 @@ fn items<T>(target: &JsObject, read: impl FnOnce(&[JsString]) -> T) -> T {
     read(&list.words)
 }
 
-struct Bindings {
-    targets: JsWeakMap,
-    get: JsObject,
-    set: JsObject,
-    define: JsObject,
-    delete: JsObject,
-}
-
 fn target(v: &JsValue, cx: &mut Context) -> JsResult<JsObject> {
-    let key = v
-        .as_object()
-        .ok_or_else(|| invalid("Expected DOMTokenList"))?;
-    let targets = cx.get_data::<Bindings>().unwrap().targets.clone();
-    targets
-        .get(&key, cx)?
-        .as_object()
-        .ok_or_else(|| invalid("Expected DOMTokenList"))
+    indexed::target::<Tokens>(v, cx)
 }
 
 fn element_of(v: &JsValue, cx: &mut Context) -> JsResult<JsObject> {
@@ -260,17 +241,15 @@ impl Class for Tokens {
     }
 }
 
-fn indexed(args: &[JsValue], cx: &mut Context) -> JsResult<Option<JsString>> {
-    let PropertyKey::Index(i) = args[1].to_property_key(cx)? else {
-        return Ok(None);
-    };
-    Ok(items(&args[0].as_object().unwrap(), |v| {
-        v.get(i.get() as usize).cloned()
-    }))
+impl indexed::Indexed for Tokens {
+    fn index(target: &JsObject, i: usize) -> Option<JsValue> {
+        items(target, |v| v.get(i).cloned().map(Into::into))
+    }
+    fn keys(target: &JsObject) -> (usize, Vec<JsString>) {
+        (items(target, |v| v.len()), vec![])
+    }
 }
 
-// Web IDL indexed properties are read-only even when their index is
-// currently absent. Other keys follow ordinary receiver semantics.
 pub(super) fn classes(o: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
     if let Some(list) = get(o, |n| n.classes.clone()) {
         return Ok(list.into());
@@ -283,74 +262,7 @@ pub(super) fn classes(o: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
         },
         cx,
     )?;
-    let list: JsObject = JsProxy::builder(target.clone())
-        .get(|_, args, cx| {
-            if let Some(word) = indexed(args, cx)? {
-                return Ok(word.into());
-            }
-            let f = cx.get_data::<Bindings>().unwrap().get.clone();
-            f.call(&JsValue::undefined(), args, cx)
-        })
-        .has(|_, args, cx| {
-            if indexed(args, cx)?.is_some() {
-                return Ok(true.into());
-            }
-            args[0]
-                .as_object()
-                .unwrap()
-                .has_property(args[1].to_property_key(cx)?, cx)
-                .map(Into::into)
-        })
-        .get_own_property_descriptor(|_, args, cx| {
-            if let Some(word) = indexed(args, cx)? {
-                return Ok(ObjectInitializer::new(cx)
-                    .property(js_string!("value"), word, Attribute::all())
-                    .property(js_string!("writable"), false, Attribute::all())
-                    .property(js_string!("configurable"), true, Attribute::all())
-                    .property(js_string!("enumerable"), true, Attribute::all())
-                    .build()
-                    .into());
-            }
-            boa_engine::builtins::object::OrdinaryObject::get_own_property_descriptor(
-                &JsValue::undefined(),
-                args,
-                cx,
-            )
-        })
-        .set(|_, args, cx| {
-            if matches!(args[1].to_property_key(cx)?, PropertyKey::Index(_)) {
-                return Ok(false.into());
-            }
-            let f = cx.get_data::<Bindings>().unwrap().set.clone();
-            f.call(&JsValue::undefined(), args, cx)
-        })
-        .define_property(|_, args, cx| {
-            if matches!(args[1].to_property_key(cx)?, PropertyKey::Index(_)) {
-                return Ok(false.into());
-            }
-            let f = cx.get_data::<Bindings>().unwrap().define.clone();
-            f.call(&JsValue::undefined(), args, cx)
-        })
-        .delete_property(|_, args, cx| {
-            if indexed(args, cx)?.is_some() {
-                return Ok(false.into());
-            }
-            let f = cx.get_data::<Bindings>().unwrap().delete.clone();
-            f.call(&JsValue::undefined(), args, cx)
-        })
-        .prevent_extensions(|_, _, _| Ok(false.into()))
-        .own_keys(|_, args, cx| {
-            let target = args[0].as_object().unwrap();
-            let len = items(&target, |v| v.len());
-            let keys = (0..len)
-                .map(|i| JsValue::from(JsString::from(i.to_string())))
-                .chain(target.own_property_keys(cx)?.into_iter().map(JsValue::from));
-            Ok(JsArray::from_iter(keys, cx).into())
-        })
-        .build(cx)?
-        .into();
-    let targets = cx.get_data::<Bindings>().unwrap().targets.clone();
-    targets.set(&list, target.into(), cx)?;
+    let list = indexed::wrap::<Tokens>(target, cx)?;
     update(o, |n| n.classes = Some(list.clone()));
     Ok(list.into())
 }
@@ -378,22 +290,6 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
             .configurable(true),
         cx,
     )?;
-    let reflect = cx
-        .global_object()
-        .get(js_string!("Reflect"), cx)?
-        .as_object()
-        .unwrap();
-    let mut method = |key: &str| -> JsResult<JsObject> {
-        Ok(reflect.get(JsString::from(key), cx)?.as_callable().unwrap())
-    };
-    let bindings = Bindings {
-        get: method("get")?,
-        set: method("set")?,
-        define: method("defineProperty")?,
-        delete: method("deleteProperty")?,
-        targets: JsWeakMap::new(cx),
-    };
-    cx.insert_data(bindings);
     Ok(())
 }
 

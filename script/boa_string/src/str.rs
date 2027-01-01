@@ -430,8 +430,9 @@ impl PartialEq<str> for JsStr<'_> {
     #[inline]
     fn eq(&self, other: &str) -> bool {
         match self.variant() {
-            JsStrVariant::Latin1(v) => v == other.as_bytes(),
-            JsStrVariant::Utf16(v) => other.encode_utf16().zip(v).all(|(a, b)| a == *b),
+            JsStrVariant::Latin1(v) if other.is_ascii() => v == other.as_bytes(),
+            // Compare the complete sequences, including unequal lengths.
+            _ => self.iter().eq(other.encode_utf16()),
         }
     }
 }

@@ -6,7 +6,12 @@ use std::collections::HashMap;
 pub fn elements(data: &Value, cx: &mut Context) -> JsResult<Vec<JsObject>> {
     let mut nodes = Vec::new();
     for value in data["nodes"].as_array().into_iter().flatten() {
-        let obj = element(value["tagName"].as_str().unwrap_or("div"), None, cx);
+        let tag = value["tagName"].as_str().unwrap_or("div");
+        let obj = if let Some(ns) = value["namespaceURI"].as_str() {
+            element_ns(ns, tag, None, cx)
+        } else {
+            element(tag, None, cx)
+        };
         for (k, v) in value["attrs"].as_object().into_iter().flatten() {
             if let Some(s) = v.as_str() {
                 set_attr(&obj, k.clone(), Some(JsString::from(s)))
@@ -23,7 +28,8 @@ pub fn elements(data: &Value, cx: &mut Context) -> JsResult<Vec<JsObject>> {
                         )
                     }
                 }
-                "template" | "tagName" | "children" | "textContent" | "innerText" | "attrs" => (),
+                "namespaceURI" | "template" | "tagName" | "children" | "textContent"
+                | "innerText" | "attrs" => (),
                 _ => {
                     obj.create_data_property_or_throw(
                         JsString::from(k.as_str()),
@@ -305,6 +311,13 @@ pub fn snapshot(
             }));
         }
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
+        if !get(o, Node::html) {
+            row["namespaceURI"] = json!(get(o, |n| n
+                .namespace
+                .clone()
+                .unwrap_or_default()
+                .to_std_string_lossy()));
+        }
         if !layout_only
             && (tag == "CANVAS" || tag == "IMG")
             && get(o, Node::html)

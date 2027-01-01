@@ -96,3 +96,13 @@ The browser retains at most 1000 weak reports per realm.
 
 Run the worker's rejections:: tests to check collection and bounds, and
 `cargo test --locked --test scripts rejections::` for the Window integration.
+
+## DOM string comparison
+
+The companion boa_string 0.22.0 source in ../boa_string compares JsStr
+and Rust str using complete UTF-16 code unit sequences. The ASCII fast
+path still compares bytes for Latin-1 strings. This prevents prefix matches
+when a DOM id contains a non-Latin-1 suffix and prevents Latin-1 tag names
+from being compared to UTF-8 bytes. The worker test
+`dom_string_comparisons_use_complete_code_units` covers the full Latin-1
+range, unequal lengths, surrogate code units and a supplementary character.

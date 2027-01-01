@@ -7,6 +7,7 @@ mod tokens;
 use std::collections::BTreeMap;
 mod edit;
 pub(crate) mod fonts;
+mod indexed;
 mod lists;
 mod mutations;
 mod parser;
@@ -24,6 +25,8 @@ pub(in crate::events) struct Node {
     kind: u8,
     name: JsString,
     namespace: Option<JsString>,
+    qualified: Option<JsString>,
+    xml: bool,
     text: JsString,
     attrs: Vec<(String, JsString)>,
     children: Vec<JsObject>,
@@ -45,6 +48,21 @@ pub(in crate::events) struct Node {
 }
 
 impl Node {
+    fn qualified_name(&self) -> JsString {
+        self.qualified
+            .clone()
+            .unwrap_or_else(|| JsString::from(self.name.to_std_string_lossy().to_ascii_lowercase()))
+    }
+    fn local_name(&self) -> JsString {
+        let name = self.qualified_name();
+        if self.qualified.is_some()
+            && let Some(i) = name.iter().position(|c| c == 58)
+        {
+            return name.slice(i + 1, name.len());
+        }
+        name
+    }
+
     fn html(&self) -> bool {
         self.namespace
             .as_ref()
@@ -164,6 +182,8 @@ fn target(
         dom: Some(Node {
             kind,
             name: JsString::from(name),
+            qualified: None,
+            xml: false,
             namespace: (kind == 1).then_some(js_string!("http://www.w3.org/1999/xhtml")),
             text,
             attrs: vec![],
@@ -243,6 +263,31 @@ fn chars(kind: u8, text: JsString, owner: Option<JsObject>, cx: &mut Context) ->
 pub(super) fn element(tag: &str, owner: Option<JsObject>, cx: &mut Context) -> JsObject {
     make(1, &tag.to_ascii_uppercase(), JsString::default(), owner, cx)
 }
+// Keep the case-sensitive qualified name apart from the HTML tagName.
+fn element_ns(ns: &str, tag: &str, owner: Option<JsObject>, cx: &mut Context) -> JsObject {
+    let html = ns == "http://www.w3.org/1999/xhtml";
+    let xml = owner.as_ref().is_some_and(|doc| get(doc, |n| n.xml));
+    let obj = if html && !xml {
+        element(tag, owner, cx)
+    } else {
+        make(1, tag, JsString::default(), owner, cx)
+    };
+    if !html {
+        obj.set_prototype(Some(
+            cx.get_data::<State>().unwrap().prototypes.element.clone(),
+        ));
+    }
+    update(&obj, |n| {
+        n.qualified = Some(JsString::from(tag));
+        n.namespace = (!ns.is_empty()).then(|| JsString::from(ns));
+        if !html {
+            n.image = (ns == "http://www.w3.org/2000/svg"
+                && tag.rsplit(':').next() == Some("image"))
+            .then(Box::default);
+        }
+    });
+    obj
+}
 fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
     let (name, text, attrs) = get(o, |n| {
         (
@@ -261,6 +306,7 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
     update(&new, |n| {
         n.started = get(o, |old| old.started);
         n.namespace = get(o, |old| old.namespace.clone());
+        n.qualified = get(o, |old| old.qualified.clone());
         n.image = get(o, |old| old.image.is_some()).then(Box::default);
         n.attrs = attrs;
         n.namespaced = ns
@@ -355,16 +401,14 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "namespaceURI" => get(o, |n| n.namespace.clone())
             .map(Into::into)
             .unwrap_or_else(JsValue::null),
-        "localName" => get(o, |n| {
-            let tag = n.name.to_std_string_lossy();
-            let local = tag.rsplit(':').next().unwrap();
-            if n.html() {
-                JsString::from(tag.to_ascii_lowercase())
-            } else {
-                JsString::from(local)
-            }
+        "localName" => get(o, Node::local_name).into(),
+        "prefix" => get(o, |n| {
+            n.qualified
+                .as_ref()
+                .and_then(|name| name.iter().position(|c| c == 58).map(|i| name.slice(0, i)))
         })
-        .into(),
+        .map(Into::into)
+        .unwrap_or_else(JsValue::null),
         "length" => get(o, |n| n.text.len()).into(),
         "nodeType" => i32::from(k).into(),
         "isConnected" => (kind(&root(o)) == 9).into(),
@@ -702,20 +746,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             {
                 return Err(event::exception("NamespaceError", cx)?);
             }
-            if ns == "http://www.w3.org/1999/xhtml" {
-                return Ok(element(&tag, owner(o), cx).into());
-            }
-            let obj = make(1, &tag, JsString::default(), owner(o), cx);
-            // Foreign elements never inherit the HTML image or script prototype.
-            obj.set_prototype(Some(
-                cx.get_data::<State>().unwrap().prototypes.element.clone(),
-            ));
-            update(&obj, |n| {
-                n.namespace = (!ns.is_empty()).then(|| JsString::from(ns.as_str()));
-                n.image =
-                    (ns == "http://www.w3.org/2000/svg" && local == "image").then(Box::default);
-            });
-            Ok(obj.into())
+            Ok(element_ns(&ns, &tag, owner(o), cx).into())
         }
         "createElement" => {
             let tag = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
@@ -728,6 +759,9 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
                     Some(&detail),
                     cx,
                 )?);
+            }
+            if get(o, |n| n.xml) {
+                return Ok(element_ns("", &tag, owner(o), cx).into());
             }
             Ok(element(&tag, owner(o), cx).into())
         }
@@ -780,6 +814,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             change_attr(o, key, value, cx)?;
             Ok(JsValue::undefined())
         }
+        "getElementsByTagNameNS" => lists::by_namespace(o, args, cx),
         "getElementsByClassName" => lists::by_class(o, required(args, 0)?.to_string(cx)?, cx),
         "querySelector" | "getElementById" | "querySelectorAll" | "getElementsByTagName" => {
             let query = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
@@ -1016,6 +1051,7 @@ fn prototype(
         NativeFunction::from_copy_closure(move |target, args, cx| {
             if !target.is_undefined() && kind == 9 {
                 let doc = document(cx).build();
+                update(&doc, |n| n.xml = true);
                 doc.downcast_mut::<Target>().unwrap().parent = None;
                 bind(&doc, &[("createCDATASection", 1)], &[], cx)?;
                 return Ok(doc.into());
@@ -1079,6 +1115,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     mutations::install(cx)?;
     parser::install(cx)?;
     range::install(cx)?;
+    indexed::install(cx)?;
     attributes::install(cx)?;
     let node = prototype("Node", 0, &host, cx)?;
     let element = prototype("Element", 1, &node, cx)?;
@@ -1237,7 +1274,11 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     for p in [&element, &doc] {
         bind(
             p,
-            &[("getElementsByTagName", 1), ("getElementsByClassName", 1)],
+            &[
+                ("getElementsByTagName", 1),
+                ("getElementsByTagNameNS", 2),
+                ("getElementsByClassName", 1),
+            ],
             &[],
             cx,
         )?;
@@ -1273,6 +1314,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         &[
             "tagName",
             "localName",
+            "prefix",
             "namespaceURI",
             "id",
             "className",
@@ -1333,6 +1375,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
                     q.to_string(cx)?.to_std_string_lossy()
                 };
                 let doc = document(cx).build();
+                update(&doc, |n| n.xml = true);
                 doc.downcast_mut::<Target>().unwrap().parent = None;
                 bind(&doc, &[("createCDATASection", 1)], &[], cx)?;
                 if let Some(dt) = args.get(2).filter(|v| !v.is_null_or_undefined()) {

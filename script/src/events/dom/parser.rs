@@ -96,7 +96,8 @@ impl TreeSink for Sink<'_> {
         }
     }
     fn create_element(&self, name: QualName, attrs: Vec<Attr>, _: ElementFlags) -> Handle {
-        let node = element(
+        let node = element_ns(
+            &name.ns,
             &name.local,
             Some(self.owner.clone()),
             &mut self.cx.borrow_mut(),
@@ -202,9 +203,17 @@ pub(super) fn replace(
         o.clone()
     };
     let context = if kind(&p) == 11 {
-        "body".to_string()
+        html("body")
     } else {
-        get(&p, |n| n.name.to_std_string_lossy().to_ascii_lowercase())
+        get(&p, |n| {
+            let local = n.local_name().to_std_string_lossy();
+            let ns = n
+                .namespace
+                .clone()
+                .unwrap_or_default()
+                .to_std_string_lossy();
+            QualName::new(None, ns.as_str().into(), local.as_str().into())
+        })
     };
     let doc = owner(o).ok_or_else(|| invalid("Missing owner document"))?;
     let root = chars(11, JsString::default(), Some(doc.clone()), cx);
@@ -213,7 +222,7 @@ pub(super) fn replace(
         owner: doc,
         cx: RefCell::new(cx),
     };
-    let parsed = html5ever::parse_fragment(sink, Default::default(), html(&context), vec![], true)
+    let parsed = html5ever::parse_fragment(sink, Default::default(), context, vec![], true)
         .one(text.to_std_string_lossy());
     let nodes = if let Some(html) = children(&parsed).first() {
         let nodes = update(html, |n| std::mem::take(&mut n.children));
@@ -287,6 +296,7 @@ impl Class for Parser {
 }
 // roxmltree disables DTDs by default. No entity or resource fetches.
 fn xml(doc: &JsObject, input: &str, cx: &mut Context) {
+    update(doc, |n| n.xml = true);
     let parsed = match roxmltree::Document::parse(input) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -328,7 +338,15 @@ fn xml(doc: &JsObject, input: &str, cx: &mut Context) {
                     )
                 }
                 roxmltree::NodeType::Element => {
-                    let o = make(1, child.tag_name().name(), JsString::default(), owner, cx);
+                    let tag = child.tag_name();
+                    // roxmltree stores expanded names. Read the original prefix
+                    // from this element's opening tag, including namespace aliases.
+                    let raw = &input[child.range().start + 1..child.range().end];
+                    let qualified = raw
+                        .split([' ', '\t', '\n', '\r', '/', '>'])
+                        .next()
+                        .unwrap_or(tag.name());
+                    let o = element_ns(tag.namespace().unwrap_or(""), qualified, owner, cx);
                     for attr in child.attributes() {
                         set_attr(&o, attr.name().into(), Some(JsString::from(attr.value())))
                     }

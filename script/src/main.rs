@@ -422,6 +422,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     #[test]
+    fn dom_string_comparisons_use_complete_code_units() {
+        use boa_engine::JsStr;
+        for byte in 0..=255u8 {
+            let s = char::from(byte).to_string();
+            assert_eq!(JsStr::latin1(&[byte]), s.as_str());
+            assert_eq!(JsStr::utf16(&[u16::from(byte)]), s.as_str());
+        }
+        assert_ne!(JsStr::latin1(&[0xc3, 0x87]), "Ç");
+        assert_ne!(JsStr::utf16(&[65, 0xd800]), "A");
+        assert_ne!(JsStr::utf16(&[65]), "A한");
+        assert_ne!(JsStr::utf16(&[0]), "");
+        assert_eq!(JsStr::utf16(&[0xd83c, 0xdf34]), "🌴");
+    }
+
+    #[test]
     fn nested_callback_throw_preserves_caller() {
         let input = json!({"virtualTime":true,"nodes":[],"selectors":{},"scripts":[r#"
             const expected = new Error("size failed");
