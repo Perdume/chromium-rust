@@ -331,6 +331,37 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             list
         }
         "text" => scripts::text(o).into(),
+        "crossOrigin" => match attr(o, "crossorigin") {
+            None => JsValue::null(),
+            Some(v)
+                if v.to_std_string_lossy()
+                    .eq_ignore_ascii_case("use-credentials") =>
+            {
+                js_string!("use-credentials").into()
+            }
+            Some(_) => js_string!("anonymous").into(),
+        },
+        "referrerPolicy" => {
+            let v = attr(o, "referrerpolicy")
+                .unwrap_or_default()
+                .to_std_string_lossy()
+                .to_ascii_lowercase();
+            if matches!(
+                v.as_str(),
+                "no-referrer"
+                    | "no-referrer-when-downgrade"
+                    | "origin"
+                    | "origin-when-cross-origin"
+                    | "same-origin"
+                    | "strict-origin"
+                    | "strict-origin-when-cross-origin"
+                    | "unsafe-url"
+            ) {
+                JsString::from(v).into()
+            } else {
+                JsString::default().into()
+            }
+        }
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
         "src" | "language" | "charset" | "integrity" => attr(o, key).unwrap_or_default().into(),
@@ -466,6 +497,15 @@ fn character_data(
     Ok(JsValue::undefined())
 }
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    if key == "crossOrigin" || key == "referrerPolicy" {
+        let value = if v.is_null_or_undefined() {
+            None
+        } else {
+            Some(v.to_string(cx)?)
+        };
+        change_attr(o, key.to_ascii_lowercase(), value, cx)?;
+        return Ok(JsValue::undefined());
+    }
     if matches!(key, "noModule" | "defer") {
         change_attr(
             o,
@@ -749,6 +789,8 @@ fn bind(
                 | "text"
                 | "src"
                 | "integrity"
+                | "crossOrigin"
+                | "referrerPolicy"
                 | "noModule"
                 | "defer"
                 | "language"
@@ -884,6 +926,8 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             "text",
             "src",
             "integrity",
+            "crossOrigin",
+            "referrerPolicy",
             "noModule",
             "defer",
             "language",

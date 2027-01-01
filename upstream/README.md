@@ -75,7 +75,8 @@
 | Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 최종 연결과 평가는 Boa의 Module로 실행 |
 | Blink module_tree_linker.cc의 FindFirstParseError | script/src/modules/graph.rs | 진입점별 깊이 우선 탐색, 구문 오류 객체 공유, 파일 요청 실패 우선 처리 |
 | V8 src/objects/source-text-module.cc의 FinishInstantiate, ResolveExport, ResolveExportUsingStarExports 및 src/common/message-template.h | script/src/modules/graph.rs | 의존 모듈부터 이름 확인, 별칭 추적, 순환 참조와 이름 누락 및 충돌 진단. V8의 셀은 모듈과 지역 이름 쌍으로 표현 |
-| Blink module_script_fetcher.cc, document_module_script_fetcher.cc, module_script_loader.cc | src/network.rs, src/blink/loader.rs, src/script.rs, src/engine.rs | HTTP 성공 상태와 JS·JSON MIME 확인, UTF-8 디코딩, 요청 중 문서별 실행 일시 정지. 동일 출처 검사는 Rust 호스트에서 시행 |
+| Blink cross_origin_attribute.cc, html_script_element.idl, script_loader.cc, fetch_parameters.cc, module_script_loader.cc, module_tree_linker.cc, dynamic_module_resolver.cc, window.idl | src/network/module.rs, src/network/cors.rs, src/blink/loader.rs, src/script.rs, script/src/{main,modules,modules/graph,events/dom/mod,events/dom/scripts}.rs | 모듈별 자격 증명 모드, 문서 출처에 대한 CORS 검사, 상위 모듈 URL과 응답 정책 상속, crossOrigin·referrerPolicy 속성 및 window.origin |
+| Blink module_script_fetcher.cc, document_module_script_fetcher.cc, module_script_loader.cc | src/network.rs, src/blink/loader.rs, src/script.rs, src/engine.rs | HTTP 성공 상태와 JS·JSON MIME 확인, UTF-8 디코딩, 요청 중 문서별 실행 일시 정지. 출처와 응답 검사는 Rust 호스트에서 시행 |
 | Blink pending_script.cc, document.cc | script/src/modules.rs, script/src/events/mod.rs, src/blink/tree/stream.rs | 네트워크 실패와 실행 예외의 이벤트 대상 구분, 파서가 기록한 인라인 스크립트 시작 줄 전달 |
 | Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
 | Blink platform/timer.cc 및 .h | script/src/timers/mod.rs | TimerBase::RunInternal의 누락된 주기 건너뛰기와 AugmentRepeatInterval의 다음 실행 시점 보정 |
@@ -145,8 +146,8 @@ for file in script/tests/upstream/script-element/*.html; do
     cmp "$file" "$scripts/${file##*/}"
 done
 cmp script/tests/upstream/script-element/script-type-and-language-js.js "$scripts/resources/script-type-and-language-js.js"
-for file in script/tests/upstream/modules/*.html script/tests/upstream/modules/module/* script/tests/upstream/modules/resources/*; do
-    cmp "$file" "$scripts/${file#script/tests/upstream/modules/}"
+find script/tests/upstream/modules -type f | while read -r file; do
+    cmp "$file" "$scripts/${file#script/tests/upstream/modules/}" || exit 1
 done
 for file in script/tests/upstream/animation-frames/*.html; do
     cmp "$file" "$wpt/html/webappapis/animation-frames/${file##*/}"
@@ -158,6 +159,7 @@ done
 ./upstream/compare-time.sh ../reference
 ./upstream/compare-events.sh ../reference
 ./upstream/compare-mutations.sh ../reference
+./upstream/compare-module-credentials.sh ../reference
 ./upstream/compare-modules.sh ../reference
 ./upstream/compare-form.sh ../reference
 ./upstream/compare-blob.sh ../reference
@@ -238,8 +240,12 @@ done
 - 별도로 WPT url-statics-parse, url-statics-canparse, url-tojson, url-setters-stripping 원본 네 파일에서 277개 항목을 JS 실행 프로세스의 Window 환경에서 검사합니다. 추가 HTTP 테스트는 base 요소의 교체, JSON 모듈 매핑, 동적 스크립트의 해시와 이벤트, HTML의 명시적 integrity 속성이 맵보다 우선하는 경우를 확인합니다.
 - `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 41개 문서, 85개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
 - 0.16에서 실패한 `choice-of-error-1.html`과 `instantiation-error-3.html`부터 `instantiation-error-5.html`까지 4개 문서를 기본 검사로 옮겼습니다. 추가 회귀 검사는 경로가 다른 별칭으로 같은 변수를 공유하는 경우, 세미콜론 없이 끝나는 export 목록, 오류 파일과 메시지, 파일 요청 실패와 구문 오류가 함께 발생하는 경우, 동적 import 예외를 다시 던지는 경우를 다룹니다.
+- `compare-module-credentials.sh`는 Blink의 GetCrossOriginAttributeValue 및 ScriptLoader::ModuleScriptCredentialsMode를 추출합니다. `use-credentials`의 대소문자 조합 16,384개와 속성 누락, 빈 값, 공백 등 9개에서 Rust와 자격 증명 모드가 일치합니다. C++ 테스트의 문자열 연산은 ASCII만 다룹니다.
+- `tests/scripts/module_cors.rs`는 모듈 참조 주소 원본 WPT 8개 문서의 44개 항목을 검사합니다. HTTP와 HTTPS 루프백 서버에 호스트·포트·쿼리 변수를 치환하고 응답 헤더 파일과 referrer-checker.py의 동작을 적용합니다. 인라인 모듈과 외부 모듈의 정적·동적 import, 하위 요청의 응답 정책 상속과 HTTPS 상위 모듈이 HTTP 하위 모듈을 가져올 때의 참조 주소 생략을 확인합니다.
+- 별도로 `crossorigin.html`이 지정한 하위 문서 8개를 각각 최상위 문서로 열고 load 시점의 로그를 부모 문서 원본의 기대값과 대조합니다. 허용된 스크립트의 ReferenceError와 헤더 누락·불일치로 인한 로드 실패를 구별합니다. iframe 탐색과 부모 프레임의 testharness 실행은 검증하지 않았습니다.
+- 자체 통합 검사는 다른 포트의 JS·JSON 그래프, 자격 증명 모드 상속, 동적 삽입과 import, 탐색 쿠키 분리, 중복 응답 헤더와 무결성·MIME 불일치 차단을 확인합니다. 호스트는 검증한 응답에만 문서별 번호를 발급하고, 번호가 가리키는 상위 모듈에서 URL과 정책을 가져옵니다. 스크립트가 표시용 window.origin 값을 바꿔도 요청의 출처는 문서 URL에서 정합니다.
 - `compare-modules.sh`는 고정된 Blink에서 FindFirstParseError 함수를 추출합니다. 모듈 6개로 구성한 그래프 512개에 진입점 4개씩을 적용해 구문 오류가 없거나 두 오류 중 어느 것을 먼저 선택하는지 총 2,048건을 비교합니다. C++ 쪽에서는 URL을 정수로 나타내고 파일 요청은 모두 성공한 것으로 두며 오류 두 개를 미리 지정합니다. Rust 쪽은 import 문과 구문 오류가 있는 코드를 실제로 파싱합니다. 이 비교에는 V8의 모듈 연결 및 실행이 포함되지 않습니다.
-- 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 다른 출처·리디렉션·잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
+- 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 허용되지 않은 출처·리디렉션·잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
 - `tests/scripts/dom.rs`는 WPT dom/nodes의 HTML 37개와 공용 보조 스크립트 4개를 사용합니다. 564개 항목에서 삽입 오류의 우선순위, 같은 노드를 여러 번 전달할 때의 순서, 조각 이동과 비우기, 형제 탐색, 실시간 자식 목록, textContent, 템플릿, Range와 변경 기록 등을 확인합니다. 이 중 143개는 MutationObserver 계열 문서 12개에 포함됩니다. dom/events의 두 문서에서는 전파 중 노드가 이동하거나 삭제되는 경우를 검사합니다. 각 원본 파일의 해시는 SHA256SUMS에 있습니다.
@@ -285,7 +291,7 @@ MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽�
 
 Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기 이름을 얻기 위해 임시 스코프에서 한 번 더 파싱합니다. Rust에서 그래프를 검사한 뒤 Boa가 최종 연결과 실행을 담당합니다. 동일 모듈 안에서 오류가 여러 개일 때의 진단 순서, 모든 구문 오류 메시지 및 스택 추적의 일치는 검증하지 않았습니다.
 
-모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON은 같은 출처에서만 가져오며 리디렉션을 거부합니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, CORS 및 CSP, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic, module, importmap에 참을 반환합니다.
+모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON 모듈은 Fetch와 같은 호스트 제한과 CORS 응답 검사를 적용하며 리디렉션을 거부합니다. 교차 출처 모듈에는 탐색 쿠키를 전달하지 않습니다. 일반 스크립트는 같은 출처로 제한합니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, 모든 호스트에 대한 CORS와 쿠키 처리, CSP, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic, module, importmap에 참을 반환합니다.
 
 import-maps에서 추가로 살펴본 `multiple-import-maps/already-resolved-dropped.html`은 기존 주소로 요청하지만 동적 가져오기가 너무 일찍 실행돼 기록 순서가 다릅니다. `resolution-consistency-in-module-tree*.html`에서 지연 응답 중 타이머로 맵을 등록하는 흐름은 구현하지 못했습니다. worker, iframe, 이미지 로드 이벤트, modulepreload에 의존하는 문서와 전체 dynamic-integrity 및 nonimport-integrity 문서는 통과 수에서 제외했습니다.
 

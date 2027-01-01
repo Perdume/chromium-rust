@@ -132,7 +132,7 @@ impl Entries {
 }
 
 pub(super) struct Record {
-    module: Module,
+    pub(super) module: Module,
     entries: Entries,
     prepared: Cell<bool>,
 }
@@ -247,6 +247,7 @@ impl Graph {
             record: record.clone(),
             targets: HashMap::new(),
         });
+        let options = map.options_for(&record.module);
         for &request in &record.entries.requests {
             let spec = String::from_utf16_lossy(cx.interner().resolve_expect(request.0).utf16());
             let url = map
@@ -255,7 +256,7 @@ impl Graph {
                     file: record.file().into(),
                     error,
                 })?;
-            match map.fetch(url, request.1, cx) {
+            match map.fetch(url, request.1, None, &options, cx) {
                 Ok(child) => {
                     let target = self.visit(child, map, cx)?;
                     self.nodes[index].targets.insert(request, target);
@@ -490,7 +491,13 @@ mod tests {
             }
             for (root, expected) in v[8..].iter().copied().enumerate() {
                 let module = map
-                    .fetch(url(root as i32), Kind::JavaScript, &mut cx)
+                    .fetch(
+                        url(root as i32),
+                        Kind::JavaScript,
+                        None,
+                        &Default::default(),
+                        &mut cx,
+                    )
                     .unwrap();
                 let error = module.prepare(&map, &mut cx).err().map(|e| match e {
                     Fault::Fetch => panic!("all modules should be cached"),

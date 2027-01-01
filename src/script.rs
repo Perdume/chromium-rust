@@ -27,7 +27,7 @@ pub struct Worker {
     global_click: bool,
     click_allowed: bool,
     previous: Value,
-    pending: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    pending: Option<std::sync::mpsc::Receiver<Option<crate::network::LoadedScript>>>,
     refresh: bool,
     loads: Vec<(u64, Option<crate::network::FetchHandle>)>,
 }
@@ -110,7 +110,15 @@ pub fn resume_module(page: &mut Page) -> bool {
         }
     };
     worker.pending = None;
-    match worker.exchange(page, json!({"moduleResult":reply})) {
+    let mut response = json!({"moduleResult":null});
+    if let Some(loaded) = reply {
+        if let Some(module) = loaded.module {
+            response["moduleId"] = json!(page.queue.modules.len());
+            page.queue.modules.push(module);
+        }
+        response["moduleResult"] = loaded.code.into();
+    }
+    match worker.exchange(page, response) {
         Ok(_) => {
             let refresh = !worker.waiting() && std::mem::take(&mut worker.refresh);
             page.worker = Some(worker);

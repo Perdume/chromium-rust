@@ -83,7 +83,7 @@ fn checked(origin: &Url, raw: &str) -> Option<Url> {
     target(origin, raw, false)
 }
 
-fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
+pub(super) fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
     if raw.len() > 65536 {
         return None;
     }

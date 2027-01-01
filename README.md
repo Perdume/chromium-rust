@@ -1,4 +1,4 @@
-# Chromium Rust 0.38.0
+# Chromium Rust 0.39.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -96,7 +96,11 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.38.0부터 `fetch()`의 HTTP 요청과 CORS 사전 요청에 `Referer`를 설정합니다. 기본값은 `strict-origin-when-cross-origin`입니다. 같은 출처에는 문서 경로와 쿼리를 포함하고 다른 출처에는 출처만 보냅니다. 사용자 이름, 비밀번호와 URL 조각은 제거합니다. 리디렉션을 따라갈 때 이미 제거한 정보는 복원하지 않습니다.
 
-문서 응답의 `Referrer-Policy`와 HTML 파서가 읽은 `<meta name="referrer">`를 적용합니다. 개별 호출에서 `referrerPolicy`와 `referrer`를 지정할 수 있습니다. 예를 들어 `fetch("/data", {referrer: ""})`는 이 헤더를 보내지 않습니다. 스크립트가 동적으로 바꾼 meta 요소, 페이지 이동과 이미지·스크립트 로더에는 아직 이 동작을 연결하지 않았습니다.
+문서 응답의 `Referrer-Policy`와 HTML 파서가 읽은 `<meta name="referrer">`를 적용합니다. 개별 호출에서 `referrerPolicy`와 `referrer`를 지정할 수 있습니다. 예를 들어 `fetch("/data", {referrer: ""})`는 이 헤더를 보내지 않습니다. 스크립트가 동적으로 바꾼 meta 요소, 페이지 이동과 이미지·일반 스크립트 로더에는 아직 이 동작을 연결하지 않았습니다.
+
+0.39.0부터 JavaScript와 JSON 모듈을 다른 출처에서도 가져올 수 있습니다. 예를 들어 `http://localhost:8000` 문서에서 `http://localhost:8001/app.js`를 가져올 때 서버가 문서 출처를 CORS로 허용해야 합니다. 이 검사는 모듈의 정적·동적 import에도 적용합니다. 허용 범위는 같은 호스트의 다른 포트, HTTP에서 HTTPS로의 전환, 루프백 주소 사이의 요청입니다.
+
+`<script type="module" crossorigin="use-credentials">`는 정확한 문서 출처와 `Access-Control-Allow-Credentials: true`를 요구합니다. 교차 출처 모듈에 쿠키는 아직 보내지 않습니다. 하위 모듈 요청의 `Referer`는 상위 모듈 URL과 정책에 따라 결정됩니다. 상위 응답에서 유효한 `Referrer-Policy`를 받으면 이후 하위 요청에 적용합니다.
 
 ## 실행 패키지
 
@@ -181,7 +185,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
 | HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
 | 글꼴 및 그래픽 | Parley, 저장소의 Blitz 그리기 모듈과 Blink 계산 코드, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
-| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 일반 스크립트, 동일 출처 모듈, 일부 이벤트 |
+| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 일반 스크립트, 일부 교차 출처 모듈, 일부 이벤트 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
 
 `src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 파서가 트리 변경을 전송할 때 새 속성, 텍스트 등에 4 MB 예산을 적용합니다. 동기화하는 요소는 분리된 요소까지 문서당 누적 16,384개, 트리 깊이는 512단계로 제한합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
@@ -196,7 +200,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
 
-`document.currentScript`와 `document.scripts`를 지원합니다. 문서에 추가한 인라인 일반 스크립트는 동기적으로 실행하며, `innerHTML`로 추가한 스크립트는 실행하지 않습니다. 모듈 스크립트는 기본적으로 HTML 파싱 뒤에 실행합니다. 정적 import와 재수출, 동적 `import()`, `import.meta.url`, `import.meta.resolve()`와 JSON 가져오기의 `with { type: "json" }`을 지원합니다. 외부 모듈은 문서와 같은 HTTP(S) 출처로 제한하며 문서당 최대 32번 요청합니다. 응답은 파일당 최대 1 MB이며 MIME 유형을 확인하고 UTF-8로 디코딩합니다. 파일 접근과 소켓 연결은 스크립트 실행 프로세스에서 허용하지 않습니다. HTTP(S) 요청은 브라우저 프로세스가 문서 출처를 검사한 뒤 처리합니다.
+`document.currentScript`와 `document.scripts`를 지원합니다. 문서에 추가한 인라인 일반 스크립트는 동기적으로 실행하며, `innerHTML`로 추가한 스크립트는 실행하지 않습니다. 모듈 스크립트는 기본적으로 HTML 파싱 뒤에 실행합니다. 정적 import와 재수출, 동적 `import()`, `import.meta.url`, `import.meta.resolve()`와 JSON 가져오기의 `with { type: "json" }`을 지원합니다. 외부 모듈은 허용된 HTTP(S) 출처에서 문서당 최대 32번 요청합니다. 응답은 파일당 최대 1 MB이며 MIME 유형을 확인하고 UTF-8로 디코딩합니다. 파일 접근과 소켓 연결은 스크립트 실행 프로세스에서 허용하지 않습니다. HTTP(S) 요청은 브라우저 프로세스가 문서 출처를 검사한 뒤 처리합니다.
 
 정적 및 동적 모듈 가져오기와 `import.meta.resolve()`에 같은 규칙을 사용합니다. `imports`에서 개별 이름과 경로 접두사를 매핑하고 `scopes`에서 참조하는 스크립트 URL에 따라 규칙을 지정할 수 있습니다. `URL` 생성자와 `URL.parse()`, `URL.canParse()`, 주소 구성 요소의 조회와 변경을 지원합니다. `URLSearchParams`는 중복 키, 값으로 한정한 검색과 삭제, 정렬, 반복 중 변경, 폼 인코딩을 지원합니다. `FormData`에 문자열과 `Blob`, `File`을 넣고 읽을 수 있습니다. 메모리에서 만든 파일은 폼에 담아 전송할 수 있습니다. HTML 폼에서 값을 자동으로 가져오거나 디스크에서 파일을 선택하는 기능은 아직 없습니다.
 

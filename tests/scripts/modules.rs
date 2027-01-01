@@ -131,7 +131,9 @@ pub(super) fn serve_listeners(
     let requests = server.join().unwrap();
     // Some WPT cases deliberately throw. Their assertions check the
     // window error object identity, script events and order of delivery.
-    let expected_exception = path.starts_with("/module/") && path.contains("error-")
+    let cors_exception = path.contains("/module/crossorigin-") && path.ends_with("-same.sub.html");
+    let expected_exception = cors_exception
+        || path.starts_with("/module/") && path.contains("error-")
         || path == "/module/specifier-error.html"
         || path == "/import-maps/multiple-import-maps/with-errors.html"
         || path == "/import-maps/not-as-classic-script.html";

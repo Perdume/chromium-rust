@@ -53,8 +53,26 @@ fn resolve(spec: &str, base: &str) -> JsResult<Url> {
         .map_err(|_| failure())
 }
 
+// Keep options on the referring module identity, not its URL. Two inline
+// scripts can share a base URL while using different credentials modes.
+#[derive(Clone, Default)]
+pub struct Options {
+    parent: Option<u64>,
+    include: bool,
+    policy: Option<String>,
+}
+impl Options {
+    pub fn new(cross_origin: Option<&str>, policy: Option<String>) -> Self {
+        Self {
+            parent: None,
+            include: cross_origin.is_some_and(|s| s.eq_ignore_ascii_case("use-credentials")),
+            policy,
+        }
+    }
+}
 #[derive(Default)]
 pub struct Map {
+    options: RefCell<HashMap<Module, Options>>,
     base: RefCell<String>,
     document: RefCell<Option<Url>>,
     imports: RefCell<import_map::ImportMaps>,
@@ -89,8 +107,16 @@ pub fn base(cx: &Context) -> String {
         .clone()
 }
 
-fn request(url: &Url, kind: &str, integrity: Option<&str>) -> JsResult<String> {
-    let message = json!({"fetchModule":{"url":url.as_str(),"kind":kind,"integrity":integrity}});
+fn request(
+    url: &Url,
+    kind: &str,
+    integrity: Option<&str>,
+    options: &Options,
+) -> JsResult<(String, Option<u64>)> {
+    let message = json!({"fetchModule":{
+        "url":url.as_str(),"kind":kind,"integrity":integrity,
+        "parent":options.parent,"include":options.include,"policy":options.policy
+    }});
     let mut output = io::stdout().lock();
     writeln!(output, "{message}")
         .and_then(|_| output.flush())
@@ -100,7 +126,7 @@ fn request(url: &Url, kind: &str, integrity: Option<&str>) -> JsResult<String> {
     io::stdin().read_line(&mut reply).map_err(|_| failure())?;
     let mut data: Value = serde_json::from_str(&reply).map_err(|_| failure())?;
     match data["moduleResult"].take() {
-        Value::String(code) => Ok(code),
+        Value::String(code) => Ok((code, data["moduleId"].as_u64())),
         _ => Err(failure()),
     }
 }
@@ -110,34 +136,38 @@ impl Map {
         self.imports.borrow_mut().resolve(spec, base)
     }
 
-    fn check(&self, url: &Url) -> JsResult<()> {
+    fn check(&self, url: &Url, classic: bool) -> JsResult<()> {
         if url.as_str().len() > 8192
             || !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
             || url.password().is_some()
-            || !self
-                .document
-                .borrow()
-                .as_ref()
-                .is_some_and(|origin| origin.origin() == url.origin())
+            || !self.document.borrow().as_ref().is_some_and(|origin| {
+                matches!(origin.scheme(), "http" | "https")
+                    && (!classic || origin.origin() == url.origin())
+            })
         {
             return Err(failure());
         }
         Ok(())
     }
 
-    fn fetch(&self, url: Url, kind: Kind, cx: &mut Context) -> Result<Rc<Record>, Fault> {
-        self.fetch_with_integrity(url, kind, None, cx)
+    fn options_for(&self, module: &Module) -> Options {
+        self.options
+            .borrow()
+            .get(module)
+            .cloned()
+            .unwrap_or_default()
     }
 
-    fn fetch_with_integrity(
+    fn fetch(
         &self,
         url: Url,
         kind: Kind,
         integrity: Option<&str>,
+        options: &Options,
         cx: &mut Context,
     ) -> Result<Rc<Record>, Fault> {
-        self.check(&url).map_err(|_| Fault::Fetch)?;
+        self.check(&url, false).map_err(|_| Fault::Fetch)?;
         let key = (url, kind);
         let at_url = |error| Fault::Script {
             file: key.0.to_string(),
@@ -153,12 +183,14 @@ impl Map {
         // module record and are cached with its URL and expected type.
         let rules = self.imports.borrow();
         let integrity = integrity.or_else(|| rules.integrity(&key.0));
-        let text = request(
+        let (text, id) = request(
             &key.0,
             if kind == Kind::Json { "json" } else { "js" },
             integrity,
+            options,
         )
         .map_err(|_| Fault::Fetch)?;
+        let id = id.ok_or(Fault::Fetch)?;
         drop(rules);
         let parsed = match kind {
             Kind::JavaScript => Record::parse(&text, key.0.as_str(), self, cx),
@@ -170,6 +202,17 @@ impl Map {
         });
         // Install the record before descending into dependencies so cycles
         // and diamond imports observe the same live export bindings.
+        if let Ok(record) = &parsed
+            && kind == Kind::JavaScript
+        {
+            self.options.borrow_mut().insert(
+                record.module.clone(),
+                Options {
+                    parent: Some(id),
+                    ..Default::default()
+                },
+            );
+        }
         let result = parsed.clone().map_err(at_url);
         self.entries.borrow_mut().insert(key, parsed);
         result
@@ -202,7 +245,7 @@ pub fn prepare_inline(source: &str, url: &str, line: u32, cx: &mut Context) -> I
 
 pub enum ScriptType {
     Classic(Option<String>),
-    Module(Option<String>),
+    Module(Option<String>, Options),
     ImportMapError,
 }
 
@@ -245,12 +288,13 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
             return Ok(());
         };
         let target = &script.node;
-        if let ScriptType::Module(integrity) = script.kind {
+        if let ScriptType::Module(integrity, options) = script.kind {
             start(
                 script.inline,
                 &script.url,
                 Some(target),
                 integrity.as_deref(),
+                options,
                 cx,
             );
         } else if matches!(script.kind, ScriptType::ImportMapError) {
@@ -259,8 +303,8 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
             let code = Url::parse(&script.url)
                 .map_err(|_| failure())
                 .and_then(|url| {
-                    map.check(&url)?;
-                    request(&url, "classic", integrity.as_deref())
+                    map.check(&url, true)?;
+                    request(&url, "classic", integrity.as_deref(), &Options::default()).map(|r| r.0)
                 });
             let event = if let Ok(text) = code {
                 crate::events::dom::execute(&script.doc, Some(target), &text, &script.url, 1, cx);
@@ -291,7 +335,11 @@ impl ModuleLoader for Map {
         let url = self.resolve(&request.specifier().to_std_string_lossy(), from)?;
         drop(base);
         let cx = &mut context.borrow_mut();
-        self.fetch(url, kind, cx)
+        let options = match &referrer {
+            Referrer::Module(module) => self.options_for(module),
+            _ => Options::default(),
+        };
+        self.fetch(url, kind, None, &options, cx)
             .and_then(|record| record.prepare(&self, cx))
             .map_err(|fault| match fault {
                 Fault::Fetch => JsNativeError::typ()
@@ -338,6 +386,7 @@ pub fn start(
     url: &str,
     element: Option<&JsObject>,
     integrity: Option<&str>,
+    options: Options,
     cx: &mut Context,
 ) {
     let map = cx.downcast_module_loader::<Map>().unwrap();
@@ -348,10 +397,16 @@ pub fn start(
         error,
     };
     let record = match inline {
-        Some(item) => item.record.map_err(at_root),
+        Some(item) => item.record.map_err(at_root).inspect(|record| {
+            if options.include || options.policy.is_some() {
+                map.options
+                    .borrow_mut()
+                    .insert(record.module.clone(), options);
+            }
+        }),
         None => Url::parse(url)
             .map_err(|_| Fault::Fetch)
-            .and_then(|u| map.fetch_with_integrity(u, Kind::JavaScript, integrity, cx)),
+            .and_then(|u| map.fetch(u, Kind::JavaScript, integrity, &options, cx)),
     };
     let result = record
         .and_then(|m| m.prepare(&map, cx))
@@ -421,5 +476,19 @@ mod tests {
             assert!(resolve(bad, base).is_err());
         }
         assert!(resolve("./x", "about:blank").is_err());
+    }
+
+    #[test]
+    #[ignore = "run upstream/compare-module-credentials.sh"]
+    fn module_credentials() {
+        let vectors =
+            std::fs::read_to_string(std::env::var("CHROMIUM_MODULE_CREDENTIALS").unwrap()).unwrap();
+        assert_eq!(vectors.lines().count(), 16393);
+        for line in vectors.lines() {
+            let (include, value) = line.split_once('|').unwrap();
+            let attr = (value != "-").then_some(value);
+            assert_eq!(Options::new(attr, None).include, include == "1", "{line}");
+        }
+        eprintln!("Blink matched 16393 module credential decisions");
     }
 }

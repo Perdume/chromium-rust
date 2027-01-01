@@ -1,6 +1,6 @@
 // Parser-inserted classics and modules. Rust port of ScriptLoader's preparation
 // and scheduling decisions and AllowedByNosniff. See upstream/NOTICES.
-use crate::network::{Resources, ScriptKind};
+use crate::network::{LoadedScript, ModuleRequest, ModuleSource, Resources, ScriptKind};
 use blitz_dom::BaseDocument;
 use serde_json::{Value, json};
 use std::{
@@ -49,8 +49,7 @@ pub fn module_mime(mime: &str, json: bool) -> bool {
             .is_some_and(|(a, b)| token(a) && token(b) && b.ends_with("+json"))
 }
 
-// Cross-origin script fetches need CORS, CSP, credential and integrity handling.
-// Restrict this loader to the document's own HTTP(S) origin; never follow redirects.
+// Classic scripts are limited to the document origin. Modules use ModuleRequest.
 fn resolve(origin: &Url, base: &Url, src: &str) -> Option<Url> {
     let src = src.trim_matches([' ', '\n', '\r', '\t', '\x0c']);
     if src.is_empty() {
@@ -71,13 +70,13 @@ enum Script {
     Phase(&'static str),
     Ready(NodeId, String),
     Entry(Value),
-    Pending(NodeId, Receiver<Option<String>>),
+    Pending(NodeId, Receiver<Option<LoadedScript>>),
 }
 impl Script {
     fn ready(&mut self) -> bool {
         if let Self::Pending(id, rx) = self {
             let code = match rx.try_recv() {
-                Ok(code) => code,
+                Ok(code) => code.map(|loaded| loaded.code),
                 Err(TryRecvError::Disconnected) => None,
                 Err(TryRecvError::Empty) => return false,
             };
@@ -99,6 +98,7 @@ pub struct Queue {
     resources: Option<Arc<Resources>>,
     remaining: u8,
     modules_left: u8,
+    pub(crate) modules: Vec<ModuleSource>,
     fetches_left: u8,
     script_urls: std::collections::HashMap<NodeId, Url>,
     inline_lines: std::collections::HashMap<NodeId, u64>,
@@ -136,36 +136,44 @@ impl Queue {
     }
     // Check every worker request against the original page, never an
     // origin supplied by JS, a <base> element or a previous response.
-    pub fn fetch_module(&mut self, request: &Value) -> Option<Receiver<Option<String>>> {
+    pub fn fetch_module(&mut self, request: &Value) -> Option<Receiver<Option<LoadedScript>>> {
         let integrity = request["integrity"].as_str().unwrap_or_default().to_owned();
-        let kind = match request["kind"].as_str()? {
-            "js" => ScriptKind::Module {
-                json: false,
-                integrity,
-            },
-            "classic" => ScriptKind::Classic {
-                charset: None,
-                integrity,
-            },
-            "json" => ScriptKind::Module {
-                json: true,
-                integrity,
-            },
-            _ => return None,
-        };
         let raw = request["url"].as_str()?;
-        if raw.len() > 8192 {
+        if raw.len() > 8192
+            || integrity.len() > 8192
+            || !crate::blink::integrity::supported(&integrity)
+        {
             return None;
         }
         let origin = self.origin.as_ref()?;
-        let mut url = resolve(origin, origin, Url::parse(raw).ok()?.as_str())?;
-        url.set_fragment(None);
-        let left = if matches!(kind, ScriptKind::Classic { .. }) {
-            &mut self.remaining
-        } else {
-            &mut self.modules_left
+        let (url, kind) = match request["kind"].as_str()? {
+            "classic" => {
+                let mut url = resolve(origin, origin, Url::parse(raw).ok()?.as_str())?;
+                url.set_fragment(None);
+                self.remaining = self.remaining.checked_sub(1)?;
+                (
+                    url,
+                    ScriptKind::Classic {
+                        charset: None,
+                        integrity,
+                    },
+                )
+            }
+            kind @ ("js" | "json") => {
+                let (url, request) =
+                    ModuleRequest::new(origin, raw, request, self.policy, &self.modules)?;
+                self.modules_left = self.modules_left.checked_sub(1)?;
+                (
+                    url,
+                    ScriptKind::Module {
+                        json: kind == "json",
+                        integrity,
+                        request: Box::new(request),
+                    },
+                )
+            }
+            _ => return None,
         };
-        *left = left.checked_sub(1)?;
         Some(self.resources.as_ref()?.script(url, kind))
     }
     pub fn base(&self, doc: &BaseDocument) -> Url {
@@ -264,7 +272,7 @@ impl Queue {
         }
         if attr("type").is_some_and(|s| s.eq_ignore_ascii_case("module")) {
             let base = self.base(doc);
-            let entry = if let Some(src) = attr("src") {
+            let mut entry = if let Some(src) = attr("src") {
                 let allowed = attr("integrity").is_none_or(crate::blink::integrity::supported)
                     && !src.trim_ascii().is_empty();
                 let url = allowed.then(|| base.join(src).ok()).flatten();
@@ -282,6 +290,8 @@ impl Queue {
                 json!({"at":id.as_u64(),"module":true,"inline":id.as_u64(),"base":base.as_str()})
             };
             self.loading = true;
+            entry["crossorigin"] = json!(attr("crossorigin"));
+            entry["referrerpolicy"] = json!(attr("referrerpolicy"));
             let module = Script::Entry(entry);
             if attr("async").is_some() {
                 self.asynchronous.push(module)
@@ -489,7 +499,11 @@ mod tests {
             ..Queue::default()
         };
         assert_eq!(q.drain_ready(true), [json!({"at":1,"code":"async"})]);
-        tx.send(Some("first".into())).unwrap();
+        tx.send(Some(LoadedScript {
+            code: "first".into(),
+            module: None,
+        }))
+        .unwrap();
         assert_eq!(
             q.drain_ready(true),
             [

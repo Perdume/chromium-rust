@@ -84,6 +84,9 @@ impl Realm {
             data["documentUrl"].as_str().unwrap_or("about:blank"),
             &mut cx,
         )?;
+        // Window.origin is replaceable. The network initiator stays in the browser.
+        let origin = location.get(js_string!("origin"), &mut cx)?;
+        cx.register_global_property(js_string!("origin"), origin, Attribute::all())?;
         cx.register_global_property(
             js_string!("location"),
             location.clone(),
@@ -270,18 +273,23 @@ impl Realm {
                         );
                     }
                 } else if item["module"] == true {
+                    let options = modules::Options::new(
+                        item["crossorigin"].as_str(),
+                        item["referrerpolicy"].as_str().map(str::to_owned),
+                    );
                     if item["external"] == true {
                         modules::start(
                             None,
                             item["url"].as_str().unwrap_or_default(),
                             script,
                             item["integrity"].as_str(),
+                            options,
                             &mut self.cx,
                         );
                     } else if let Some(id) = item["inline"].as_u64()
                         && let Some(prepared) = self.inline.remove(&id)
                     {
-                        modules::start(Some(prepared), url, script, None, &mut self.cx);
+                        modules::start(Some(prepared), url, script, None, options, &mut self.cx);
                     }
                 } else if item["external"] == true {
                     let event = if let Some(code) = item["code"].as_str() {

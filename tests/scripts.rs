@@ -158,6 +158,8 @@ mod fetch;
 mod file_api;
 #[path = "scripts/frames.rs"]
 mod frames;
+#[path = "scripts/module_cors.rs"]
+mod module_cors;
 #[path = "scripts/modules.rs"]
 mod modules;
 #[path = "scripts/network_fetch.rs"]

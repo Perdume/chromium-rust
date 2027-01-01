@@ -1,6 +1,12 @@
 mod cors;
 mod fetch;
+mod module;
 mod referrer;
+pub use module::{ModuleRequest, ModuleSource};
+pub struct LoadedScript {
+    pub code: String,
+    pub module: Option<ModuleSource>,
+}
 use blitz_traits::net::{DataUriNetProvider, NetHandler, NetProvider, Request};
 pub use fetch::Fetch;
 pub use referrer::Policy;
@@ -39,7 +45,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.38 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.39 (Linux; Blitz)")
             .build();
         Self {
             web: config.into(),
@@ -91,15 +97,18 @@ impl Client {
         Ok((dest, source, policy))
     }
 
-    fn read_script(&self, url: &Url, kind: ScriptKind) -> Option<String> {
-        let mut response = self
-            .web
-            .get(url.as_str())
-            .config()
-            .max_redirects(0)
-            .build()
-            .call()
-            .ok()?;
+    fn read_script(&self, url: &Url, kind: ScriptKind) -> Option<LoadedScript> {
+        let mut response = match &kind {
+            ScriptKind::Module { request, .. } => request.load(&self.web, url)?,
+            ScriptKind::Classic { .. } => self
+                .web
+                .get(url.as_str())
+                .config()
+                .max_redirects(0)
+                .build()
+                .call()
+                .ok()?,
+        };
         if !response.status().is_success() {
             return None;
         }
@@ -144,17 +153,19 @@ impl Client {
         if !crate::blink::integrity::verify(integrity, &bytes) {
             return None;
         }
-        if matches!(kind, ScriptKind::Module { .. }) {
-            return Some(
-                String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                    .into_owned(),
-            );
+        if let ScriptKind::Module { request, .. } = kind {
+            return Some(LoadedScript {
+                module: Some(request.source(url, response.headers())),
+                code: String::from_utf8_lossy(
+                    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+                )
+                .into_owned(),
+            });
         }
-        Some(crate::blink::decoder::decode(
-            &bytes,
-            "text/javascript",
-            label.as_deref(),
-        ))
+        Some(LoadedScript {
+            module: None,
+            code: crate::blink::decoder::decode(&bytes, "text/javascript", label.as_deref()),
+        })
     }
 
     pub fn resources(&self) -> Arc<Resources> {
@@ -237,6 +248,7 @@ pub enum ScriptKind {
         integrity: String,
     },
     Module {
+        request: Box<ModuleRequest>,
         json: bool,
         integrity: String,
     },
@@ -244,7 +256,12 @@ pub enum ScriptKind {
 struct Download(Fetch, mpsc::SyncSender<Option<Value>>, std::sync::Weak<()>);
 enum Job {
     Render(Request, Box<dyn NetHandler>, Arc<Tracker>),
-    Script(Url, ScriptKind, mpsc::Sender<Option<String>>, Arc<Tracker>),
+    Script(
+        Url,
+        ScriptKind,
+        mpsc::Sender<Option<LoadedScript>>,
+        Arc<Tracker>,
+    ),
 }
 // Dropping a document or aborting the fetch invalidates queued jobs and
 // prevents another redirect hop once an in-flight socket operation returns.
@@ -279,7 +296,7 @@ impl Resources {
             keepalive_bytes,
         })
     }
-    pub fn script(&self, url: Url, kind: ScriptKind) -> mpsc::Receiver<Option<String>> {
+    pub fn script(&self, url: Url, kind: ScriptKind) -> mpsc::Receiver<Option<LoadedScript>> {
         let (tx, rx) = mpsc::channel();
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);
         if self

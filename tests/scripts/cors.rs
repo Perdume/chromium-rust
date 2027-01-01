@@ -8,7 +8,7 @@ use super::{
 use serde_json::json;
 use std::{collections::HashMap, net::TcpListener, sync::Mutex};
 
-fn tls_config() -> std::sync::Arc<rustls::ServerConfig> {
+pub(super) fn tls_config() -> std::sync::Arc<rustls::ServerConfig> {
     use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, pem::PemObject};
     let cert = CertificateDer::from_pem_slice(include_bytes!("tls/localhost.pem")).unwrap();
     // PKCS#8 wrapper and a public test-only Ed25519 seed (32 zero bytes).

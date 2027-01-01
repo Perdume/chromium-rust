@@ -18,7 +18,7 @@ pub enum Policy {
     NoReferrer,
 }
 impl Policy {
-    fn parse(token: &str) -> Option<Self> {
+    pub(super) fn parse(token: &str) -> Option<Self> {
         Some(match token.to_ascii_lowercase().as_str() {
             "no-referrer-when-downgrade" => Self::NoReferrerWhenDowngrade,
             "strict-origin-when-cross-origin" => Self::StrictOriginWhenCrossOrigin,

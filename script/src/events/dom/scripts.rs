@@ -140,6 +140,8 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
         {
             continue;
         }
+        let options =
+            crate::modules::Options::new(field("crossorigin").as_deref(), field("referrerpolicy"));
         if let Some(src) = field("src") {
             let url = url::Url::parse(&base)
                 .and_then(|b| b.join(&src))
@@ -149,7 +151,7 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
                 &doc,
                 &o,
                 if module {
-                    ScriptType::Module(field("integrity"))
+                    ScriptType::Module(field("integrity"), options)
                 } else {
                     ScriptType::Classic(field("integrity"))
                 },
@@ -160,7 +162,14 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
         } else if module {
             let prepared =
                 crate::modules::prepare_inline(&source.to_std_string_lossy(), &base, 0, cx);
-            crate::modules::enqueue(&doc, &o, ScriptType::Module(None), base, Some(prepared), cx);
+            crate::modules::enqueue(
+                &doc,
+                &o,
+                ScriptType::Module(None, options),
+                base,
+                Some(prepared),
+                cx,
+            );
         } else {
             execute(&doc, Some(&o), &source.to_std_string_lossy(), &base, 0, cx);
         }
