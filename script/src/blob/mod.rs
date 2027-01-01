@@ -2,6 +2,7 @@
 mod data;
 mod decoder;
 mod encoder;
+mod streams;
 use boa_engine::{
     Context, JsArgs, JsData, JsNativeError, JsResult, JsString, JsSymbol, JsValue, NativeFunction,
     builtins::promise::ResolvingFunctions,
@@ -215,6 +216,19 @@ impl Class for Blob {
             class.accessor(JsString::from(key), Some(get), None, ACCESS);
         }
         class.method(js_string!("slice"), 0, NativeFunction::from_fn_ptr(slice));
+        for method in ["stream", "textStream"] {
+            class.method(
+                JsString::from(method),
+                0,
+                NativeFunction::from_copy_closure(move |this, _, cx| {
+                    let source = this
+                        .as_object()
+                        .and_then(|o| data(&o))
+                        .ok_or_else(invalid)?;
+                    streams::from_blob(source, method == "textStream", cx)
+                }),
+            );
+        }
         for method in ["text", "arrayBuffer", "bytes"] {
             class.method(
                 JsString::from(method),
@@ -298,6 +312,7 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
     let blob = cx.get_global_class::<Blob>().unwrap();
     file.prototype().set_prototype(Some(blob.prototype()));
     file.constructor().set_prototype(Some(blob.constructor()));
+    streams::install(cx)?;
     encoder::install(cx)?;
     decoder::install(cx)
 }
@@ -319,4 +334,25 @@ pub fn clone_object(obj: &JsObject, cx: &mut Context) -> JsResult<Option<JsObjec
         return Blob::from_data(Blob(b.0.clone()), cx).map(Some);
     }
     Ok(None)
+}
+
+use boa_engine::builtins::typed_array::TypedArrayKind;
+pub(crate) fn typed_constructor(kind: TypedArrayKind, cx: &Context) -> JsObject {
+    use TypedArrayKind::*;
+    let c = cx.intrinsics().constructors();
+    match kind {
+        Int8 => c.typed_int8_array(),
+        Uint8 => c.typed_uint8_array(),
+        Uint8Clamped => c.typed_uint8clamped_array(),
+        Int16 => c.typed_int16_array(),
+        Uint16 => c.typed_uint16_array(),
+        Int32 => c.typed_int32_array(),
+        Uint32 => c.typed_uint32_array(),
+        Float16 => c.typed_float16_array(),
+        Float32 => c.typed_float32_array(),
+        Float64 => c.typed_float64_array(),
+        BigInt64 => c.typed_bigint64_array(),
+        BigUint64 => c.typed_biguint64_array(),
+    }
+    .constructor()
 }

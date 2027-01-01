@@ -2,7 +2,7 @@
 // serializer. Preserve aliases and cycles. No IPC payload or filesystem I/O.
 use super::*;
 use boa_engine::{
-    builtins::{object::OrdinaryObject, typed_array::TypedArrayKind},
+    builtins::object::OrdinaryObject,
     object::builtins::{JsArray, JsArrayBuffer, JsDataView, JsDate, JsTypedArray},
     property::PropertyKey,
 };
@@ -68,23 +68,7 @@ impl Graph {
             out.data_mut().unwrap().copy_from_slice(&raw);
             out.into()
         } else if let Ok(view) = JsTypedArray::from_object(source.clone()) {
-            use TypedArrayKind::*;
-            let c = cx.intrinsics().constructors();
-            let constructor = match view.kind().unwrap() {
-                Int8 => c.typed_int8_array(),
-                Uint8 => c.typed_uint8_array(),
-                Uint8Clamped => c.typed_uint8clamped_array(),
-                Int16 => c.typed_int16_array(),
-                Uint16 => c.typed_uint16_array(),
-                Int32 => c.typed_int32_array(),
-                Uint32 => c.typed_uint32_array(),
-                Float16 => c.typed_float16_array(),
-                Float32 => c.typed_float32_array(),
-                Float64 => c.typed_float64_array(),
-                BigInt64 => c.typed_bigint64_array(),
-                BigUint64 => c.typed_biguint64_array(),
-            }
-            .constructor();
+            let constructor = crate::blob::typed_constructor(view.kind().unwrap(), cx);
             let buffer = self.value(&view.buffer(cx)?, cx)?;
             constructor.construct(
                 &[

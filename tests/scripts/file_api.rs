@@ -7,7 +7,7 @@ const ROOT: &str = "script/tests/upstream";
 // Run each original script with its declared helper scripts, in order.
 // The Window has an HTML body and a virtual clock for queued file tasks.
 // WPT subset-tests.js reads location.search to choose its declared variant.
-fn run(sources: Vec<String>) -> Value {
+pub(super) fn run(sources: Vec<String>) -> Value {
     let mut scripts = vec![json!(HARNESS), json!(REPORT)];
     scripts.extend(sources.into_iter().map(Value::String));
     scripts.extend([
@@ -16,12 +16,12 @@ fn run(sources: Vec<String>) -> Value {
         json!({"phase":"complete"}),
     ]);
     let result = run_window(
-        json!({"virtualTime":true,"nodes":[{"tagName":"html","children":[1,2]},{"tagName":"head"},{"tagName":"body"}],"parents":[null,0,0],"selectors":{},"scripts":scripts,"pumpMs":5000}),
+        json!({"testGc":true,"virtualTime":true,"nodes":[{"tagName":"html","children":[1,2]},{"tagName":"head"},{"tagName":"body"}],"parents":[null,0,0],"selectors":{},"scripts":scripts,"pumpMs":5000}),
     );
     serde_json::from_str(&result).unwrap_or_else(|_| panic!("Missing completion report: {result}"))
 }
 
-fn fixture(path: &str, query: &str) -> Value {
+pub(super) fn fixture(path: &str, query: &str) -> Value {
     let file = Path::new(ROOT).join(path);
     let source = fs::read_to_string(&file).unwrap();
     let mut scripts = vec![];
@@ -50,7 +50,7 @@ fn fixture(path: &str, query: &str) -> Value {
     run(scripts)
 }
 
-fn passing(cases: &[(&str, usize)], expected: usize) {
+pub(super) fn passing(cases: &[(&str, usize)], expected: usize) {
     for &(path, count) in cases {
         assert_eq!(
             fixture(path, ""),
@@ -74,6 +74,9 @@ fn upstream_fileapi() {
             ("FileAPI/blob/Blob-slice-overflow.any.js", 4),
             ("FileAPI/blob/Blob-slice.any.js", 150),
             ("FileAPI/blob/Blob-text.any.js", 8),
+            ("FileAPI/blob/Blob-newobject.any.js", 4),
+            ("FileAPI/blob/Blob-stream.any.js", 6),
+            ("FileAPI/blob/Blob-textStream.any.js", 8),
             ("FileAPI/file/File-constructor-endings.any.js", 11),
             ("FileAPI/file/File-constructor.any.js", 51),
             ("FileAPI/fileReader.any.js", 4),
@@ -115,7 +118,7 @@ fn upstream_fileapi() {
             ("FileAPI/reading-data-section/filereader_result.any.js", 12),
             ("FileAPI/unicode.any.js", 4),
         ],
-        381,
+        399,
     );
 }
 
@@ -235,11 +238,6 @@ fn known_file_api_differences() {
     ))
     .unwrap();
     super::events::check_baseline(&script, 3, &expected);
-    // The stream interface isn't implemented. Do not count this case as a pass.
-    assert_eq!(
-        fixture("FileAPI/blob/Blob-newobject.any.js", ""),
-        json!({"status":0,"count":4,"failures":[["Blob.stream() returns [NewObject]","not a callable function"]]})
-    );
 }
 
 #[test]

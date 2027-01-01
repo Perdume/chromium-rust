@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>한글을 나눠 읽기</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#123c37;background:#f3f6f2;font:16px sans-serif}
+main{margin:auto;max-width:880px;padding:36px 6vw}
+header,nav,section,footer,article,div{display:flex;align-items:center;justify-content:space-between}
+header{color:#53716b;border-bottom:1px solid #c4d6d1;padding-bottom:16px;font:14px monospace}
+strong{color:#076c5a;letter-spacing:2px}
+h1{font-size:33px;letter-spacing:-1px;margin:22px 0 7px}
+p{margin:0;color:#526b67;line-height:1.6}
+nav{gap:8px;justify-content:flex-start;margin:20px 0}
+button{border:1px solid #bfcfc9;background:white;border-radius:20px;color:#183f38;font:bold 15px sans-serif;padding:9px 19px}
+button.on{background:#086451;color:white;border-color:#086451}
+article{background:#fff;border-radius:15px;border:1px solid #ccdcd4;display:block;padding:20px 24px}
+section{color:#607a72;font-size:14px;padding-bottom:10px}
+div{border-top:1px solid #e2ece7;min-height:46px}
+i{width:20%;font-style:normal;color:#57716b}
+code{width:53%;font:bold 18px monospace;color:#076c5a}
+span{width:27%;text-align:right}
+b{font-size:18px;color:#123c37}
+small{font-size:14px;color:#a05123}
+footer{margin-top:10px;background:#dff1e9;border-radius:9px;padding:13px 16px}
+em{font-style:normal;font-weight:bold;font-size:21px}
+aside{font-size:14px;margin-top:14px;color:#526b67}
+@media(max-width:530px){main{padding:22px 4vw}header,section,small{font-size:12px}button{font-size:13px;padding:9px 13px}article{padding:14px}code{font-size:14px}i{font-size:12px}h1{font-size:27px}}
+</style>
+<main>
+<header><strong>STREAM LAB</strong>CHROMIUM RUST 0.21</header>
+<h1>한글을 나눠 읽기</h1>
+<p>‘봄바람’을 한 번에 몇 바이트씩 읽을지 골라 보세요.</p>
+<nav><button id="n2">2바이트</button><button id="n3">3바이트</button><button id="n4">4바이트</button></nav>
+<article>
+<section><i>읽기</i><code style="font:inherit;color:inherit">UTF-8 바이트</code><span>완성된 글자</span></section>
+<div id="rows" style="display:block;border:0"></div>
+<footer><em id="word"></em><span id="total" style="width:auto"></span></footer>
+</article>
+<aside>이 단어의 각 글자는 UTF-8로 3바이트입니다. 디코더는 나머지 바이트가 도착할 때까지 기다립니다.</aside>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const file=new Blob(["봄바람"]);
+let ticket=0;
+function cell(parent,tag,text){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  parent.appendChild(node);
+  return node;
+}
+async function read(n){
+  const current=++ticket;
+  for(const size of [2,3,4])el("n"+size).className=size===n?"on":"";
+  const reader=file.stream().getReader({mode:"byob"});
+  const decoder=new TextDecoder();
+  let text="",count=0;
+  const rows=document.createDocumentFragment();
+  try{
+    for(;;){
+      const {value,done}=await reader.read(new Uint8Array(n));
+      if(ticket!==current){await reader.cancel();return;}
+      if(done)break;
+      const letters=decoder.decode(value,{stream:true});
+      text+=letters;
+      const row=cell(rows,"div","");
+      cell(row,"i",++count+"회");
+      cell(row,"code",Array.from(value,v=>v.toString(16).padStart(2,"0").toUpperCase()).join(" "));
+      cell(cell(row,"span",""),letters?"b":"small",letters||"대기 중");
+    }
+    el("rows").textContent="";
+    el("rows").appendChild(rows);
+    el("word").textContent=text+decoder.decode();
+    el("total").textContent=count+"회 읽기 · "+file.size+"바이트";
+  }finally{reader.releaseLock();}
+}
+for(const n of [2,3,4])el("n"+n).addEventListener("click",()=>read(n));
+read(4);
+</script>
+</html>

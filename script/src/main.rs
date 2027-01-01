@@ -28,6 +28,16 @@ struct Realm {
 impl Realm {
     fn new(data: &Value) -> JsResult<Self> {
         let mut cx = timers::context(data["virtualTime"] == true)?;
+        if data["testGc"] == true && data["virtualTime"] == true {
+            cx.register_global_builtin_callable(
+                js_string!("gc"),
+                0,
+                boa_engine::NativeFunction::from_fn_ptr(|_, _, _| {
+                    boa_gc::force_collect();
+                    Ok(JsValue::undefined())
+                }),
+            )?;
+        }
         events::install(&mut cx)?;
         media::install(&mut cx)?;
         uri::install(&mut cx)?;

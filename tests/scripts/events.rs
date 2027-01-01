@@ -162,8 +162,11 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
 }
 
 pub(super) fn check_baseline(source: &str, count: usize, expected: &str) {
-    use std::fmt::Write as _;
     let result: serde_json::Value = serde_json::from_str(&window_script(source)).unwrap();
+    check_result_baseline(&result, count, expected);
+}
+pub(super) fn check_result_baseline(result: &serde_json::Value, count: usize, expected: &str) {
+    use std::fmt::Write as _;
     assert_eq!(result["status"], 0);
     assert_eq!(result["count"], count);
     let mut observed = String::from("This is a testharness.js-based test.\n");

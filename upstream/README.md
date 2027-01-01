@@ -36,6 +36,10 @@
 | Blink core/url/url.cc, url.idl, url_utils.cc, url_utils_read_only.cc | script/src/web_url.rs | URL 생성, parse, canParse, 문자열 변환, origin 및 주소 구성 요소. 실제 파싱과 변경은 rust-url 사용 |
 | Blink core/url/url_search_params.cc, url_search_params.idl, url.cc, url_utils.cc, platform/weborigin/kurl.cc, url/url_canon_pathurl.cc | script/src/web_url.rs, script/src/web_url/{params,init}.rs | 주소에 연결된 목록과 독립 목록, 문자열 및 순회 가능한 입력과 레코드 변환, 중복 처리, UTF-16 순서의 안정 정렬, 변경이 반영되는 반복자 |
 | Blink platform/network/form_data_encoder.cc, core/html/forms/form_data.cc | script/src/web_url/{form,params}.rs | 문자열과 파일 항목, 파일명 지정에 따른 복제, UTF-8 쿼리 해석, 개행을 보존하는 폼 인코딩 |
+| Blink core/fileapi/blob.cc의 stream과 textStream, core/fetch/body_stream_buffer.cc, blob_bytes_consumer.cc, core/streams/text_decoder_transformer.cc | script/src/blob/streams/mod.rs | 메모리의 Blob을 읽기 요청에 따라 비동기로 분할하고 UTF-8 디코더 상태를 유지. 저장소와 작업 스케줄링은 자체 구현 |
+| Blink core/streams/readable_stream.cc, readable_stream_default_controller.cc, readable_stream_default_reader.cc, readable_stream_generic_reader.cc, queue_with_sizes.cc, 두 queuing_strategy 구현 | script/src/blob/streams/{mod,reader,strategy}.rs | 잠금과 해제, 시작 및 읽기 순서, 대기열 크기와 추가 읽기 조건, 종료와 취소, 오류 전파 |
+| Blink core/streams/readable_byte_stream_controller.cc, readable_stream_byob_reader.cc, readable_stream_byob_request.cc | script/src/blob/streams/bytes.rs | 버퍼 이전, 최소 읽기 단위, 정렬과 나머지, respond와 respondWithNewView, 자동 할당 |
+| Blink core/streams/readable_stream.cc의 IterationSource, tee_engine.cc, byte_stream_tee_engine.cc | script/src/blob/streams/{iteration,tee}.rs | 비동기 반복과 중단, 두 분기의 읽기와 취소, 바이트 복제 |
 | Blink core/fileapi/blob.cc, file.cc, platform/blob/blob_data.cc, platform/wtf/text/line_ending.cc | script/src/blob/{mod,data}.rs, script/src/sequence.rs | BlobPart 변환, 생성 시점의 바이트 복사, Linux 개행 처리, MIME 유형 정규화, 바이트 범위 계산, 수정 시각과 읽기 |
 | Blink core/fileapi/file_reader.cc, file_reader_data.cc, core/events/progress_event.cc | script/src/events/{reader,payload}.rs, script/src/timers/mod.rs | 읽기 상태 전환, 중단과 재진입, 진행 이벤트, 바이트 버퍼 및 바이너리 문자열, 텍스트와 데이터 URL 변환 |
 | Blink modules/encoding/text_encoder.cc, text_decoder.cc | script/src/blob/{encoder,decoder}.rs | UTF-16 단위 수와 UTF-8 바이트 수, 분할 입력과 오류 처리, BOM 옵션. 라벨 표와 코덱은 encoding_rs 사용 |
@@ -108,7 +112,7 @@ for file in script/tests/upstream/dom-events/*; do
 done
 find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl \
      script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
-     script/tests/upstream/webmessaging script/tests/upstream/xhr -type f | while read -r file; do
+     script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/xhr -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
 done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
@@ -132,6 +136,7 @@ done
 ./upstream/compare-modules.sh ../reference
 ./upstream/compare-form.sh ../reference
 ./upstream/compare-blob.sh ../reference
+./upstream/compare-streams.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -150,10 +155,13 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- `compare-streams.sh`는 Blink의 GetDesiredSize, CanCloseOrEnqueue, ShouldCallPull 함수를 추출해 1,764개 상태에서 추가 읽기 여부를 대조합니다. FillPullIntoDescriptorFromQueue의 크기 계산 부분은 100,000개 입력으로 복사할 바이트 수와 최소 길이 충족 여부를 대조합니다. 두 비교 모두 일치했습니다. 이 검사는 JavaScript 콜백 순서나 복사 후 바이트 내용을 검증하지 않습니다.
 - `compare-blob.sh`는 Blink의 ClampSliceOffsets, IsValidBlobType, NormalizeType 함수를 원본에서 추출합니다. 빈 파일, 음수 인덱스, 64비트 양끝값을 포함한 100,000개 범위의 시작과 끝을 대조합니다. 65,536개 UTF-16 코드 단위 각각의 MIME 유형 처리와 65,535자 및 65,536자 경계도 검사합니다. 문자열 저장과 ASCII 소문자 변환에는 독립 비교 프로그램의 어댑터를 사용합니다.
-- `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,757개 항목 중 11,683개가 통과합니다. File API의 JS 기본 검사 381개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 다섯 파일은 152개 중 78개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
+- `tests/scripts/streams.rs`에서 실행하는 Streams 원본 WPT 24개 파일의 Window 검사 558개 중 549개가 통과합니다. 비동기 반복 41개, 일반 스트림과 바이트 스트림의 tee 66개, 최소 읽기 길이 24개가 포함됩니다. 9개 실패 중 잘못된 type에 대한 RangeError 1개는 고정된 Blink 기대 파일과 일치합니다. 나머지는 WebAssembly.Memory 4개, 쓰기 스트림과 파이프 기능 4개입니다. Chromium에서 실패로 기록한 두 검사에서는 Rust가 표준 기대값을 충족합니다. 비동기 반복자의 return.length는 1이며, 두 BYOB 요청을 모두 처리한 뒤 읽기 결과의 then 속성에 접근합니다.
+- 별도로 `Blob-stream-byob-crash.html` 원본의 헤드리스 실행과 마지막 await 이후에 표시를 추가한 실행을 검사합니다. 자체 검사로 UTF-8 청크 경계, 미완성 입력, 70,000바이트 이상 읽기, 잠금 교체, 부분 요소에서의 오류와 분기 버퍼 독립성을 확인합니다.
+- `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,771개 항목 중 11,698개가 통과합니다. File API의 JS 기본 검사 399개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 네 파일은 148개 중 75개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
 - JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 테스트 실행기가 `location.search`를 제공해 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
-- `filereader_readAsText_blob_type_charset`은 3개 중 2개가 원본 Chromium 기대 파일과 같은 실패입니다. 명시한 인코딩이 없으면 Blob의 charset을 무시하고 UTF-8을 기본으로 사용합니다. 바이트 순서 표시가 있으면 우선합니다. `Blob-newobject`는 stream() 항목 1개가 실패합니다. `encodeInto`, `textdecoder-copy`, `textdecoder-streaming`은 공용 sab.js가 WebAssembly.Memory를 통해 공유 버퍼를 만들지 못해 각각 54개, 1개, 16개가 실패합니다. Chromium의 encodeInto 기대 파일은 42개 실패를 기록하므로 같은 결과로 간주할 수 없습니다.
+- `filereader_readAsText_blob_type_charset`은 3개 중 2개가 원본 Chromium 기대 파일과 같은 실패입니다. 명시한 인코딩이 없으면 Blob의 charset을 무시하고 UTF-8을 기본으로 사용합니다. 바이트 순서 표시가 있으면 우선합니다. `Blob-newobject` 4개와 `Blob-stream` 6개, `Blob-textStream` 8개가 통과합니다. 테스트 전용 요청에서 가상 시간과 testGc를 함께 켜면 Boa의 가비지 컬렉션을 직접 호출합니다. `encodeInto`, `textdecoder-copy`, `textdecoder-streaming`은 공용 sab.js가 WebAssembly.Memory를 통해 공유 버퍼를 만들지 못해 각각 54개, 1개, 16개가 실패합니다. Chromium의 encodeInto 기대 파일은 42개 실패를 기록하므로 같은 결과로 간주할 수 없습니다.
 - `tests/scripts/url.rs`는 아래 URL 기본 항목에 더해 원본 WPT 12개에서 URLSearchParams 관련 94개 항목을 Window 환경으로 검사합니다. 92개가 표준 기대값과 같습니다. 나머지 2개는 `data:space    ?test`처럼 경로 끝에 공백이 있는 주소에서 쿼리와 프래그먼트를 지우는 경우입니다. Chromium 156은 공백을 유지하고 WPT는 마지막 공백을 `%20`으로 바꾸길 기대합니다. `urlsearchparams-delete.any-expected.txt`와 실패 메시지 전체를 비교합니다.
 - `compare-form.sh`는 Blink FormDataEncoder의 원본 함수 4개를 추출해 유니코드 스칼라 값 1,112,064개를 각각 키와 값에 넣습니다. 256쌍씩 묶어서 구분자를 포함한 모든 출력 바이트를 대조하고 다시 파싱해 원래 목록과 비교합니다. 텍스트 폼의 개행 정규화와 multipart는 이 검사에 포함되지 않습니다.
 - `tests/scripts/events.rs`는 Web IDL의 DOMException WPT 6개에서 125개 항목을 Window 환경으로 검사합니다. 120개가 통과합니다. custom-bindings의 실패 1건은 원본 기대 파일과 일치하고 stack-accessor의 실패 4건은 원본 실패 6건의 일부입니다. Boa에 있는 `Error.prototype.stack` 접근자가 이 버전의 V8에는 없어서 속성 설명자 및 대입 결과를 검사하는 두 항목은 Rust에서만 통과합니다. 이 차이를 테스트에서 명시적으로 확인합니다.
@@ -185,7 +193,9 @@ done
 
 ## 현재 차이
 
-파일 데이터는 문서 메모리에 보관하며 OS 파일 선택기, 디스크 기반 Blob 저장소와 파일 접근 권한 관리는 없습니다. 연속 읽기는 완료 시점의 진행 상태만 알리고 대용량 I/O, 읽기 동시성 제한, 주기적인 중간 알림을 재현하지 않습니다. Blob.stream, FileReaderSync, 공유 버퍼, WebAssembly는 미구현입니다. Boa의 float16 및 experimental 기능으로 Float16Array와 ArrayBuffer.transfer를 사용합니다. V8의 배열 버퍼 코드 전체를 이식하지 않았습니다.
+읽기 스트림은 Boa의 Promise와 Rust 작업 대기열을 사용합니다. Blob은 요청에 따라 최대 64 KiB씩 나누며 Blink의 Mojo 파이프와 청크 경계를 맞추지 않습니다. 자동 할당 한도는 한 번에 64 MiB입니다. 바이트 분기는 원본 바이트 요청에 버퍼 사본을 사용하므로 원본의 모든 이전 시점과 메모리 동작이 같지는 않습니다. WritableStream, TransformStream, pipeTo, pipeThrough, 스트림 전송과 네트워크 응답 연동은 미구현입니다.
+
+파일 데이터는 문서 메모리에 보관하며 OS 파일 선택기, 디스크 기반 Blob 저장소와 파일 접근 권한 관리는 없습니다. 연속 읽기는 완료 시점의 진행 상태만 알리고 대용량 I/O, 읽기 동시성 제한, 주기적인 중간 알림을 재현하지 않습니다. FileReaderSync, 공유 버퍼, WebAssembly는 미구현입니다. Boa의 float16 및 experimental 기능으로 Float16Array와 ArrayBuffer.transfer를 사용합니다. V8의 배열 버퍼 코드 전체를 이식하지 않았습니다.
 
 메시지 포트는 같은 문서의 큐를 사용합니다. 브라우저 프로세스 간 전송, 별도 스레드, 객체 직렬화 바이트 형식, Map과 Set 등의 객체 복사와 모든 예외 순서는 검증하지 않았습니다. HTMLSelectElement는 단순한 옵션 순회를 지원하며 전체 폼 동작은 지원하지 않습니다.
 

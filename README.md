@@ -1,4 +1,4 @@
-# Chromium Rust 0.20.0
+# Chromium Rust 0.21.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -37,6 +37,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.19.0에서는 `URL.searchParams`와 주소의 쿼리가 양방향으로 갱신됩니다. [주말 산책 지도](examples/query.html)에서 공원이나 책방을 누르면 같은 이름의 `via` 항목을 추가하거나 선택한 장소만 지웁니다. 처음으로 버튼은 주소의 쿼리를 바꾸고 기존 목록으로 화면을 다시 그립니다. 인터넷 연결 없이 실행할 수 있습니다.
 
 0.20.0에서는 메모리에서 파일을 만들고 비동기로 읽을 수 있습니다. [글자와 바이트](examples/bytes.html)에서 단어를 고르면 `File`을 만들고 `MessageChannel`로 전달합니다. `FileReader`가 읽은 글자를 `TextEncoder`로 인코딩해 각 글자의 UTF-8 바이트를 16진수로 표시합니다. 예제는 디스크에 파일을 쓰지 않습니다.
+
+0.21.0에서는 `Blob.stream()`으로 바이트를 나눠 읽고 `textStream()`으로 UTF-8 텍스트를 읽을 수 있습니다. [한글을 나눠 읽기](examples/streams.html)에서 버퍼 크기를 2, 3, 4바이트로 바꾸면 ‘봄바람’을 읽는 도중 각 글자가 완성되는 시점을 확인할 수 있습니다.
 
 ## 실행 패키지
 
@@ -139,7 +141,9 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 정적 및 동적 모듈 가져오기와 `import.meta.resolve()`에 같은 규칙을 사용합니다. `imports`에서 개별 이름과 경로 접두사를 매핑하고 `scopes`에서 참조하는 스크립트 URL에 따라 규칙을 지정할 수 있습니다. `URL` 생성자와 `URL.parse()`, `URL.canParse()`, 주소 구성 요소의 조회와 변경을 지원합니다. `URLSearchParams`는 중복 키, 값으로 한정한 검색과 삭제, 정렬, 반복 중 변경, 폼 인코딩을 지원합니다. `FormData`에 문자열과 `Blob`, `File`을 넣고 읽을 수 있습니다. HTML 폼에서 값을 가져오거나 서버에 파일을 올리는 기능은 아직 없습니다.
 
-`Blob`과 `File`에서 `slice()`, `text()`, `arrayBuffer()`, `bytes()`를 지원합니다. 파일 이름은 데이터의 일부로만 취급하며 사용자 디스크의 경로로 열지 않습니다. `FileReader`의 읽기, 취소, 진행 이벤트와 `TextEncoder.encodeInto()`, `TextDecoder`의 연속 디코딩을 구현했습니다. 파일 스트림과 공유 메모리 관련 표준 검사는 아직 통과하지 못했습니다.
+`Blob`과 `File`에서 `slice()`, `text()`, `arrayBuffer()`, `bytes()`를 지원합니다. 파일 이름은 데이터의 일부로만 취급하며 사용자 디스크의 경로로 열지 않습니다. `FileReader`의 읽기, 취소, 진행 이벤트와 `TextEncoder.encodeInto()`, `TextDecoder`의 연속 디코딩을 구현했습니다. 공유 메모리는 지원하지 않습니다.
+
+`ReadableStream`의 기본 리더와 호출자가 버퍼를 넘기는 BYOB 리더, 비동기 반복, `tee()`를 지원합니다. 바이트 스트림의 읽기 요청에 넘긴 배열 버퍼는 분리되므로 결과의 `value`에서 새 뷰를 받아 사용하세요. 쓰기 스트림, `pipeTo()`, `pipeThrough()`와 네트워크 응답 스트림은 아직 지원하지 않습니다.
 
 `MessageChannel`과 `structuredClone()`으로 문서 안에서 일반 객체, 배열, 날짜, 파일, 바이트 버퍼와 뷰를 복사하거나 버퍼와 포트를 이전할 수 있습니다. 모든 객체 형식, 다른 문서와의 통신, Web Worker는 지원하지 않습니다.
 

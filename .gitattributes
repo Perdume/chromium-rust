@@ -12,3 +12,6 @@ script/tests/upstream/webidl/ecmascript-binding/es-exceptions/DOMException-stack
 script/tests/upstream/FileAPI/reading-data-section/filereader_readAsText_blob_type_charset.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/encoding/api-replacement-encodings.any.js whitespace=-blank-at-eof
 script/tests/upstream/encoding/encodeInto.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/streams/readable-streams/bad-strategies.any.js whitespace=-blank-at-eof
+script/tests/upstream/streams/readable-streams/general.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/streams/readable-streams/async-iterator.any-expected.txt whitespace=-blank-at-eof
