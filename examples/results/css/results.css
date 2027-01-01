@@ -1,4 +1,4 @@
-@import "digits.css" supports(display: grid) screen;
+@import "digits.css" supports(font-format(woff2) and font-tech(features-opentype)) screen;
 *{box-sizing:border-box}
 body{background:#f4f2e9;color:#123e37;margin:0;font:16px sans-serif}
 main{max-width:900px;padding:28px 6vw;margin:auto}

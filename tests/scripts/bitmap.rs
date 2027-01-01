@@ -2162,3 +2162,75 @@ fn css_supports_api() {
     });
     assert_eq!(title, "passed");
 }
+
+#[test]
+fn webfont_format_and_tech_import() {
+    let (title, requests) = serve_raw("/start", |path, _, _, _| {
+        match path {
+        "/start"=>("200 OK".into(),"text/html".into(),br#"<!doctype html>
+            <style>
+              @import "never.css" supports(font-tech(features-graphite));
+              @import "fonts.css" supports(font-format(woff2) and font-tech(features-opentype)) screen;
+            </style>
+            <title>waiting</title><script>
+            (async()=>{
+              const names=Array.from(document.fonts,f=>f.family);
+              const [face]=await document.fonts.load("32px Square","AA");
+              const c=new OffscreenCanvas(1,1).getContext("2d");
+              c.font="32px Square";
+              document.title=[names,face.status,c.measureText("AA").width,
+                CSS.supports("font-tech(features-opentype) and font-format(woff2)"),
+                CSS.supports("font-tech(features-graphite)")].join(" ");
+            })()
+            </script>"#.to_vec()),
+        "/fonts.css"=>("200 OK".into(),"text/css".into(),br#"
+            @import "skipped.css" supports(not font-format(woff2));
+            @import "nested.css" layer(type) supports(font-tech(variations));
+        "#.to_vec()),
+        "/nested.css"=>{
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            ("200 OK".into(),"text/css".into(),br#"
+              @supports font-tech(features-opentype) {
+                @font-face{font-family:Square;src:
+                  url(no.woff2) tech(features-graphite),
+                  url(empty.woff2) tech(),
+                  url(quoted.woff2) tech("variations"),
+                  url(invalid.woff2) tech(variations,),
+                  url(bad.woff2) tech(variations, color-svg),
+                  url(missing.woff2) tech(variations features-opentype),
+                  url(reversed.woff2) tech(variations) format(woff2),
+                  url(used.woff2) format(woff2) tech(features-opentype, Variations),
+                  url(last.woff2)}
+              }
+            "#.to_vec())
+        }
+        "/used.woff2"=>("200 OK".into(),"font/woff2".into(),include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec()),
+        p=>panic!("unexpected request {p}")
+    }
+    });
+    assert_eq!(title, "Square loaded 64 true false", "{requests:?}");
+    assert_eq!(
+        requests,
+        ["/start", "/fonts.css", "/nested.css", "/used.woff2"]
+    );
+}
+
+#[test]
+fn webfont_script_tech_hint() {
+    let (title, requests) = serve_raw("/page", |path, _, _, _| {
+        match path {
+        "/page"=>("200 OK".into(),"text/html".into(),br#"<!doctype html>
+        <title>waiting</title><script>
+          const face=new FontFace("Example","url(/never) tech(color-svg), url(/ok) tech(features-opentype)");
+          const bad=new FontFace("Invalid","url(/bad) tech(variations,)");
+          Promise.all([face.load(),bad.loaded.catch(e=>e.name)]).then(([f,error])=>{
+            document.title=[f.status,bad.status,error].join(" ");
+          });
+        </script>"#.to_vec()),
+        "/ok"=>("200 OK".into(),"font/woff2".into(),include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec()),
+        p=>panic!("unexpected request {p}")
+    }
+    });
+    assert_eq!(title, "loaded error SyntaxError", "{requests:?}");
+    assert_eq!(requests, ["/page", "/ok"]);
+}

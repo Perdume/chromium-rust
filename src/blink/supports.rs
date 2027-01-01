@@ -98,13 +98,10 @@ fn operand(p: &mut Parser) -> Parsed {
             while q.next().is_ok() {}
             let supported = match name.to_ascii_lowercase().as_str() {
                 "selector" => RawSelector(q.slice_from(start).into()).eval(&context()),
-                "font-format" => matches!(
-                    keyword.as_deref(),
-                    Some("woff" | "woff2" | "opentype" | "truetype")
-                ),
-                "font-tech" => {
-                    matches!(keyword.as_deref(), Some("features-opentype" | "variations"))
-                }
+                "font-format" => keyword.as_deref().is_some_and(blink_font_support::format),
+                "font-tech" => keyword
+                    .as_deref()
+                    .is_some_and(blink_font_support::technology),
                 _ => false,
             };
             Ok(supported)

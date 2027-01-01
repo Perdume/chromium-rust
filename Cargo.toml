@@ -1,10 +1,11 @@
 [package]
 name = "chromium-rust"
-version = "0.58.0"
+version = "0.59.0"
 edition = "2024"
 description = "Standalone experimental Rust browser for Linux"
 
 [dependencies]
+blink-font-support = { path = "font-support" }
 blink-media = { path = "media" }
 encoding_rs = "0.8"
 html5ever = "0.40"
@@ -40,7 +41,10 @@ opt-level=1
 codegen-units=16
 
 [workspace]
-members = ["paint", "media"]
-default-members = [".", "paint", "media"]
-exclude = ["script"]
+members = ["paint", "media", "font-support"]
+default-members = [".", "paint", "media", "font-support"]
+exclude = ["script", "vendor/stylo"]
 resolver = "3"
+
+[patch.crates-io]
+stylo = { path = "vendor/stylo" }

@@ -1,4 +1,4 @@
-# Chromium Rust 0.58.0
+# Chromium Rust 0.59.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -172,9 +172,11 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.58.0에서는 페이지 스크립트가 `CSS.supports("display", "grid")`와 `CSS.supports("(display: grid) and (color: red)")`로 지원 여부를 확인할 수 있습니다. `CSS.escape()`는 문자열을 CSS 식별자로 쓸 수 있게 변환합니다. 문서 글꼴을 수집할 때 `@supports`와 `@import`의 `supports()` 조건을 확인합니다.
 
-[남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 그리드 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 WOFF2를 지원하면 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
+0.59.0은 일반 CSS, `@import`, `CSS.supports()`와 웹 글꼴 선택에 같은 글꼴 지원 목록을 사용합니다. 예를 들어 `@import "digits.css" supports(font-format(woff2) and font-tech(features-opentype)) screen;`은 화면에 표시할 때 두 조건을 모두 만족하면 스타일시트를 요청합니다. `@font-face`와 `new FontFace()`의 `src`에서 `tech()`로 여러 기술을 요구하면 모두 지원하는 URL만 시도합니다. 목록에 지원하지 않는 기술이 있거나 구문이 잘못되면 다음 후보로 넘어갑니다.
 
-이 기능은 브라우저 설정에서 스크립트 실행을 허용했을 때 작동합니다. 문서당 최대 64개, 압축 해제 후 합계 16,000,000바이트의 글꼴을 전달합니다. 일반 CSS의 적용과 가져오기 요청은 Stylo와 Blitz가 담당하므로 `font-format()` 등 일부 조건에서 문서 글꼴 판정과 차이가 납니다. 여러 글꼴이 든 WOFF2 컬렉션, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
+[남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
+
+일반 CSS의 글꼴 조건은 스크립트를 꺼도 적용됩니다. 문서 글꼴의 로드와 전달에는 브라우저 설정에서 스크립트 실행을 허용해야 합니다. 문서당 최대 64개, 압축 해제 후 합계 16,000,000바이트의 글꼴을 전달합니다. `font-tech()`은 현재 `features-opentype`과 `variations`만 인식합니다. 가변 글꼴 축 제어에는 제한이 있습니다. 여러 글꼴이 든 WOFF2 컬렉션, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
 
 ## 실행 패키지
 
@@ -260,7 +262,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | 영역 | 구현 | 주요 제약 |
 | --- | --- | --- |
 | 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
-| HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
+| HTML 및 CSS | Blitz, html5ever, [Stylo 수정본](upstream/README.md#stylo-수정본), Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
 | 글꼴 및 그래픽 | Parley, HarfRust, Skrifa, 저장소의 Blitz 그리기 모듈과 Blink 계산 코드, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
 | JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 일반 스크립트, 일부 교차 출처 모듈, 일부 이벤트 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |

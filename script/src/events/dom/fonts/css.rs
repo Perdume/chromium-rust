@@ -117,22 +117,23 @@ pub(super) fn sources(input: &str, base: Option<&url::Url>) -> Option<Vec<String
                         Token::QuotedString(s) => (s, true),
                         _ => return Err(cssparser::ParseError::custom(())),
                     };
-                    let name = name.to_ascii_lowercase();
-                    if matches!(
-                        name.as_str(),
-                        "collection" | "opentype" | "truetype" | "woff" | "woff2"
-                    ) || quoted
-                        && matches!(
-                            name.as_str(),
-                            "opentype-variations"
-                                | "truetype-variations"
-                                | "woff-variations"
-                                | "woff2-variations"
-                        )
-                    {
-                        Ok(())
-                    } else {
-                        Err(cssparser::ParseError::custom(()))
+                    blink_font_support::source_format(name, quoted)
+                        .then_some(())
+                        .ok_or_else(|| cssparser::ParseError::custom(()))
+                })?;
+            }
+            // ConsumeFontFaceSrcURI requires at least one tech keyword.
+            // A rejected member skips only its URL, including any nested commas.
+            if p.try_parse(|p| p.expect_function_matching("tech")).is_ok() {
+                p.parse_nested_block(|p| {
+                    loop {
+                        if !blink_font_support::technology(p.expect_ident()?) {
+                            return Err(cssparser::ParseError::custom(()));
+                        }
+                        if p.is_exhausted() {
+                            return Ok(());
+                        }
+                        p.expect_comma()?;
                     }
                 })?;
             }
@@ -328,4 +329,43 @@ fn rule(p: &mut Parser, base: Option<&url::Url>) -> Option<Face> {
 }
 pub(super) fn face_rule(input: &str, base: &url::Url) -> Option<Face> {
     rule(&mut Parser::new(input), Some(base))
+}
+
+#[test]
+#[ignore = "requires upstream/compare-font-tech.sh"]
+fn blink_tech() {
+    let rows = std::fs::read_to_string(std::env::var("BLINK_TECH_VECTORS").unwrap()).unwrap();
+    let mut differences = Vec::new();
+    for row in rows.lines() {
+        let (tag, text) = row.split_once(' ').unwrap();
+        let hint = if tag.starts_with('t') {
+            format!("tech({text})")
+        } else {
+            format!("format(\"{text}\")")
+        };
+        let candidates = sources(&format!("url(https://example.test/font) {hint}"), None);
+        let accepted = candidates.is_some_and(|urls| urls.len() == 1);
+        if accepted != tag.ends_with('1') {
+            assert!(!accepted, "Rust accepted a rejected source {row}");
+            differences.push(text);
+        }
+    }
+    assert_eq!(rows.lines().count(), 4128);
+    assert_eq!(
+        differences,
+        [
+            "collection",
+            "features-aat",
+            "color-colrv0",
+            "color-colrv1",
+            "color-sbix",
+            "color-cbdt",
+            "palettes"
+        ]
+    );
+    println!(
+        "Blink font sources: {} matched, {} unsupported backend features",
+        rows.lines().count() - differences.len(),
+        differences.len()
+    );
 }

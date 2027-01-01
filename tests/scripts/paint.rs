@@ -123,3 +123,26 @@ fn object_fit_and_position_at_two_pixel_ratios() {
         }
     }
 }
+
+#[test]
+fn font_supports_selects_styles_without_scripts() {
+    let body = r#"<style>
+        div { width:80px; height:40px }
+        @supports font-format(WoFf2) and font-tech(features-opentype) {
+            .a { background:red }
+        }
+        @supports (not font-format(svg)) and font-tech(Variations) {
+            .b { background:blue }
+        }
+        @supports font-tech(color-svg) or font-format("woff2") {
+            div.a, div.b { background:lime }
+        }
+    </style><div class=a></div><div class=b></div>"#;
+    for scale in [1, 2] {
+        let pixels = render("font-supports", body, scale);
+        for (y, expected) in [(20, RED), (60, BLUE), (100, WHITE)] {
+            let at = 4 * (640 * scale * y * scale + 20 * scale);
+            assert_eq!(&pixels[at..at + 3], expected, "{y} at {scale}x");
+        }
+    }
+}

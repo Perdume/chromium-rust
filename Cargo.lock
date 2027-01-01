@@ -216,6 +216,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
+name = "blink-font-support"
+version = "0.59.0"
+
+[[package]]
 name = "blink-media"
 version = "0.37.0"
 dependencies = [
@@ -427,11 +431,12 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.58.0"
+version = "0.59.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
  "base64",
+ "blink-font-support",
  "blink-media",
  "blitz-dom",
  "blitz-html",
@@ -2677,13 +2682,12 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.26.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "202a9a53d71ee689f532dc79e7ebc969a0f33c22718943166c4b552597ba5c78"
 dependencies = [
  "app_units",
  "arrayvec",
  "atomic_refcell",
  "bitflags",
+ "blink-font-support",
  "byteorder",
  "cssparser",
  "derive_more",

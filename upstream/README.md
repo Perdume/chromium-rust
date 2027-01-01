@@ -14,6 +14,14 @@
 
 0.22.1부터 [Boa 0.22.0의 Rust 소스와 수정 기록](../script/boa_engine/PATCH.md)을 포함합니다. 쓰기 크기를 계산하는 JavaScript 콜백이 다른 함수에서 예외를 받았을 때, Boa의 `handle_throw`가 호출 스택을 잘못 복원해 바깥 함수 호출이 실패하는 문제를 고쳤습니다. 회귀 검사는 콜백 오류 객체의 동일성과 호출 전후 인수를 모두 확인합니다. 이 수정은 V8 이식 범위에 포함하지 않습니다.
 
+## Stylo 수정본
+
+0.59.0부터 [Stylo 0.26.0](https://github.com/servo/stylo/tree/f8f9c17694db43ca9fa87c167ff2b0e482ddc846/style)의 배포 소스를 `vendor/stylo`에 포함합니다. [MPL 2.0](STYLO-LICENSE-MPL-2.0)이 적용됩니다. Cargo는 루트의 `[patch.crates-io]` 설정을 통해 Blitz에서도 이 수정본을 사용합니다. 이 라이브러리는 Rust로 작성된 CSS 엔진입니다. 해당 배포본의 소스 분량은 Chromium 이식 실적에 포함하지 않습니다.
+
+- `Cargo.toml`에서 브라우저와 실행기가 함께 쓰는 `blink-font-support`를 의존성에 추가합니다.
+- `stylesheets/supports_rule.rs`에서 Servo 빌드의 `font-format()`과 `font-tech()` 판정을 연결합니다. `font_face.rs`에서는 `tech()`를 해석하고 지원하지 않는 글꼴 후보를 제외합니다.
+- [crates.io 배포 파일](https://static.crates.io/crates/stylo/stylo-0.26.0.crate)을 따로 받아 `python3 upstream/check-stylo.py /path/to/stylo-0.26.0.crate`로 확인할 수 있습니다. SHA-256을 확인한 뒤 원본 328개 파일 중 변경한 세 파일의 차이와 나머지 325개의 일치 여부를 출력합니다. 원본의 속성 생성기는 빌드 중 Python을 사용합니다.
+
 ## 원본과의 대응
 
 | 원본 파일 및 함수 | Rust 구현 | 확인한 범위 |
@@ -96,6 +104,7 @@
 | Blink WebFontDecoder::DecodeFontWithIft, third_party/woff2/src/woff2_dec.cc의 ReadWOFF2Header, ReadTableDirectory, ReconstructFont, ReconstructTransformedHmtx | script/src/events/dom/fonts/woff2/mod.rs, fonts/sfnt.rs | 단일 글꼴의 테이블 목록, 블록 크기, 가로 쓰기 폭과 왼쪽 여백, sfnt 디렉터리와 체크섬 |
 | third_party/woff2/src/variable_length.cc, table_tags.cc, woff2_dec.cc의 ReconstructGlyf, TripletDecode, StorePoints, StoreLoca | script/src/events/dom/fonts/woff2/{mod,glyph}.rs | 가변 길이 정수, 태그 63개, 단순·복합 글리프, 경계 상자와 위치 테이블 |
 | Blink WebFontDecoder, OTS src/ots.cc의 ValidateVersionTag, ProcessWOFF, ProcessGeneric, GetTableData | script/src/events/dom/fonts/{woff,sfnt}.rs | WOFF 1 크기, 정렬, 블록 위치, 압축 해제 및 sfnt 재구성. 개별 테이블 검증과 재작성은 제외 |
+| Blink core/css/properties/css_parsing_utils.cc의 IsSupportedKeywordTech 및 IsSupportedKeywordFormat, parser/at_rule_descriptor_parser.cc의 IsSupportedFontFormat과 ConsumeFontFaceSrcURI | font-support/src/lib.rs, src/blink/supports.rs, script/src/events/dom/fonts/css.rs, vendor/stylo | 글꼴 조건을 공유하고 `format()` 다음의 `tech()` 목록과 잘못된 후보 건너뛰기를 처리. Rust에서 사용할 수 있는 형식과 기술만 허용 |
 | Blink AtRuleDescriptorParser의 ConsumeFontFaceSrc, CSSFontFaceSrcValue::IsSupportedFormat | script/src/events/dom/fonts/css.rs | format() 힌트, 잘못된 후보 건너뛰기, 형식 힌트 없는 .eot 제외 |
 | Blink FontFace, CSSFontFace, BinaryDataFontFaceSource, RemoteFontFaceSource | script/src/events/dom/fonts/{mod,css}.rs, script/src/fetch/request/loader.rs | 글꼴 설명자, 바이너리 복사, 여러 URL 순차 시도, 로딩 상태와 실패 원인 |
 | Blink FontFaceSet, FontFaceSetDocument, FontFaceSetLoadEvent | script/src/events/dom/fonts/set.rs, script/src/events/payload.rs | CSS 규칙과 스크립트가 등록한 글꼴, 집합 순회, 로딩 주기별 ready와 이벤트 |
@@ -220,6 +229,7 @@ done
 ./upstream/compare-path.sh ../reference
 ./upstream/compare-text.sh ../reference
 ./upstream/compare-fonts.sh ../reference
+./upstream/compare-font-tech.sh ../reference
 ./upstream/compare-font-invalidation.sh ../reference
 ./upstream/compare-stylesheets.sh ../reference
 ./upstream/compare-imports.sh ../reference
@@ -326,7 +336,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `compare-supports.sh`는 Blink CSSSupportsParser의 조건 처리 반복문과 결과 연산자를 가져옵니다. 참, 거짓, 문법 오류를 나타내는 피연산자를 대역으로 제공해 8,192건을 비교합니다. 별도로 원본 단위 테스트의 AtSupports 및 WindowCSSSupports 21건을 실행합니다. 전체 Blink CSS 어휘 분석기나 속성 파서를 이 비교에 사용하지 않습니다.
 - `compare-escape.sh`는 Blink의 SerializeIdentifier와 문자 이스케이프 함수를 추출합니다. UTF-16 문자 읽기와 출력 버퍼, 16진수 서식은 대역입니다. 65,536개 코드 단위를 순서대로 입력하고 ASCII 한 글자와 맨 앞 하이픈 조합, 서로게이트 쌍을 검사합니다. `tests/scripts/bitmap.rs`에서 원본 WPT `css/cssom/escape.html`의 10개 검사도 실행합니다.
 - CSS.supports와 문서 글꼴 필터가 같은 Rust 판정기를 사용합니다. 선언과 선택자는 Stylo의 표준 모드 파서가 검사합니다. 조건 한 개에 최대 65,536바이트와 32단계 중첩을 허용합니다. 문서별로 2,048바이트 이하의 질의 512건까지 결과를 보관합니다. 실제 브라우저 프로세스가 연결되지 않은 단독 JS 테스트 실행기에서는 지원 질의가 거짓을 반환합니다.
-- `font-format()`은 woff, woff2, opentype, truetype을 인식합니다. `font-tech()`은 features-opentype과 variations만 인식하며 가변 글꼴 축 제어 전체는 구현되지 않았습니다. 일반 스타일의 적용과 CSS 요청 생성은 기존 Stylo 및 Blitz 파서가 담당합니다. 특히 `@import`의 글꼴 형식 조건은 Stylo가 거부해 요청이 생기지 않을 수 있습니다. HTTP 검사에서 그리드 조건으로 가져온 CSS, 거짓 조건의 요청 생략, 중첩 조건의 글꼴, 동적 스타일 삽입 및 삭제를 확인합니다.
+- `font-format()`은 woff, woff2, opentype, truetype을 인식합니다. `font-tech()`은 features-opentype과 variations만 인식하며 가변 글꼴 축 제어 전체는 구현되지 않았습니다. 일반 스타일과 조건부 CSS 요청은 Stylo의 파서에서 같은 키워드 판정기를 호출합니다. 전체 CSS 조건식의 파서와 지원 범위는 여전히 Blink와 다를 수 있습니다. HTTP 검사에서 그리드 조건으로 가져온 CSS, 거짓 조건의 요청 생략, 중첩 조건의 글꼴, 동적 스타일 삽입 및 삭제를 확인합니다.
 - `compare-imports.sh`는 Blink의 RuleSet::AddRulesFromSheet에서 가져오기 반복문을 추출해 파일 32개로 구성한 트리 1,024개의 처리 순서를 비교합니다. 파일 존재 여부와 미디어 조건, 지원 여부는 대역으로 제공하며 레이어의 우선순위는 비교하지 않습니다. 별도 Rust 검사에서 순환, 형제 간 중복 참조, 미디어 조건 변경, 늦은 가져오기 규칙을 다룹니다.
 - `@import`를 해석할 때는 부모 CSS의 리디렉션 결과를 기준으로 상대 경로를 계산하고, 현재 경로의 최초 및 최종 URL과 비교할 때 조각 식별자를 제외합니다. 네트워크 응답 처리가 끝나기 전에 등록된 하위 요청을 추적합니다. HTTP 검사에서는 세 단계 CSS와 순환, 느린 하위 응답, 404 뒤 실행 재개, 글꼴 순서와 측정 폭을 확인합니다. 남산 달리기 예제의 420픽셀 및 840픽셀 너비 PNG를 동일한 인라인 CSS와 비교했습니다.
 - `compare-stylesheets.sh`는 고정한 CSSStyleSheetResource::CanUseSheet에서 로컬 파일 분기를 제외한 HTTP 경로를 추출합니다. 오류 유무, 엄격한 검사와 느슨한 검사, 대소문자를 조합한 입력 8,192건을 비교합니다. 실제 HTTP 로더는 엄격한 검사만 적용합니다. Content-Type의 매개변수를 분리하는 과정은 이 비교에 포함되지 않습니다.
@@ -341,6 +351,8 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `compare-woff.sh`는 고정한 OTS의 ProcessWOFF, ProcessGeneric 중 테이블 중첩 검사까지의 부분, GetTableData를 추출합니다. 정상 입력 5,000건의 sfnt 버전과 태그별 길이·압축 해제 바이트, 잘못된 입력 15,000건의 거부 결과를 비교합니다. 비교 프로그램을 빌드할 때만 C++20 컴파일러와 zlib 개발 파일이 필요합니다. 브라우저는 flate2의 Rust 백엔드를 사용합니다.
 - CSS Fonts 원본 `format-specifiers-variations.html`의 48개 검사는 실제 Ahem.ttf에 여러 형식 힌트를 붙입니다. 유효한 힌트와 실제 내용이 다를 때도 바이트로 형식을 판별합니다. WPT의 pass.woff와 fail.woff는 서로 다른 글리프가 들어 있는 정상 글꼴입니다. 별도 검사에서 각 글리프의 픽셀, 측정 폭, HTTP 요청 순서, 손상된 압축 데이터, 원래 테이블의 체크섬과 전체 sfnt 체크섬을 확인합니다.
 - WOFF 1 입력과 복원 결과를 각각 4,000,000바이트로 제한하며 태그 중복과 테이블 수 4,096개 이상을 거부합니다. Chromium의 크기 제한과 다릅니다. Blitz의 기본 CSS 로더도 별도로 지원 형식의 파일을 요청할 수 있어 요청이 중복되거나 다른 URL이 선택될 수 있습니다. 스크립트 비활성 문서에는 기본 로더만 적용됩니다. `tech()` 힌트는 지원하지 않습니다.
+- `compare-font-tech.sh`는 Blink의 글꼴 형식과 기술 판정 함수, `tech()` 인수 반복문을 추출합니다. 토큰과 키워드 ID는 대역으로 제공하고 실험적 avar2 및 점진적 전송 플래그는 끕니다. 인용한 형식 이름 26개, 기술 목록 4,096개, 미지원 기술 6개 중 4,121건이 일치합니다. 나머지 7건은 collection, features-aat, color-colrv0, color-colrv1, color-sbix, color-cbdt, palettes입니다. 알려진 차이의 목록이 바뀌거나 Blink가 거부한 입력을 받아들이면 검사가 실패합니다.
+- `tests/scripts/paint.rs`는 스크립트를 끈 상태에서 글꼴 조건에 따라 바뀌는 픽셀을 1배와 2배 배율에서 확인합니다. `tests/scripts/bitmap.rs`는 중첩 가져오기, 지원하지 않는 기술과 잘못된 구문으로 인한 요청 생략, 실제 글꼴의 Canvas 측정 폭, 직접 생성한 FontFace의 상태와 오류를 확인합니다.
 - `compare-fonts.sh`는 Blink의 `WeightDistance`와 두 검색 경계 상수를 추출해 정수 굵기 1~1,000에 대해 고정 굵기와 범위가 있는 후보 100,000건의 거리를 비교합니다. 기울기의 각도, 폭과 가변 글꼴 축 선택은 포함하지 않습니다.
 - CSS Font Loading의 원본 HTML 17개 문서에서 64개 검사를 실행합니다. 테스트 서버가 `.sub.html`의 호스트 변수를 로컬 주소로 치환합니다. Canvas에서 실제 글꼴을 사용하는 원본 문서 78개도 검사합니다. 일반 Canvas와 OffscreenCanvas 각각 39개입니다. 원본 TTF 다섯 개와 OTF 한 개의 해시 및 라이선스는 `SHA256SUMS`, `NOTICES`에 기록했습니다.
 - 별도 검사에서는 배열 뷰의 오프셋과 복사, 글꼴별 크기·높이 조정, 문자 범위, 로딩 중 등록 해제, 성공과 실패가 섞인 이벤트의 순서 및 읽기 전용 배열, 스타일 요소 수정, URI 기준 주소, HTTP 상태와 대체 URL을 확인합니다. 다른 출처로 가는 리디렉션은 두 번째 서버로 요청을 보내기 전에 차단합니다.

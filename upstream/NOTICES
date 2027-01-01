@@ -1,6 +1,12 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.58.0.
+Rust translations and modifications for chromium-rust 0.59.0.
+Stylo 0.26.0, copyright The Servo Project Developers and contributors,
+is modified for font feature detection and font source selection.
+Its source code is available under the Mozilla Public License 2.0.
+See STYLO-LICENSE-MPL-2.0 and the vendor/stylo directory in the
+corresponding chromium-rust source archive or repository.
+https://github.com/Perdume/chromium-rust/tree/main/vendor/stylo
 The Blink portions originally licensed under GNU Library GPL v2 or later
 are redistributed under LGPL v2.1 or later. See LGPL-2.1.
 The modified boa_engine and boa_string crates use the MIT license in BOA-LICENSE-MIT.
