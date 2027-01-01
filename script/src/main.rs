@@ -1,4 +1,5 @@
 mod blob;
+mod css;
 mod events;
 mod fetch;
 mod modules;
@@ -43,6 +44,7 @@ impl Realm {
         }
         events::install(&mut cx)?;
         media::install(&mut cx)?;
+        css::install(&mut cx, data["cssQueries"] == true)?;
         uri::install(&mut cx)?;
         // Blink NavigatorBase::platform for the reduced Linux desktop UA.
         let navigator = boa_engine::object::ObjectInitializer::new(&mut cx)

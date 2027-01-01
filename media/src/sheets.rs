@@ -16,7 +16,16 @@ pub enum Rule {
     Face(String),
     Group(String, Vec<Rule>),
 }
-struct Filter {
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Condition {
+    Rule,
+    Import,
+    Window,
+}
+type Evaluate<'a> = &'a dyn Fn(Condition, &str) -> bool;
+
+struct Filter<'a> {
+    evaluate: Evaluate<'a>,
     imports: bool,
     depth: usize,
 }
@@ -27,7 +36,7 @@ fn remaining(p: &mut Parser) -> String {
     p.slice_from(start).trim().to_owned()
 }
 
-impl<'i> QualifiedRuleParser<'i> for Filter {
+impl<'i> QualifiedRuleParser<'i> for Filter<'_> {
     type Prelude = ();
     type QualifiedRule = Rule;
     type Error = ();
@@ -37,7 +46,7 @@ impl<'i> QualifiedRuleParser<'i> for Filter {
     }
 }
 
-impl<'i> AtRuleParser<'i> for Filter {
+impl<'i> AtRuleParser<'i> for Filter<'_> {
     type Prelude = Rule;
     type AtRule = Rule;
     type Error = ();
@@ -60,10 +69,10 @@ impl<'i> AtRuleParser<'i> for Filter {
                     Ok(())
                 })?;
             }
-            // Leave supports() imports to the layout engine until their
-            // condition can be evaluated by both consumers.
             if p.try_parse(|p| p.expect_function_matching("supports"))
                 .is_ok()
+                && !p
+                    .parse_nested_block(|q| Ok((self.evaluate)(Condition::Import, &remaining(q))))?
             {
                 return Err(ParseError::custom(()));
             }
@@ -74,6 +83,13 @@ impl<'i> AtRuleParser<'i> for Filter {
             return Ok(Rule::Group(String::new(), vec![]));
         }
         self.imports = false;
+        if name.eq_ignore_ascii_case("supports") {
+            return if (self.evaluate)(Condition::Rule, &remaining(p)) {
+                Ok(Rule::Group(String::new(), vec![]))
+            } else {
+                Err(ParseError::custom(()))
+            };
+        }
         if name.eq_ignore_ascii_case("media") {
             return Ok(Rule::Group(remaining(p), vec![]));
         }
@@ -99,7 +115,7 @@ impl<'i> AtRuleParser<'i> for Filter {
         match rule {
             Rule::Face(_) => Ok(Rule::Face(remaining(p))),
             Rule::Group(query, _) if self.depth < MAX_DEPTH => {
-                let children = collect(p, self.depth + 1);
+                let children = collect(p, self.depth + 1, self.evaluate);
                 if children.is_empty() {
                     return Err(ParseError::custom(()));
                 }
@@ -109,8 +125,9 @@ impl<'i> AtRuleParser<'i> for Filter {
         }
     }
 }
-fn collect(p: &mut Parser, depth: usize) -> Vec<Rule> {
+fn collect(p: &mut Parser, depth: usize, evaluate: Evaluate<'_>) -> Vec<Rule> {
     let mut filter = Filter {
+        evaluate,
         imports: depth == 0,
         depth,
     };
@@ -119,11 +136,15 @@ fn collect(p: &mut Parser, depth: usize) -> Vec<Rule> {
         .take(4096)
         .collect()
 }
-pub fn parse(css: &str) -> Vec<Rule> {
+pub fn parse(css: &str, evaluate: Evaluate<'_>) -> Vec<Rule> {
     if !css.contains('@') {
         return vec![];
     }
-    collect(&mut Parser::new(css.trim_start_matches('\u{feff}')), 0)
+    collect(
+        &mut Parser::new(css.trim_start_matches('\u{feff}')),
+        0,
+        evaluate,
+    )
 }
 
 pub fn key(mut url: Url) -> String {
@@ -241,7 +262,7 @@ mod tests {
         .enumerate()
         {
             let url = format!("https://example.test/{i}");
-            sheets.insert(url.clone(), (url, parse(css)));
+            sheets.insert(url.clone(), (url, parse(css, &|_, _| false)));
         }
         assert_eq!(order(&sheets, 800.), ["layer", "layer", "second", "main"]);
         assert_eq!(order(&sheets, 400.), ["layer", "second", "small", "main"]);
@@ -276,7 +297,7 @@ mod tests {
             for (i, mut text) in css.into_iter().enumerate() {
                 let url = format!("https://example.test/{i}");
                 write!(&mut text, "@font-face{{{i}}}").unwrap();
-                sheets.insert(url.clone(), (url, parse(&text)));
+                sheets.insert(url.clone(), (url, parse(&text, &|_, _| false)));
             }
             assert_eq!(order(&sheets, 800.), fields.collect::<Vec<_>>());
         }

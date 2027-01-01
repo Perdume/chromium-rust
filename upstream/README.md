@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,813개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,822개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -88,6 +88,7 @@
 | Blink OffscreenCanvas, OffscreenCanvasModule, HTMLCanvasElementModule, OffscreenCanvasRenderingContext2D, V8ScriptValueSerializer | script/src/events/dom/canvas/{offscreen,paint}.rs, script/src/events/dom/canvas.rs, script/src/events/messaging/clone.rs | 2D 컨텍스트, 불투명 버퍼, 크기 변경, 비트맵 소유권 이전, 원래 요소에 표시, 전송 목록 검사와 분리 |
 | Blink WindowProperties::AnonymousNamedGetter, WindowNameCollection::ElementMatches | script/src/events/dom/{lists,bridge}.rs | 현재 문서의 id 및 form, img, embed, object의 name으로 창에서 요소를 조회하고 여러 요소가 일치할 때 실시간 HTMLCollection 반환 |
 | Blink Canvas2DRecorderContext::drawImage, CanvasRenderingContext::AdjustRectForCanvas, ClipRectsToImageRect, gfx::RectF | script/src/events/dom/canvas/draw.rs | 인자 변환 후 원본 복사, 음수 크기 정규화, 원본과 출력 사각형의 비례 자르기, 픽셀 샘플링 |
+| Blink core/css/parser/css_supports_parser.{cc,h}, css_parser.cc의 ParseSupportsCondition, css_parser_impl.cc의 ConsumeImportRule, dom_window_css.cc와 css_markup.cc의 SerializeIdentifier | src/blink/supports.rs, media/src/sheets.rs, src/script.rs, script/src/css.rs | 조건식과 선언의 구분, 논리 연산과 잘못된 구문, CSS.supports 두 호출 형식, CSS.escape의 UTF-16 식별자 직렬화, 조건부 문서 글꼴 |
 | Blink core/css/rule_set.cc의 AddRulesFromSheet, style_rule_import.cc의 RequestStyleSheet와 IsLoading, style_sheet_contents.cc의 IsLoading과 CheckLoaded | media/src/sheets.rs, src/network/sheets.rs, src/network.rs, src/engine.rs, script/src/events/dom/fonts/set.rs | 가져온 스타일시트의 순서, 조건, 조상 URL을 통한 순환 차단, 가져오기 완료에 따른 스크립트 재개와 글꼴 연결 |
 | Blink core/loader/resource/css_style_sheet_resource.cc의 CanUseSheet, core/dom/document.h의 IsScriptExecutionReady, core/script/html_parser_script_runner.cc | src/network/sheets.rs, src/network.rs, src/blink/loader.rs, src/engine.rs | HTTP 스타일시트의 MIME 검사, 렌더링을 차단하는 CSS와 파서 스크립트의 순서 |
 | Blink core/css/font_face_cache.cc의 Add, Remove, ClearCSSConnected | script/src/events/dom/fonts/set.rs, script/src/events/dom/fonts/layout.rs, src/script.rs | 연결된 스타일시트의 글꼴을 DOM 순서로 합치고 바뀌지 않은 규칙의 글꼴 객체 유지 |
@@ -222,6 +223,8 @@ done
 ./upstream/compare-font-invalidation.sh ../reference
 ./upstream/compare-stylesheets.sh ../reference
 ./upstream/compare-imports.sh ../reference
+./upstream/compare-supports.sh ../reference
+./upstream/compare-escape.sh ../reference
 ./upstream/compare-woff.sh ../reference
 ./upstream/compare-woff2.sh ../reference
 sha256sum -c upstream/FONT-SHA256SUMS
@@ -320,10 +323,14 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/bitmap.rs`에서 Window용 Base64 WPT 380개, ImageData 생성과 배열 동작 27개, MIME이 잘못 지정된 Blob과 큰 좌표의 ImageBitmap 검사 8개를 실행합니다. Base64는 원본 JSON을 HTTP로 가져오며 캔버스 검사는 원본 HTML과 공용 JS 및 CSS를 사용합니다. 자체 검사는 배열의 오프셋, 분리된 버퍼, 전송 도중의 재진입, 늦게 도착한 결과의 폐기와 최종 PNG의 픽셀을 확인합니다.
 - `compare-bitmap.sh`가 고정 버전의 NormalizedCropRect와 ParseDstSize를 추출합니다. 폭과 높이의 부호 및 지정 여부를 바꾼 100,000건에서 정규화된 좌표와 크기를 비교합니다. C++ 참조 프로그램은 이 검사를 할 때만 빌드합니다. 디코딩, 보간 및 픽셀 합성 전체에 대한 일치 검사는 남아 있습니다.
 - ImageData는 Uint8ClampedArray, Float16Array, Float32Array를 유지합니다. 그리기와 비트맵 변환에는 8비트 RGBA를 사용하므로 원본의 부동소수점 정밀도나 광색역을 유지하지 않습니다. colorSpaceConversion은 입력값만 검증합니다. `image` 크레이트의 보간 방식은 Skia와 다르며 사각형과 경로는 픽셀 중심의 포함 여부로 그립니다.
+- `compare-supports.sh`는 Blink CSSSupportsParser의 조건 처리 반복문과 결과 연산자를 가져옵니다. 참, 거짓, 문법 오류를 나타내는 피연산자를 대역으로 제공해 8,192건을 비교합니다. 별도로 원본 단위 테스트의 AtSupports 및 WindowCSSSupports 21건을 실행합니다. 전체 Blink CSS 어휘 분석기나 속성 파서를 이 비교에 사용하지 않습니다.
+- `compare-escape.sh`는 Blink의 SerializeIdentifier와 문자 이스케이프 함수를 추출합니다. UTF-16 문자 읽기와 출력 버퍼, 16진수 서식은 대역입니다. 65,536개 코드 단위를 순서대로 입력하고 ASCII 한 글자와 맨 앞 하이픈 조합, 서로게이트 쌍을 검사합니다. `tests/scripts/bitmap.rs`에서 원본 WPT `css/cssom/escape.html`의 10개 검사도 실행합니다.
+- CSS.supports와 문서 글꼴 필터가 같은 Rust 판정기를 사용합니다. 선언과 선택자는 Stylo의 표준 모드 파서가 검사합니다. 조건 한 개에 최대 65,536바이트와 32단계 중첩을 허용합니다. 문서별로 2,048바이트 이하의 질의 512건까지 결과를 보관합니다. 실제 브라우저 프로세스가 연결되지 않은 단독 JS 테스트 실행기에서는 지원 질의가 거짓을 반환합니다.
+- `font-format()`은 woff, woff2, opentype, truetype을 인식합니다. `font-tech()`은 features-opentype과 variations만 인식하며 가변 글꼴 축 제어 전체는 구현되지 않았습니다. 일반 스타일의 적용과 CSS 요청 생성은 기존 Stylo 및 Blitz 파서가 담당합니다. 특히 `@import`의 글꼴 형식 조건은 Stylo가 거부해 요청이 생기지 않을 수 있습니다. HTTP 검사에서 그리드 조건으로 가져온 CSS, 거짓 조건의 요청 생략, 중첩 조건의 글꼴, 동적 스타일 삽입 및 삭제를 확인합니다.
 - `compare-imports.sh`는 Blink의 RuleSet::AddRulesFromSheet에서 가져오기 반복문을 추출해 파일 32개로 구성한 트리 1,024개의 처리 순서를 비교합니다. 파일 존재 여부와 미디어 조건, 지원 여부는 대역으로 제공하며 레이어의 우선순위는 비교하지 않습니다. 별도 Rust 검사에서 순환, 형제 간 중복 참조, 미디어 조건 변경, 늦은 가져오기 규칙을 다룹니다.
 - `@import`를 해석할 때는 부모 CSS의 리디렉션 결과를 기준으로 상대 경로를 계산하고, 현재 경로의 최초 및 최종 URL과 비교할 때 조각 식별자를 제외합니다. 네트워크 응답 처리가 끝나기 전에 등록된 하위 요청을 추적합니다. HTTP 검사에서는 세 단계 CSS와 순환, 느린 하위 응답, 404 뒤 실행 재개, 글꼴 순서와 측정 폭을 확인합니다. 남산 달리기 예제의 420픽셀 및 840픽셀 너비 PNG를 동일한 인라인 CSS와 비교했습니다.
 - `compare-stylesheets.sh`는 고정한 CSSStyleSheetResource::CanUseSheet에서 로컬 파일 분기를 제외한 HTTP 경로를 추출합니다. 오류 유무, 엄격한 검사와 느슨한 검사, 대소문자를 조합한 입력 8,192건을 비교합니다. 실제 HTTP 로더는 엄격한 검사만 적용합니다. Content-Type의 매개변수를 분리하는 과정은 이 비교에 포함되지 않습니다.
-- 외부 CSS를 요청할 때 `Accept: text/css,*/*;q=0.1`을 보내고 이미 받은 응답에서 가져오기 경로와 미디어 조건, 글꼴 선언을 골라냅니다. 문서와 출처가 같은 최초 URL, 모든 리디렉션과 최종 URL을 확인합니다. 문서당 요청 URL 64개와 규칙의 JSON 크기 합계 4,000,000바이트를 한도로 둡니다. 같은 URL을 여러 번 받으면 마지막으로 전달된 규칙을 사용합니다. 가져오기 및 그룹 중첩은 각각 16단계까지 처리합니다. 규칙 목록당 최대 4,096개를 보관하며 한 번에 8,192개까지 순회하고 글꼴 선언은 1,024개까지 처리합니다. `@supports` 및 `@import supports()` 판정, 캐스케이드 레이어 우선순위, 동적 링크 속성 변경과 `<base>`에 따른 링크 재해석은 미완성입니다.
+- 외부 CSS를 요청할 때 `Accept: text/css,*/*;q=0.1`을 보내고 이미 받은 응답에서 가져오기 경로와 미디어 조건, 글꼴 선언을 골라냅니다. 문서와 출처가 같은 최초 URL, 모든 리디렉션과 최종 URL을 확인합니다. 문서당 요청 URL 64개와 규칙의 JSON 크기 합계 4,000,000바이트를 한도로 둡니다. 같은 URL을 여러 번 받으면 마지막으로 전달된 규칙을 사용합니다. 가져오기 및 그룹 중첩은 각각 16단계까지 처리합니다. 규칙 목록당 최대 4,096개를 보관하며 한 번에 8,192개까지 순회하고 글꼴 선언은 1,024개까지 처리합니다. 모든 조건부 CSS 규칙의 일치, 캐스케이드 레이어 우선순위, 동적 링크 속성 변경과 `<base>`에 따른 링크 재해석은 미완성입니다.
 - 실제 HTTP 검사에서 지연된 CSS 뒤의 일반 스크립트가 글꼴 이름을 DOM 순서로 읽는지, 최종 CSS 주소에 상대적인 WOFF2를 한 번만 요청하는지, Canvas 텍스트의 측정 폭과 링크 제거 뒤 나머지 객체의 동일성을 확인합니다. 다른 출처를 거쳐 돌아온 CSS와 일반 텍스트 응답은 글꼴 집합에 등록하지 않습니다. JavaScript 코드가 없는 문서에서도 사용한 WOFF2만 요청하는지 확인합니다.
 - `compare-font-invalidation.sh`는 Blink의 StyleEngine에서 두 함수를 추출합니다. 문서 루트와 레이아웃 뷰를 대역으로 교체하고 글꼴 변경과 갱신을 65,536회 섞어 실행합니다. 각 단계의 보류 상태와 스타일 및 레이아웃 갱신 호출 여부를 대조합니다. 글자의 실제 모양과 전체 렌더링 순서는 이 비교에 포함되지 않습니다.
 - Rust 렌더링 검사에서는 Ahem WOFF2를 적용한 문장의 높이가 24픽셀에서 48픽셀로 바뀌는지, 이름 변경과 삭제로 원래 높이와 잉크 픽셀 수가 복원되는지 확인합니다. 같은 글꼴 설정을 복제한 문서 사이의 격리, 로컬 글꼴 복원, 스타일 요소 제거, 점수판 클릭과 초기화, 잘못된 전송 길이와 문자 범위도 검사합니다.

@@ -2,6 +2,7 @@
 // See upstream/NOTICES. Capture an existing style response only within
 // its owning document. Never expose a response body or a redirect chain.
 use super::*;
+use crate::blink::supports::supports;
 use blink_media::sheets::{self as css, Item, Library, Rule, Walk};
 use blitz_dom::BaseDocument;
 use std::cell::RefCell;
@@ -114,7 +115,7 @@ impl Sheets {
             } else {
                 let text = node.text_content();
                 if text.contains('@') {
-                    walk.rules(doc.base_url(), &css::parse(&text), &mut check);
+                    walk.rules(doc.base_url(), &css::parse(&text, &supports), &mut check);
                 }
             }
             if pending {
@@ -205,7 +206,7 @@ impl Load {
             return;
         }
         let text = crate::blink::decoder::decode(bytes, "text/css", charset);
-        let rules = css::parse(&text);
+        let rules = css::parse(&text, &supports);
         // The renderer resolves imports using the original request URL.
         // Blink uses the final response URL, including redirected parents.
         if self.parser_base != base {

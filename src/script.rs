@@ -389,6 +389,7 @@ impl Worker {
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
         input["networkEnabled"] = json!(true);
+        input["cssQueries"] = json!(true);
         input["layoutFonts"] = json!(true);
         input["documentUrl"] = json!(page.doc.base_url().as_str());
         input["virtualTime"] = json!(page.scripts == Mode::Virtual);
@@ -488,6 +489,10 @@ impl Worker {
             }
 
             let data: Value = serde_json::from_str(&line)?;
+            if let Some(query) = data.get("cssSupports") {
+                request = json!(crate::blink::supports::query(query));
+                continue;
+            }
             let Some(fetch) = data.get("fetchModule") else {
                 break data;
             };

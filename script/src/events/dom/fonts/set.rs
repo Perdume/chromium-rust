@@ -103,6 +103,7 @@ fn stylesheet(
     base: &url::Url,
     screen: blink_media::Media,
     sources: &mut Vec<Source>,
+    queries: &crate::css::Queries,
 ) -> Option<()> {
     let link = get(&node, |n| match n.kind {
         1 if n.name == "STYLE" => Some(false),
@@ -131,7 +132,10 @@ fn stylesheet(
         }
     };
     if !link {
-        let rules = blink_media::sheets::parse(&scripts::text(&node).to_std_string_lossy());
+        let rules = blink_media::sheets::parse(
+            &scripts::text(&node).to_std_string_lossy(),
+            &|kind, text| queries.matches(kind, text),
+        );
         walk.rules(base, &rules, &mut collect);
         return Some(());
     }
@@ -159,7 +163,14 @@ pub(super) fn refresh(cx: &mut Context) -> JsResult<JsObject> {
     let mut walk = Walk::new(&reg.external, screen);
     let mut styles = vec![];
     for node in descendants(&doc) {
-        stylesheet(node, &mut walk, &base, screen, &mut styles);
+        stylesheet(
+            node,
+            &mut walk,
+            &base,
+            screen,
+            &mut styles,
+            cx.get_data::<crate::css::Queries>().unwrap(),
+        );
         if styles.len() >= 1024 {
             break;
         }

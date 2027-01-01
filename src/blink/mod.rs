@@ -6,6 +6,7 @@ pub mod loader;
 mod meta;
 mod natural_sizing;
 mod srcset;
+pub mod supports;
 pub mod tree;
 
 // Document::UpdateTitle and CanonicalizedTitle in core/dom/document.cc.

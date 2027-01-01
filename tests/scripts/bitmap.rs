@@ -2077,3 +2077,88 @@ fn webfont_import_inline_order_and_failure() {
     assert_eq!(title, "First,Second 0", "{requests:?}");
     assert_eq!(requests.len(), 3);
 }
+
+#[test]
+fn css_escape() {
+    upstream("/css/cssom/escape.html", 10);
+}
+
+#[test]
+fn webfont_supports_rules_and_imports() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| {
+        match path {
+        "/index.html"=>("200 OK".into(),"text/html".into(),br#"<!doctype html>
+        <style>
+            @import "skipped.css" supports(display:not-real);
+            @import "active.css" layer(test) supports(display:grid) screen;
+            @supports (display:grid) and (not (unknown:1)) {
+              @media screen {
+                @font-face{font-family:Local;src:url(unused.woff2) format(woff2)}
+              }
+            }
+            @supports (display:grid) or invalid {
+              @font-face{font-family:Invalid;src:url(invalid.woff2)}
+            }
+        </style>
+        <script>
+            const before = Array.from(document.fonts);
+            const tag=document.createElement("style");
+            tag.textContent="@supports selector(.x) { @font-face{font-family:Added;src:url(unused.woff2)} }";
+            document.head.appendChild(tag);
+            const names=Array.from(document.fonts,f=>f.family).join(",");
+            tag.remove();
+            const unchanged=before.every((f,i)=>Array.from(document.fonts)[i]===f);
+            document.title=names+" "+unchanged+" "+document.fonts.size;
+        </script>"#.to_vec()),
+        "/active.css"=>{
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            ("200 OK".into(),"text/css".into(),br#"
+                @supports font-format(woff2) {
+                    @font-face{font-family:Imported;src:url(unused.woff2)}
+                }
+                @supports font-format(svg) {
+                    @font-face{font-family:Skipped;src:url(unused.svg)}
+                }
+            "#.to_vec())
+        }
+        p=>panic!("unexpected request {p}")
+    }
+    });
+    assert_eq!(title, "Imported,Local,Added true 2", "{requests:?}");
+    assert_eq!(requests, ["/index.html", "/active.css"]);
+}
+
+#[test]
+fn css_supports_api() {
+    let (title, _) = serve_raw("/index.html", |_, _, _, _| {
+        (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+    <script>
+    let order="";
+    const prop={toString(){order+="p";return "display"}};
+    const val={toString(){order+="v";return "grid"}};
+    let missing=false;
+    try { CSS.supports() } catch(e) {missing=e instanceof TypeError}
+    const answers=[
+      missing, CSS.supports.length===1, String(CSS)==="[object CSS]",
+      CSS.supports(prop,val), order==="pv",
+      CSS.supports("font-format(WOFF2)"), CSS.supports("font-tech(features-opentype)"),
+      CSS.supports("selector(article > .note)"), !CSS.supports("selector(a, b)"),
+      CSS.supports("(display: grid) and (not (unknown: 1))"),
+      CSS.supports("color: red !important"), !CSS.supports("color","red !important"),
+      CSS.supports("--check","a b"), !CSS.supports("width","1em; height:2em"),
+      !CSS.supports("display: grid","block"), !CSS.supports("font-format('woff2')"),
+      !CSS.supports("not (display:grid) or (color:red)"),
+      !CSS.supports("(display:grid) or (color:red) and (color:red)"),
+      !CSS.supports("not (bad])"), CSS.supports("not unknown(1)"),
+      CSS.supports("DISPLAY","grid"), !CSS.supports("color","invalid")
+    ];
+    document.title=answers.map((v,i)=>v?"":String(i)+",").join("")||"passed";
+    </script>"#
+                .to_vec(),
+        )
+    });
+    assert_eq!(title, "passed");
+}
