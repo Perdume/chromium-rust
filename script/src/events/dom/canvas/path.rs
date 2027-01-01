@@ -96,6 +96,65 @@ pub(super) fn invoke(
     } else {
         None
     };
+    let other = standalone.as_ref().and_then(|o| o.downcast_ref::<Path2D>());
+    let local = rect.as_ref().or_else(|| other.as_ref().map(|p| &p.0));
+    render(
+        obj,
+        local,
+        Operation {
+            stroke,
+            clip: name == "clip",
+            query: hit.then_some(query),
+            even_odd,
+            text_scale: None,
+        },
+        cx,
+    )
+}
+struct Operation {
+    stroke: bool,
+    clip: bool,
+    query: Option<Point>,
+    even_odd: bool,
+    text_scale: Option<Affine>,
+}
+pub(super) fn text(
+    obj: &JsObject,
+    builder: sk::PathBuilder,
+    stroke: bool,
+    scale: Affine,
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    let mut path = Path::default();
+    path.builder = builder;
+    render(
+        obj,
+        Some(&path),
+        Operation {
+            stroke,
+            clip: false,
+            query: None,
+            even_odd: false,
+            text_scale: Some(scale),
+        },
+        cx,
+    )
+}
+fn render(
+    obj: &JsObject,
+    local: Option<&Path>,
+    op: Operation,
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    let Operation {
+        stroke,
+        clip,
+        query,
+        even_odd,
+        text_scale,
+    } = op;
+    let hit = query.is_some();
+    let query = query.unwrap_or_default();
     let empty = if hit {
         JsValue::from(false)
     } else {
@@ -114,23 +173,24 @@ pub(super) fn invoke(
     let Some(inv) = matrix::inverse(style.transform) else {
         return Ok(empty);
     };
-    let other = standalone.as_ref().and_then(|o| o.downcast_ref::<Path2D>());
-    let local = rect.as_ref().or_else(|| other.as_ref().map(|p| &p.0));
+    if let Some(scale) = text_scale {
+        style.concat(scale);
+    }
     let path = local.unwrap_or(&state.path);
     let contours = Contours::from_path(path, &style, local.is_some(), stroke, inv);
     if hit {
         return Ok(contours.contains(query, even_odd).into());
     }
-    if name != "clip" && contours.contours.iter().all(|p| p.len() < 3) {
+    if !clip && contours.contours.iter().all(|p| p.len() < 3) {
         return Ok(empty);
     }
-    let bounds = if name == "clip" {
+    let bounds = if clip {
         [0, 0, w as usize, h as usize]
     } else {
         contours.bounds(w, h)
     };
-    let mut mask = contours.mask(bounds, even_odd);
-    if name == "clip" {
+    let mut mask = contours.mask(bounds, even_odd, if text_scale.is_some() { 4 } else { 1 });
+    if clip {
         if let Some(old) = &state.paint.clip {
             for (v, prev) in mask.iter_mut().zip(old.iter()) {
                 *v &= *prev;
@@ -148,9 +208,12 @@ pub(super) fn invoke(
             dest,
             paint::Area::new(left as f64, top as f64, width as f64, height as f64),
             |x, y| {
-                (mask[(y as usize - top) * width + x as usize - left] != 0).then(|| {
+                let coverage = mask[(y as usize - top) * width + x as usize - left];
+                (coverage != 0).then(|| {
                     let [u, v] = curves::map(inv, [x, y]);
-                    brush.sample(u, v)
+                    let mut pixel = brush.sample(u, v);
+                    pixel[3] = ((u16::from(pixel[3]) * u16::from(coverage) + 127) / 255) as u8;
+                    pixel
                 })
             },
         );

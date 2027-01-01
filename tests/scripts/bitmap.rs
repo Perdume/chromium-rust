@@ -1386,3 +1386,103 @@ fn whale_palette() {
         "{text}"
     );
 }
+#[test]
+fn text_element() {
+    generated("text", "2d.text.", 44);
+}
+#[test]
+fn text_offscreen() {
+    group("/html/canvas/offscreen/text", "2d.text.", 42);
+}
+
+#[test]
+fn text_ink() {
+    let result=run(vec![r##"
+    const context=()=>new OffscreenCanvas(144,72).getContext("2d");
+    function pixels(c){
+        const p=c.getImageData(0,0,144,72).data;
+        let l=144,r=0,t=72,b=0,count=0,partial=0,red=0,blue=0;
+        for(let i=3;i<p.length;i+=4)if(p[i]){
+            let x=(i>>2)%144,y=Math.floor((i>>2)/144);
+            l=Math.min(l,x);r=Math.max(r,x+1);t=Math.min(t,y);b=Math.max(b,y+1);
+            if(p[i]<255)partial++;
+            if(p[i-3]>p[i-1])red++;
+            if(p[i-3]<p[i-1])blue++;
+            count++;
+        }
+        return {l,r,t,b,count,partial,red,blue};
+    }
+    test(()=>{
+        const c=context();c.font="bold 42px sans-serif";c.textAlign="center";c.textBaseline="middle";
+        const m=c.measureText("제주");
+        assert_true(m instanceof TextMetrics);
+        assert_throws_js(TypeError,()=>new TextMetrics());
+        assert_throws_js(TypeError,()=>Object.getOwnPropertyDescriptor(TextMetrics.prototype,"width").get.call({}));
+        assert_greater_than(m.width,65);
+        assert_approx_equals(m.emHeightAscent+m.emHeightDescent,42,.01);
+        assert_equals(m.emHeightAscent,m.emHeightDescent);
+        c.fillText("제주",72,36);
+        const p=pixels(c);
+        assert_greater_than(p.partial,40);
+        assert_approx_equals(p.l,72-m.actualBoundingBoxLeft,1.1);
+        assert_approx_equals(p.r,72+m.actualBoundingBoxRight,1.1);
+        assert_approx_equals(p.t,36-m.actualBoundingBoxAscent,1.1);
+        assert_approx_equals(p.b,36+m.actualBoundingBoxDescent,1.1);
+        c.font="10px monospace";
+        assert_greater_than(m.width,c.measureText("제주").width);
+    },"Korean ink bounds match the immutable TextMetrics snapshot");
+    test(()=>{
+        const c=context();c.font="38px serif";
+        c.textAlign="right";c.translate(12,3);c.fillText("Montreal",100,48,68);
+        const p=pixels(c);
+        assert_greater_than(p.count,150);
+        assert_between_inclusive(p.l,44,48);
+        assert_between_inclusive(p.r,108,112);
+        assert_equals(c.getTransform().a,1);assert_equals(c.getTransform().e,12);
+        c.reset();c.font="44px sans-serif";c.beginPath();c.rect(42,0,60,72);c.clip();
+        const grad=c.createLinearGradient(42,0,102,0);grad.addColorStop(0,"red");grad.addColorStop(1,"blue");
+        c.strokeStyle=grad;c.lineWidth=2;c.strokeText("OOO",24,55);
+        const q=pixels(c);
+        assert_greater_than(q.red,25);assert_greater_than(q.blue,25);
+        assert_greater_than_equal(q.l,42);assert_less_than_equal(q.r,102);
+        assert_equals(c.getImageData(75,40,1,1).data[3],0);
+    },"Horizontal fitting preserves the CTM and stroked text honors clips and gradients");
+    test(()=>{
+        const c=context();c.font="22px sans-serif";c.textBaseline="top";c.direction="rtl";c.wordSpacing="2px";
+        c.save();c.textAlign="left";c.textBaseline="bottom";c.direction="ltr";c.font="10px serif";c.restore();
+        const m=c.measureText("سلام");assert_equals(m.emHeightAscent,0);
+        assert_greater_than(m.actualBoundingBoxLeft,20);assert_less_than(m.actualBoundingBoxRight,2);
+        assert_less_than(m.width,["س","ل","ا","م"].reduce((sum,v)=>sum+c.measureText(v).width,0));
+        c.fillText("سلام",114,10);const p=pixels(c);assert_greater_than(p.count,30);assert_less_than_equal(p.r,115);
+        c.reset();assert_equals(c.font,"10px sans-serif");assert_equals(c.wordSpacing,"0px");
+        assert_equals(c.direction,"inherit");assert_equals(pixels(c).count,0);
+    },"Arabic joining and RTL start alignment survive save and restore");
+    test(()=>{
+        const canvas=document.createElement("canvas"),c=canvas.getContext("2d");
+        const text={toString(){canvas.width=144;c.font="32px serif";canvas.setAttribute("dir","rtl");return "Ab";}};
+        const m=c.measureText(text);
+        assert_greater_than(m.actualBoundingBoxLeft,30);
+        assert_equals(c.measureText("A\t\r\n\fB").width,c.measureText("A    B").width);
+        assert_equals(c.measureText("\0").width,0);
+        c.font={toString(){canvas.height=72;return "20px serif";}};
+        assert_equals(c.font,"20px serif");assert_equals(c.textBaseline,"alphabetic");
+        assert_throws_js(TypeError,()=>c.strokeText("X",1));
+        c.fillText("A",32,40,Infinity);c.strokeText("A",32,40,0);
+        assert_equals(pixels(c).count,0);
+    },"Argument conversion can reset the canvas and change inherited direction");
+    "##.into()]);
+    assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
+}
+#[test]
+fn text_postcard() {
+    let html=include_str!("../../examples/jeju.html").replace("</html>",r#"<script>
+    const sample=()=>g.getImageData(36,50,1,1).data.join(",");
+    const a=sample();by("gold").click();const b=sample();by("moon").click();const c=sample();by("day").click();
+    if(a!==b&&b!==c&&a!==c&&a===sample()&&g.measureText("제주").width>10)document.title="postcard-ok";
+    </script></html>"#);
+    let text = super::parser::run("postcard", &html);
+    assert!(
+        text.contains("postcard-ok") && text.contains("한라산 너머로"),
+        "{text}"
+    );
+}

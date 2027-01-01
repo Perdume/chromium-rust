@@ -10,6 +10,7 @@ pub(in crate::events) mod offscreen;
 mod paint;
 mod path;
 mod pattern;
+mod text;
 use super::*;
 use bitmap::{
     ImageData,
@@ -234,7 +235,7 @@ fn get_style(key: &str, this: &JsValue) -> JsResult<JsValue> {
         "lineJoin" => JsString::from(p.join).into(),
         "lineDashOffset" => p.dash_offset.into(),
         "miterLimit" => p.miter_limit.into(),
-        _ => unreachable!(),
+        _ => JsString::from(p.text.get(key).as_str()).into(),
     })
 }
 fn set_style(key: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
@@ -300,7 +301,12 @@ fn set_style(key: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> J
                 }
             }
         }
-        _ => unreachable!(),
+        _ => {
+            let value = v.to_string(cx)?.to_std_string_lossy();
+            let mut state = obj.downcast_mut::<Context2D>().unwrap();
+            let canvas = state.canvas.clone();
+            state.paint.text.set(key, &value, &canvas);
+        }
     }
     Ok(JsValue::undefined())
 }
@@ -423,6 +429,12 @@ fn rect(args: &[JsValue], cx: &mut Context) -> JsResult<Rect> {
 fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
     match name {
+        "fillText" | "strokeText" | "measureText" => return text::invoke(name, &obj, args, cx),
+        "reset" => {
+            let canvas = obj.downcast_ref::<Context2D>().unwrap().canvas.clone();
+            reset(&canvas);
+            return Ok(JsValue::undefined());
+        }
         "createPattern" => return pattern::create(args, cx),
         "getTransform" => {
             return matrix::value(obj.downcast_ref::<Context2D>().unwrap().paint.transform, cx);
@@ -583,6 +595,16 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     .build();
     class.accessor(js_string!("canvas"), Some(getter), None, ACCESS);
     for key in [
+        "font",
+        "textAlign",
+        "textBaseline",
+        "direction",
+        "fontKerning",
+        "letterSpacing",
+        "wordSpacing",
+        "fontVariantCaps",
+        "fontStretch",
+        "textRendering",
         "fillStyle",
         "strokeStyle",
         "lineWidth",
@@ -608,6 +630,10 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
         class.accessor(JsString::from(key), Some(get), Some(set), ACCESS);
     }
     for (key, len) in [
+        ("fillText", 3),
+        ("strokeText", 3),
+        ("measureText", 1),
+        ("reset", 0),
         ("createPattern", 2),
         ("getTransform", 0),
         ("stroke", 0),
@@ -659,6 +685,9 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
                         | "strokeRect"
                         | "putImageData"
                         | "drawImage"
+                        | "fillText"
+                        | "strokeText"
+                        | "reset"
                         | "fill"
                         | "stroke"
                 ) {
@@ -676,6 +705,7 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     Ok(())
 }
 pub(super) fn install(host: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    cx.register_global_class::<text::TextMetrics>()?;
     cx.register_global_class::<path::Path2D>()?;
     cx.register_global_class::<path::DomPoint>()?;
     cx.register_global_class::<pattern::Pattern>()?;

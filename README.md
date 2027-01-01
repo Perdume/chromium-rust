@@ -1,4 +1,4 @@
-# Chromium Rust 0.50.0
+# Chromium Rust 0.51.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -148,7 +148,13 @@ Canvas 2D의 `createLinearGradient`, `createRadialGradient`, `createConicGradien
 
 일반 Canvas와 현재 창의 OffscreenCanvas에서 `quadraticCurveTo()`, `bezierCurveTo()`, `ellipse()`, `arcTo()`, `roundRect()`와 `stroke()`를 지원합니다. 선 끝 모양, 모서리 연결, 마이터 한계, 점선의 간격과 시작 위치를 지정할 수 있습니다. `isPointInPath()`와 `isPointInStroke()`는 현재 경로와 별도로 만든 `Path2D`를 모두 받습니다. `DOMPoint`의 좌표 네 개와 `Path2D.addPath()`의 2D 변환을 지원합니다.
 
-경로를 그릴 때 곡선을 작은 구간으로 나누고 픽셀 중심을 기준으로 채웁니다. 가는 선과 곡선 경계, 극단적인 배율에서는 Chromium과 결과가 다를 수 있습니다. 글자, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
+경로를 그릴 때 곡선을 작은 구간으로 나누고 픽셀 중심을 기준으로 채웁니다. 가는 선과 곡선 경계, 극단적인 배율에서는 Chromium과 결과가 다를 수 있습니다. 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
+
+0.51.0의 [제주에서 보낸 엽서](examples/jeju.html)에서 한낮·해질녘·달밤을 고를 수 있습니다. 엽서 위의 한글과 영문은 Canvas에서 그립니다. 영문 제목의 너비를 재서 밑줄을 긋고 원형 소인의 글자 테두리를 회전해 그립니다.
+
+Canvas와 현재 창의 OffscreenCanvas에서 `fillText()`, `strokeText()`, `measureText()`와 `reset()`을 지원합니다. `TextMetrics`에서 너비, 실제 윤곽과 글꼴 경계, em 높이, 기준선 위치를 읽을 수 있습니다. 정렬과 기준선, 글자와 단어 사이 간격, 커닝, 양방향 텍스트, 최대 너비와 그리기 변환을 처리합니다.
+
+Canvas 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Noto Naskh Arabic을 사용합니다. 웹 글꼴과 운영체제의 글꼴 탐색, 전체 CSS 글꼴 문법, 모든 언어의 글꼴 대체와 글자 묶음 선택은 지원하지 않습니다. 글꼴 굵기와 기울기는 포함한 글꼴에 따라 달라집니다. 글꼴 폭 설정은 저장되며 폭별 글꼴 선택은 미구현입니다. 글자 가장자리의 픽셀과 글꼴별 측정값은 Chromium과 다를 수 있습니다.
 
 ## 실행 패키지
 
@@ -175,6 +181,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/events.html
+./chromium-rust --file examples/jeju.html --width 840 --height 600 --screenshot jeju.png
 ./chromium-rust --file examples/dom.html
 ./chromium-rust --file examples/mutations.html
 ./chromium-rust --file examples/parser.html
@@ -193,8 +200,8 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 - `--virtual-time-budget`은 헤드리스 또는 스크린샷 모드에서 실행할 타이머와 프레임의 마감 시점을 밀리초로 지정합니다. 리소스 로딩을 기다린 뒤 가상 시간 0부터 마감 시점까지의 콜백을 순서대로 실행합니다. 기본값 0에서는 지연 시간이 0인 타이머만 대상입니다. 타이머 실행과 프레임 갱신 횟수를 합쳐 한 번에 4,096개를 넘기면 오류로 종료합니다.
 - `--device-scale-factor`는 웹 페이지의 기본 픽셀 배율을 0.5부터 4까지 지정합니다. 기본값은 1입니다. 너비 960픽셀에 배율 2를 지정하면 문서의 CSS 너비는 480픽셀입니다. 창의 도구 모음은 별도로 그립니다.
 - `--file`은 지정한 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
-- 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
-- `./install.sh`를 실행하면 사용자 앱 메뉴에 등록하고 두 실행 파일을 `~/.local/bin`에 설치합니다. 같은 이름의 이전 버전을 덮어씁니다. 기본 브라우저 설정은 변경하지 않습니다.
+- 일반 문서의 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
+- `./install.sh`를 실행하면 사용자 앱 메뉴에 등록하고 두 실행 파일을 `~/.local/bin`에 설치합니다. 라이선스 파일은 `$XDG_DATA_HOME/chromium-rust/licenses`에 복사하며 기본 경로는 `~/.local/share/chromium-rust/licenses`입니다. 같은 이름의 이전 버전을 덮어씁니다. 기본 브라우저 설정은 변경하지 않습니다.
 
 ## 탐색과 저장
 
@@ -232,7 +239,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | --- | --- | --- |
 | 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
 | HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
-| 글꼴 및 그래픽 | Parley, 저장소의 Blitz 그리기 모듈과 Blink 계산 코드, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
+| 글꼴 및 그래픽 | Parley, HarfRust, Skrifa, 저장소의 Blitz 그리기 모듈과 Blink 계산 코드, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
 | JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 일반 스크립트, 일부 교차 출처 모듈, 일부 이벤트 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
 

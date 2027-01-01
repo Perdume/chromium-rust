@@ -170,39 +170,60 @@ impl Contours {
     }
     // Scan pixel centers with half-open vertical edges. Opposite edge
     // directions cancel for the nonzero rule, including shared vertices.
-    pub(super) fn mask(&self, [left, top, width, height]: [usize; 4], even_odd: bool) -> Vec<u8> {
+    pub(super) fn mask(
+        &self,
+        [left, top, width, height]: [usize; 4],
+        even_odd: bool,
+        samples: usize,
+    ) -> Vec<u8> {
         if width == 0 || height == 0 {
             return Vec::new();
         }
         let mut out = vec![0; width * height];
         let mut hits = Vec::new();
         for (j, row) in out.chunks_exact_mut(width).enumerate() {
-            hits.clear();
-            let y = (top + j) as f64 + 0.5;
-            for points in self.contours.iter().filter(|p| p.len() >= 3) {
-                let [mut x0, mut y0] = points[points.len() - 1];
-                for &[x1, y1] in points {
-                    if (y0 <= y) != (y1 <= y) {
-                        let x = x0 + (y - y0) / (y1 - y0) * (x1 - x0);
-                        let col = ((x - 0.5).ceil() as usize).saturating_sub(left).min(width);
-                        hits.push((col, if y0 < y1 { 1i32 } else { -1 }));
+            // Accumulate glyph coverage without allocating a supersized bitmap.
+            for sy in 0..samples {
+                hits.clear();
+                let y = (top + j) as f64 + (sy as f64 + 0.5) / samples as f64;
+                for points in self.contours.iter().filter(|p| p.len() >= 3) {
+                    let [mut x0, mut y0] = points[points.len() - 1];
+                    for &[x1, y1] in points {
+                        if (y0 <= y) != (y1 <= y) {
+                            let x = x0 + (y - y0) / (y1 - y0) * (x1 - x0);
+                            let col = (((x - left as f64) * samples as f64 - 0.5).ceil() as usize)
+                                .min(width * samples);
+                            hits.push((col, if y0 < y1 { 1i32 } else { -1 }));
+                        }
+                        [x0, y0] = [x1, y1];
                     }
-                    [x0, y0] = [x1, y1];
+                }
+                hits.sort_unstable();
+                let (mut last, mut winding) = (0, 0);
+                for &(col, delta) in &hits {
+                    let inside = if even_odd {
+                        winding % 2 != 0
+                    } else {
+                        winding != 0
+                    };
+                    if inside {
+                        if samples == 1 {
+                            row[last..col].fill(255);
+                        } else {
+                            for x in last..col {
+                                row[x / samples] += 1;
+                            }
+                        }
+                    }
+                    last = col;
+                    winding += delta;
                 }
             }
-            hits.sort_unstable();
-            let (mut last, mut winding) = (0, 0);
-            for &(col, delta) in &hits {
-                let inside = if even_odd {
-                    winding % 2 != 0
-                } else {
-                    winding != 0
-                };
-                if inside {
-                    row[last..col].fill(1);
+            if samples > 1 {
+                let total = samples * samples;
+                for alpha in row {
+                    *alpha = ((usize::from(*alpha) * 255 + total / 2) / total) as u8;
                 }
-                last = col;
-                winding += delta;
             }
         }
         out

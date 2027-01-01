@@ -7,6 +7,8 @@ use boa_gc::{Finalize, Trace};
 pub(super) struct Paint {
     pub opaque: bool,
     #[unsafe_ignore_trace]
+    pub text: super::text::Style,
+    #[unsafe_ignore_trace]
     pub clip: Option<std::rc::Rc<[u8]>>,
     pub fill: Style,
     pub stroke: Style,
@@ -45,6 +47,7 @@ impl Paint {
     pub fn new(opaque: bool) -> Self {
         Self {
             opaque,
+            text: Default::default(),
             clip: None,
             fill: Style::Solid([0, 0, 0, 255]),
             stroke: Style::Solid([0, 0, 0, 255]),

@@ -15,6 +15,7 @@ case "$bin" in
 esac
 install -Dm755 "$source_bin-js" "$bin-js"
 install -Dm755 "$source_bin" "$bin"
+install -Dm644 -t "$data/chromium-rust/licenses" upstream/*LICENSE* upstream/*OFL upstream/HARFRUST-UNICODE upstream/LGPL-2.1 upstream/NOTICES
 install -Dm644 ui/icon.svg "$data/icons/hicolor/scalable/apps/chromium-rust.svg"
 mkdir -p "$data/applications"
 cat > "$data/applications/chromium-rust.desktop" <<EOF

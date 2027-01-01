@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>제주에서 보낸 엽서</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1ecdf;color:#153e40;font:15px sans-serif}
+main{max-width:1020px;margin:auto;padding:26px 5vw}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+h1{margin:0;font-size:26px;letter-spacing:-1px}
+nav{gap:4px;border:1px solid #bdc5b6;padding:4px;border-radius:22px}
+button{border:0;border-radius:20px;background:transparent;color:#286160;font:bold 14px sans-serif;padding:7px 17px}
+button.on{background:#153e40;color:#fff7e7}
+article{margin:21px 0 18px;background:#fffaf0;padding:13px;box-shadow:0 4px 14px #343b291a}
+canvas{width:100%;height:auto;display:block}
+footer{font-size:14px;color:#336061}
+b{font:bold 12px monospace;letter-spacing:2px}
+</style>
+<main>
+<header><h1>제주에서 보낸 엽서</h1>
+<nav><button id="day" class="on">한낮</button><button id="gold">해질녘</button><button id="moon">달밤</button></nav>
+</header>
+<article><canvas id="paper" width="820" height="440"></canvas></article>
+<footer><span id="line"></span><b>POSTCARD &nbsp; / &nbsp; 051</b></footer>
+</main>
+<script>
+const by=id=>document.getElementById(id),g=by('paper').getContext('2d');
+const inks={
+ day:['#a8dfd4','#ffefbc','#fc6341','#103e44','#6ca99a','#277775','#195558','#103e44','한라산 너머로 귤빛 해가 떴습니다.'],
+ gold:['#fc916d','#ffe8a3','#fff4bd','#5e3042','#cf7360','#a24147','#653247','#38253e','저녁 바람에 바다가 붉게 물듭니다.'],
+ moon:['#18375b','#7485aa','#ffe9a1','#fff1d5','#536585','#364976','#1e3659','#102441','달빛을 따라 고깃배가 돌아옵니다.']
+};
+function card(mode){
+ g.reset();
+ const [sky,haze,sun,ink,far,mid,sea,dark,caption]=inks[mode],white='#fff4d6';
+ function path(d,paint){g.fillStyle=paint;g.fill(new Path2D(d))}
+ function disk(x,y,r,paint){g.fillStyle=paint;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()}
+ function label(txt,x,y,font,color,space=0){
+   g.font=font;g.letterSpacing=space+'px';g.fillStyle=color;g.fillText(txt,x,y);
+ }
+ let grad=g.createLinearGradient(0,0,0,300);
+ grad.addColorStop(0,sky);grad.addColorStop(1,haze);g.fillStyle=grad;g.fillRect(0,0,820,440);
+ const sy=mode==='gold'?194:125;
+ disk(622,sy,81,sun);
+ let seed=54;const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+ if(mode==='moon')for(let i=0;i<65;i++)disk(rand()*820,rand()*211,rand()*1.2+.4,white);
+ path('M0 258 Q160 242 312 186 L403 140 L441 133 L471 134 L488 146 Q568 189 658 202 L820 219 V355 H0Z',far);
+ path('M311 187 L403 140 L441 133 L471 134 L488 146 L525 164 L479 153 L496 168 L440 147 L381 178 L406 155Z',white);
+ path('M0 215 Q77 204 148 229 Q248 269 381 210 L456 189 Q530 166 654 225 Q737 190 820 185 V320 H0Z',mid);
+ path('M0 227 L90 240 L168 259 L262 265 L220 272 H0Z',dark);
+ path('M820 222 Q765 207 707 244 L618 258 L569 271 L820 289Z',dark);
+ g.fillStyle=sea;g.fillRect(0,271,820,169);
+ for(let i=0;i<149;i++){
+   const y=276+rand()*154;g.fillStyle=i%4?sky+'63':white+'82';g.fillRect(rand()*820,y,rand()*46+3,rand()*2+.5);
+   if(i%3===0){g.fillStyle=sun;g.fillRect(602+(rand()-.5)*(145-(y-276)*.65),y,rand()*38+4,2)}
+ }
+ path('M373 322 L449 322 L434 332 L389 332Z',dark);
+ path('M410 249 L410 317 L369 317Z M417 267 L443 317 L417 317Z',white);
+ path('M410 249 L410 259 L395 253Z','#fc643a');
+ path('M0 279 Q57 296 118 344 Q192 344 255 391 L358 440 H0Z M820 328 Q763 328 696 388 L562 440 H820Z',dark);
+ for(const [x,y,r] of [[114,351,37],[47,414,53],[180,418,29],[763,414,41]]){
+   g.save();g.translate(x,y);g.scale(r/38,r/38);
+   disk(0,0,38,'#ff772f');disk(-15,-12,4,'#ffd36a');disk(-21,0,2,'#ffd36a');
+   path('M0 -29 Q-34 -25 -55 -66 Q-5 -67 0 -29Z','#398263');
+   path('M-2 -29 Q0 -70 39 -72 Q32 -34 -2 -29Z','#78a452');
+   g.restore();
+ }
+ for(const [x,y] of [[306,78],[331,67],[350,91]]){
+   g.save();g.translate(x,y);path('M-12 -5 Q-3 -4 0 0 Q6 -5 14 -5 Q5 -1 0 4 Q-4 -1 -12 -5Z',ink);g.restore();
+ }
+ label('REPUBLIC OF KOREA',40,44,'bold 13px sans-serif',ink,3.3);
+ label('제주',33,146,'bold 99px sans-serif',ink,4);
+ label('JEJU   ISLAND',42,185,'bold 22px sans-serif',ink,5);
+ const len=g.measureText('JEJU   ISLAND').width;
+ g.fillRect(42,198,len-5,2);
+ g.save();g.translate(750,67);g.rotate(.23);g.textAlign='center';g.lineWidth=2;g.strokeStyle=ink;
+ for(const radius of [42,47]){g.beginPath();g.arc(0,0,radius,0,Math.PI*2);g.stroke()}
+ label('AIR MAIL',0,-12,'bold 11px sans-serif',ink,1);
+ g.font='bold 24px sans-serif';g.letterSpacing='1px';g.lineWidth=1;g.strokeText('CJU',0,12,62);
+ label('33° N',0,29,'bold 10px sans-serif',ink,1);g.restore();
+ for(const key in inks)by(key).className=key===mode?'on':'';
+ by('line').textContent=caption;
+}
+for(const key in inks)by(key).onclick=()=>card(key);
+card('day');
+</script>
+</html>
