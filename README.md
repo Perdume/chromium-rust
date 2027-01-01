@@ -1,8 +1,10 @@
-# Chromium Rust 0.3.0
+# Chromium Rust 0.4.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
 **신뢰할 수 있는 테스트 문서와 사이트에만 사용하세요.** 브라우저 수준의 샌드박스, 사이트 격리, 권한 관리가 완성되지 않았습니다. 로그인이나 결제에 사용하지 마세요. 스크립트 실행을 꺼도 외부 스타일과 이미지 요청은 발생할 수 있습니다.
+
+0.4.0부터 Chromium 156.0.8078.159의 Blink, V8, Skia 원본에서 일부 함수를 Rust로 옮겨 실제 실행 경로에 연결했습니다. [소스 대응표 및 비교 방법](upstream/README.md)에서 이식한 범위와 검증 방법을 확인할 수 있습니다.
 
 ## 실행 패키지
 
@@ -24,7 +26,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 
 - 주소를 인수로 지정할 때는 `http://` 또는 `https://`를 포함하세요. 창에서는 여러 주소를 탭으로 열 수 있습니다.
 - `--headless`는 창 없이 문서 제목과 본문 텍스트를 출력합니다. `--screenshot`은 현재 문서 영역을 PNG로 저장합니다. 두 모드 모두 디스플레이 연결 없이 동작합니다.
-- `--file`은 지정한 UTF-8 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
+- `--file`은 지정한 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
 - 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
 - `./install.sh`를 실행하면 사용자 앱 메뉴에 등록하고 두 실행 파일을 `~/.local/bin`에 설치합니다. 같은 이름의 이전 버전을 덮어씁니다. 기본 브라우저 설정은 변경하지 않습니다.
 
@@ -65,9 +67,12 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
 | HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
 | 글꼴 및 그래픽 | Parley, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
-| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 스크립트, 간단한 클릭 처리만 지원 |
+| JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 및 동일 출처의 일반 스크립트, 제한된 이벤트 지원 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
 
 `src/engine.rs`에서 문서를 파싱하고 배치한 뒤 픽셀로 그립니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 외부 스크립트, 완전한 실시간 DOM, 이벤트 전파, 타이머, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM, 이벤트 전파, 타이머, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+
+
+문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 리디렉션과 비어 있지 않은 integrity 속성이 있는 외부 스크립트는 건너뜁니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.

@@ -25,16 +25,16 @@ impl Drop for Worker {
     }
 }
 
-pub fn evaluate(page: &mut Page, scripts: Vec<String>, click: Option<(NodeId, String)>) {
+pub fn evaluate(page: &mut Page, scripts: Vec<Value>, click: Option<(NodeId, String)>) {
     if let Err(e) = try_eval(page, scripts, click) {
         page.worker = None;
         eprintln!("JavaScript: {e}")
     }
 }
 
-fn try_eval(page: &mut Page, scripts: Vec<String>, click: Option<(NodeId, String)>) -> Result<()> {
+fn try_eval(page: &mut Page, scripts: Vec<Value>, click: Option<(NodeId, String)>) -> Result<()> {
     let (mut worker, mut request) = match page.worker.take() {
-        Some(w) => (w, json!({})),
+        Some(w) => (w, json!({"scripts":scripts})),
         None => Worker::start(page, scripts)?,
     };
     if let Some((id, code)) = click {
@@ -55,7 +55,7 @@ impl Worker {
         self.clicks.contains(&id)
     }
 
-    fn start(page: &Page, scripts: Vec<String>) -> Result<(Self, Value)> {
+    fn start(page: &Page, scripts: Vec<Value>) -> Result<(Self, Value)> {
         let mut selectors = serde_json::Map::new();
         let mut elements = Vec::new();
         let mut ids = Vec::new();
@@ -135,7 +135,7 @@ impl Worker {
             .filter_map(|idx| self.ids.get(idx.as_u64()? as usize).copied())
             .collect();
         if let Some(title) = data["title"].as_str() {
-            page.title = title.chars().take(512).collect();
+            page.title = crate::blink::title(title).chars().take(512).collect();
         }
         for (i, id) in self.ids.iter().copied().enumerate() {
             let result = &data["nodes"][i];

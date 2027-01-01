@@ -32,7 +32,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.3 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.4 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }
@@ -52,13 +52,15 @@ impl Client {
             .body()
             .mime_type()
             .unwrap_or("text/html")
-            .to_owned();
-        let source = response
+            .to_ascii_lowercase();
+        let label = response.body().charset().map(str::to_owned);
+        let bytes = response
             .body_mut()
             .with_config()
             .limit(8_000_000)
-            .read_to_string()
+            .read_to_vec()
             .map_err(|e| e.to_string())?;
+        let source = crate::blink::decoder::decode(&bytes, &mime, label.as_deref());
         if mime.starts_with("text/plain") || mime.starts_with("application/json") {
             return Ok((
                 dest,
@@ -77,6 +79,44 @@ impl Client {
         Ok((dest, source))
     }
 
+    fn classic_script(&self, url: &Url, charset: Option<String>) -> Option<String> {
+        let mut response = self
+            .web
+            .get(url.as_str())
+            .config()
+            .max_redirects(0)
+            .build()
+            .call()
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let nosniff = response
+            .headers()
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff"));
+        if !crate::blink::loader::allowed_response(
+            response.body().mime_type().unwrap_or(""),
+            nosniff,
+        ) {
+            return None;
+        }
+        let label = response.body().charset().map(str::to_owned).or(charset);
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(1_000_000)
+            .read_to_vec()
+            .ok()?;
+        Some(crate::blink::decoder::decode(
+            &bytes,
+            "text/javascript",
+            label.as_deref(),
+        ))
+    }
+
     pub fn resources(&self) -> Arc<Resources> {
         let (tx, rx) = mpsc::sync_channel::<Job>(64);
         let rx = Arc::new(Mutex::new(rx));
@@ -86,8 +126,14 @@ impl Client {
             std::thread::spawn(move || {
                 loop {
                     let job = rx.lock().unwrap().recv();
-                    let Ok(Job(request, handler, tracker)) = job else {
-                        break;
+                    let (request, handler, tracker) = match job {
+                        Err(_) => break,
+                        Ok(Job::Render(req, handler, tracker)) => (req, handler, tracker),
+                        Ok(Job::Script(url, charset, sender, tracker)) => {
+                            let _ = sender.send(agent.classic_script(&url, charset));
+                            tracker.complete();
+                            continue;
+                        }
                     };
                     let uri = request.url.to_string();
                     let result = agent.get(&request.url).and_then(|mut response| {
@@ -104,8 +150,7 @@ impl Client {
                         Ok((dest, bytes)) => handler.bytes(dest, bytes.into()),
                         Err(e) => handler.error(uri, e),
                     }
-                    tracker.pending.fetch_sub(1, Ordering::SeqCst);
-                    tracker.revision.fetch_add(1, Ordering::SeqCst);
+                    tracker.complete();
                 }
             });
         }
@@ -121,10 +166,38 @@ pub struct Tracker {
     pub pending: AtomicUsize,
     pub revision: AtomicUsize,
 }
-struct Job(Request, Box<dyn NetHandler>, Arc<Tracker>);
+impl Tracker {
+    fn complete(&self) {
+        self.revision.fetch_add(1, Ordering::SeqCst);
+        self.pending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+enum Job {
+    Render(Request, Box<dyn NetHandler>, Arc<Tracker>),
+    Script(
+        Url,
+        Option<String>,
+        mpsc::Sender<Option<String>>,
+        Arc<Tracker>,
+    ),
+}
 pub struct Resources {
     tx: mpsc::SyncSender<Job>,
     pub tracker: Arc<Tracker>,
+}
+impl Resources {
+    pub fn script(&self, url: Url, charset: Option<String>) -> mpsc::Receiver<Option<String>> {
+        let (tx, rx) = mpsc::channel();
+        self.tracker.pending.fetch_add(1, Ordering::SeqCst);
+        if self
+            .tx
+            .try_send(Job::Script(url, charset, tx, self.tracker.clone()))
+            .is_err()
+        {
+            self.tracker.complete();
+        }
+        rx
+    }
 }
 impl NetProvider for Resources {
     fn fetch(&self, doc: usize, req: Request, handler: Box<dyn NetHandler>) {
@@ -134,11 +207,16 @@ impl NetProvider for Resources {
             return;
         }
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);
-        if let Err(error) = self.tx.try_send(Job(req, handler, self.tracker.clone())) {
-            let Job(request, handler, _) = match error {
+        if let Err(error) = self
+            .tx
+            .try_send(Job::Render(req, handler, self.tracker.clone()))
+        {
+            let job = match error {
                 mpsc::TrySendError::Full(j) | mpsc::TrySendError::Disconnected(j) => j,
             };
-            handler.error(request.url.to_string(), "resource limit".into());
+            if let Job::Render(request, handler, _) = job {
+                handler.error(request.url.to_string(), "resource limit".into());
+            }
             self.tracker.pending.fetch_sub(1, Ordering::SeqCst);
         }
     }

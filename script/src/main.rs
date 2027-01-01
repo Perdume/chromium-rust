@@ -1,3 +1,4 @@
+mod uri;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
     Context, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
@@ -40,6 +41,61 @@ fn add_listener(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<
     Ok(JsValue::undefined())
 }
 
+// Document::SetReadyState and FinishedParsing dispatch synchronously.
+// Each collection is per document or per window, not shared across tabs.
+fn on_lifecycle(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let [event, f, ..] = args else {
+        return Ok(JsValue::undefined());
+    };
+    let name = event.to_string(cx)?.to_std_string_escaped();
+    if f.is_callable()
+        && matches!(
+            name.as_str(),
+            "DOMContentLoaded" | "readystatechange" | "load"
+        )
+    {
+        let target = this.as_object().unwrap_or_else(|| cx.global_object());
+        let key = JsString::from(format!("_events_{name}"));
+        if let Some(list) = target.get(key, cx)?.as_object() {
+            JsArray::from_object(list)?.push(f.clone(), cx)?;
+        }
+    }
+    Ok(JsValue::undefined())
+}
+
+fn dispatch(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context) -> JsResult<()> {
+    let events = receiver
+        .get(JsString::from(format!("_events_{name}")), cx)?
+        .to_object(cx)?;
+    let events = JsArray::from_object(events)?;
+    let count = events.length(cx)?.min(1024);
+    let event = ObjectInitializer::new(cx)
+        .property(js_string!("target"), target.clone(), Attribute::empty())
+        .property(
+            js_string!("currentTarget"),
+            receiver.clone(),
+            Attribute::empty(),
+        )
+        .property(js_string!("type"), JsString::from(name), Attribute::empty())
+        .build();
+    let args = [JsValue::from(event)];
+    let this = JsValue::from(receiver.clone());
+    let handler = receiver.get(JsString::from(format!("on{name}")), cx)?;
+    for i in 0..=count {
+        let value = if i == count {
+            handler.clone()
+        } else {
+            events.get(i as u32, cx)?
+        };
+        if let Some(f) = value.as_callable()
+            && let Err(e) = f.call(&this, &args, cx)
+        {
+            eprintln!("event: {e}");
+        }
+    }
+    Ok(())
+}
+
 // Keep lexical bindings, element identity and callbacks alive for this document only.
 struct Realm {
     cx: Context,
@@ -50,6 +106,7 @@ struct Realm {
 impl Realm {
     fn new(data: &Value) -> JsResult<Self> {
         let mut cx = Context::default();
+        uri::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
         cx.runtime_limits_mut().set_recursion_limit(96);
         let nodes = JsValue::from_json(&data["nodes"], &mut cx)?;
@@ -90,20 +147,77 @@ impl Realm {
                 1,
             )
             .build();
-        cx.register_global_property(js_string!("document"), doc.clone(), Attribute::empty())?;
-        cx.register_global_property(js_string!("window"), cx.global_object(), Attribute::empty())?;
-        for item in data["scripts"].as_array().into_iter().flatten() {
-            if let Some(source) = item.as_str()
-                && let Err(e) = cx.eval(Source::from_bytes(source))
-            {
-                eprintln!("script: {e}");
+        for receiver in [&doc, &cx.global_object()] {
+            let add =
+                FunctionObjectBuilder::new(cx.realm(), NativeFunction::from_fn_ptr(on_lifecycle))
+                    .name(js_string!("addEventListener"))
+                    .length(2)
+                    .build();
+            receiver.define_property_or_throw(
+                js_string!("addEventListener"),
+                PropertyDescriptor::builder()
+                    .value(add)
+                    .configurable(true)
+                    .writable(true),
+                &mut cx,
+            )?;
+            for name in ["DOMContentLoaded", "readystatechange", "load"] {
+                receiver.define_property_or_throw(
+                    JsString::from(format!("_events_{name}")),
+                    PropertyDescriptor::builder().value(JsArray::new(&mut cx)?),
+                    &mut cx,
+                )?;
             }
         }
+        doc.define_property_or_throw(
+            js_string!("readyState"),
+            PropertyDescriptor::builder()
+                .value(js_string!("loading"))
+                .configurable(true),
+            &mut cx,
+        )?;
+        cx.register_global_property(js_string!("document"), doc.clone(), Attribute::empty())?;
+        cx.register_global_property(js_string!("window"), cx.global_object(), Attribute::empty())?;
         Ok(Self {
             cx,
             doc,
             nodes: elements,
         })
+    }
+    fn execute(&mut self, data: &Value) -> JsResult<()> {
+        for item in data["scripts"].as_array().into_iter().flatten() {
+            if let Some(phase) = item["phase"].as_str() {
+                let cx = &mut self.cx;
+                let window = cx.global_object();
+                match phase {
+                    "DOMContentLoaded" => {
+                        dispatch(&self.doc, &self.doc, phase, cx)?;
+                        dispatch(&self.doc, &window, phase, cx)?;
+                    }
+                    "interactive" | "complete" => {
+                        self.doc.define_property_or_throw(
+                            js_string!("readyState"),
+                            PropertyDescriptor::builder()
+                                .value(JsString::from(phase))
+                                .configurable(true),
+                            cx,
+                        )?;
+                        dispatch(&self.doc, &self.doc, "readystatechange", cx)?;
+                        if phase == "complete" {
+                            cx.run_jobs()?;
+                            dispatch(&self.doc, &window, "load", cx)?;
+                        }
+                    }
+                    _ => {}
+                }
+            } else if let Some(source) = item.as_str()
+                && let Err(e) = self.cx.eval(Source::from_bytes(source))
+            {
+                eprintln!("script: {e}");
+            }
+            self.cx.run_jobs()?;
+        }
+        Ok(())
     }
     fn click(&mut self, i: usize, inline: &str) -> JsResult<()> {
         let Some(node) = self.nodes.get(i) else {
@@ -170,7 +284,9 @@ impl Realm {
 
 #[cfg(test)]
 fn evaluate(data: Value) -> JsResult<Value> {
-    Realm::new(&data)?.snapshot()
+    let mut realm = Realm::new(&data)?;
+    realm.execute(&data)?;
+    realm.snapshot()
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -193,6 +309,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             realm = Some(Realm::new(&data).map_err(|e| e.to_string())?);
         }
         let page = realm.as_mut().unwrap();
+        page.execute(&data).map_err(|e| e.to_string())?;
         if let Some(index) = data["click"].as_u64()
             && let Err(e) = page.click(index as usize, data["inline"].as_str().unwrap_or(""))
         {
@@ -225,8 +342,10 @@ mod tests {
     }
     #[test]
     fn click_preserves_bindings_and_element_identity() {
-        let mut page=Realm::new(&json!({"selectors":{"#btn":0}, "nodes":[{"textContent":"0","style":{}}],
-            "scripts":["let n = 11; const btn = document.querySelector('#btn'); btn.addEventListener('click', e => { if (e.target === btn) btn.textContent = String(++n) })"]})).unwrap();
+        let input = json!({"selectors":{"#btn":0}, "nodes":[{"textContent":"0","style":{}}],
+            "scripts":["let n = 11; const btn = document.querySelector('#btn'); btn.addEventListener('click', e => { if (e.target === btn) btn.textContent = String(++n) })"]});
+        let mut page = Realm::new(&input).unwrap();
+        page.execute(&input).unwrap();
         assert_eq!(page.snapshot().unwrap()["clicks"], json!([0]));
         page.click(0, "").unwrap();
         assert_eq!(page.snapshot().unwrap()["nodes"][0]["textContent"], "12");

@@ -68,6 +68,7 @@ pub struct Page {
     pub internal: bool,
     pub scripts: bool,
     pub worker: Option<crate::script::Worker>,
+    queue: crate::blink::loader::Queue,
 }
 impl Page {
     pub fn parse(
@@ -82,15 +83,17 @@ impl Page {
             viewport: Some(Viewport::new(1200, 720, 1., Default::default())),
             base_url: Some(url.into()),
             font_ctx: Some(fonts.clone()),
-            net_provider: net.map(|n| n as Arc<dyn blitz_traits::net::NetProvider>),
+            net_provider: net
+                .clone()
+                .map(|n| n as Arc<dyn blitz_traits::net::NetProvider>),
             html_parser_provider: Some(Arc::new(HtmlProvider)),
             ..Default::default()
         };
         let doc = HtmlDocument::from_html(source, cfg);
         let title = doc
             .find_title_node()
-            .map(|n| n.text_content())
-            .filter(|s| !s.trim().is_empty())
+            .map(|n| crate::blink::title(&n.text_content()))
+            .filter(|s| !s.is_empty())
             .unwrap_or_else(|| url.to_string());
         let mut page = Self {
             doc,
@@ -98,28 +101,21 @@ impl Page {
             internal,
             scripts,
             worker: None,
+            queue: Default::default(),
         };
-        if scripts {
-            let code: Vec<_> = page
-                .doc
-                .query_selector_all("script:not([src])")
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|&id| {
-                    let node = page.doc.get_node(id)?;
-                    let typ = node
-                        .element_data()?
-                        .attr(web_atoms::LocalName::from("type"))
-                        .unwrap_or("");
-                    matches!(typ, "" | "text/javascript" | "application/javascript")
-                        .then(|| node.text_content())
-                })
-                .collect();
-            if !code.is_empty() {
-                crate::script::evaluate(&mut page, code, None);
-            }
+        if scripts && let Some(net) = net {
+            page.queue = crate::blink::loader::Queue::prepare(&page.doc, url, &net);
+            page.poll_scripts();
         }
         page
+    }
+    pub fn poll_scripts(&mut self) -> bool {
+        let batch = self.queue.drain_ready();
+        if batch.is_empty() {
+            return false;
+        }
+        crate::script::evaluate(self, batch, None);
+        true
     }
     pub fn render(&mut self, w: u32, h: u32, zoom: f32) -> Vec<u8> {
         let mut viewport = Viewport::new(w, h, 1., Default::default());
@@ -136,11 +132,7 @@ impl Page {
             &mut buffer,
         );
         for pixel in buffer.as_chunks_mut::<4>().0 {
-            let background = 255 - pixel[3];
-            for v in &mut pixel[..3] {
-                *v = v.saturating_add(background);
-            }
-            pixel[3] = 255;
+            *pixel = crate::skia::src_over(*pixel, [255; 4]);
         }
         buffer
     }

@@ -1,3 +1,4 @@
+mod blink;
 mod browser;
 mod engine;
 mod home;
@@ -5,6 +6,7 @@ mod landscape;
 mod network;
 mod profile;
 mod script;
+mod skia;
 mod toolbar;
 mod window;
 use clap::Parser;
@@ -36,7 +38,7 @@ struct Options {
     /// 별도 저장 프로필을 선택합니다.
     #[arg(long)]
     profile: Option<String>,
-    /// 인라인 JavaScript 실행을 끕니다.
+    /// 페이지의 JavaScript 로드와 실행을 끕니다.
     #[arg(long)]
     no_script: bool,
     #[arg(long,default_value_t=1280,value_parser=clap::value_parser!(u32).range(320..=4096))]
@@ -101,7 +103,7 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         return Err("한 번에 한 페이지만 렌더링할 수 있습니다.".into());
     }
     let mut page = if let Some(path) = opts.file {
-        engine.web("about:blank", &std::fs::read_to_string(path)?)
+        engine.web("about:blank", &blink::decoder::file(path)?)
     } else if let Some(url) = opts.urls.first() {
         let (dest, source) = engine.client.page(url)?;
         engine.web(&dest, &source)
@@ -114,8 +116,10 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         while engine.resources.tracker.pending.load(Ordering::SeqCst) != 0
             && start.elapsed() < Duration::from_secs(15)
         {
+            page.poll_scripts();
             std::thread::sleep(Duration::from_millis(10));
         }
+        page.poll_scripts();
         let revision = engine.resources.tracker.revision.load(Ordering::SeqCst);
         page.doc.resolve_at_frame_time();
         if engine.resources.tracker.pending.load(Ordering::SeqCst) == 0

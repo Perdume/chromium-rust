@@ -1,0 +1,46 @@
+# 원본 추적 및 검증
+
+기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다.
+
+## 원본 확보
+
+`./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
+
+전체 범위를 조사할 때는 `./upstream/source-archive.sh ../archive`로 [Debian 소스 패키지](https://deb.debian.org/debian/pool/main/c/chromium/chromium_156.0.8078.159-1.dsc)의 orig 아카이브를 받아 체크섬을 검증하고 C++ 및 관련 파일을 추출합니다. 673,388,456바이트의 압축 파일에서 .cc와 .cpp 파일 106,342개를 확인했습니다. 이 수에는 테스트와 외부 라이브러리가 포함됩니다. Debian이 일부 파일을 제외하므로 공식 저장소 전체의 파일 수나 이식 진척률로 해석할 수 없습니다.
+
+## 원본과의 대응
+
+| 원본 파일 및 함수 | Rust 구현 | 확인한 범위 |
+| --- | --- | --- |
+| Blink html_parser_idioms.cc, html_meta_charset_parser.cc | src/blink/meta.rs | ExtractCharset, 메타 속성 우선순위, head와 최초 1024바이트 검사, 원시 텍스트 제외 |
+| Blink text_resource_decoder.cc | src/blink/decoder.rs | BOM, HTTP charset, UTF-16 서명, 메타 선언 및 XML 선언 판정. 전체 버퍼를 한 번에 처리 |
+| Blink document.cc | src/blink/mod.rs, script/src/main.rs | CanonicalizedTitle, SetReadyState와 FinishedParsing의 이벤트 일부 |
+| Blink script_loader.cc, mime_util.cc, allowed_by_nosniff.cc | src/blink/loader.rs, src/network.rs | 일반 스크립트의 type, language, nomodule, for/event 판정 및 응답 MIME 처리 |
+| Blink html_document_parser.cc, html_parser_script_runner.cc | src/blink/loader.rs | 파싱 완료 시점과 defer 실행, DOMContentLoaded 순서 일부 |
+| V8 src/strings/uri.cc, src/builtins/builtins-global.cc | script/src/uri.rs | encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, escape, unescape의 UTF-16 입력, 변환과 오류 처리 |
+| Skia src/core/SkColorPriv.h | src/skia.rs | SkAlpha255To256과 SkPMSrcOver의 8비트 채널 합성 |
+
+Rust 쪽은 객체 수명, 문자열, 벡터와 메모리 할당에 Rust 및 Boa의 자료형을 사용합니다. 이식한 함수와 다른 라이브러리가 담당하는 부분을 구분해야 합니다. 예를 들어 URI 함수는 Rust로 옮겨 JavaScript 전역 함수로 등록했고, JS 파싱과 바이트코드 실행에는 여전히 Boa를 사용합니다. 픽셀 합성은 최종 출력 단계에 적용하며 전체 래스터화는 Vello가 담당합니다.
+
+## 검증
+
+저장소 최상위 디렉터리에서 실행합니다.
+
+```sh
+cargo test --locked
+cargo test --locked --manifest-path script/Cargo.toml
+./upstream/fetch.sh ../reference
+cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
+./upstream/compare-skia.sh ../reference
+```
+
+- 일반 테스트에는 로컬 HTTP 서버, 실제 Rust JS 프로세스, 외부 스크립트의 지연 응답과 순서, MIME 차단, JS 비활성화, 경로가 빈 환경의 실행이 포함됩니다.
+- V8의 원본 mjsunit/uri.js를 수정 없이 읽고 두 가지 검증 함수를 제공해 실행합니다. 별도 테스트는 잘못된 UTF-8, 홀로 남은 서로게이트와 모든 UTF-16 코드 단위의 escape 왕복을 확인합니다.
+- 선택적 Skia 비교 스크립트만 C++ 컴파일러를 사용합니다. 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
+
+## 현재 차이
+
+HTML 토큰화는 html5ever에 의존합니다. 스트리밍 중 스크립트가 파서를 멈추는 동작은 아직 없으며, 이미 만들어진 문서에서 실행 순서를 관리합니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. load 이벤트는 스크립트 큐를 기준으로 처리하므로 이미지와 CSS의 완료 시점이 다를 수 있습니다. DOM은 제한된 복사본이며 전체 이벤트 전파나 동적 DOM 트리는 구현되지 않았습니다.
+
+각 소스의 저작권 표시와 라이선스는 NOTICES, CHROMIUM-LICENSE, V8-LICENSE, SKIA-LICENSE, LGPL-2.1에 있습니다.

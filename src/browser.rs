@@ -106,7 +106,7 @@ impl Browser {
             || opts.file.is_some()
             || (!opts.urls.is_empty() && opts.profile.is_none());
         let profile = Profile::open(opts.profile.as_deref().unwrap_or("default"), isolated)?;
-        let local = opts.file.map(std::fs::read_to_string).transpose()?;
+        let local = opts.file.map(crate::blink::decoder::file).transpose()?;
         let mut tabs: Vec<_> = opts
             .urls
             .into_iter()
@@ -215,6 +215,20 @@ impl Browser {
     }
     pub fn poll(&mut self) {
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
+            if let Some(page) = tab.page.as_mut()
+                && page.poll_scripts()
+            {
+                self.dirty |= idx == self.active;
+                if let Some((title, _)) = self
+                    .profile
+                    .data
+                    .history
+                    .iter_mut()
+                    .find(|(_, url)| url == &tab.items[tab.index])
+                {
+                    *title = page.title.chars().take(150).collect();
+                }
+            }
             if let Some(Ok(result)) = tab.fetch.as_ref().map(|rx| rx.try_recv()) {
                 tab.fetch = None;
                 tab.page = Some(match result {
