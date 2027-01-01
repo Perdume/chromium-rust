@@ -38,3 +38,18 @@ because invoking valueOf can reenter the host and change either.
 
 Run `cargo test --locked --test scripts wasm_memory` for buffer lifetime,
 aliasing, growth, transfer and JavaScript API coverage.
+
+## Structured clone
+
+The host reads the original RegExp source and flags in
+`src/builtins/regexp/mod.rs`, and checks bounds and automatic lengths
+through `src/builtins/typed_array/object.rs` and `src/builtins/dataview/mod.rs`.
+These methods use internal data without calling JS getters.
+
+In `src/builtins/array_buffer/mod.rs`, expose the optional declared maximum.
+A resizable copy can have a maximum larger than the allocation it currently
+owns. Resize and transfer check capacity with fallible reservation before
+growing. A failed transfer restores the input allocation.
+
+Run `cargo test --locked --test scripts clone::` for the Window WPT fixture
+and the local graph and reentrancy tests.

@@ -2,8 +2,14 @@
 // serializer. Preserve aliases and cycles. No IPC payload or filesystem I/O.
 use super::*;
 use boa_engine::{
-    builtins::object::OrdinaryObject,
-    object::builtins::{JsArray, JsArrayBuffer, JsDataView, JsDate, JsTypedArray},
+    JsBigInt,
+    builtins::{
+        dataview::DataView, error::Error, map::ordered_map::OrderedMap, object::OrdinaryObject,
+        regexp::RegExp, set::ordered_set::OrderedSet, typed_array::TypedArray,
+    },
+    object::builtins::{
+        JsArray, JsArrayBuffer, JsDataView, JsDate, JsMap, JsRegExp, JsSet, JsTypedArray,
+    },
     property::PropertyKey,
 };
 use std::collections::HashMap;
@@ -41,13 +47,159 @@ fn failed<T>(cx: &mut Context) -> JsResult<T> {
     Err(event::exception("DataCloneError", cx)?)
 }
 
+// Keep work iterative. Both ordinary properties and Error.cause can
+// refer back to an object already seen or form arbitrarily long chains.
+enum Pending {
+    Property(JsObject, JsObject, PropertyKey),
+    Cause(JsObject, JsValue),
+    MapKey(JsMap, JsValue, JsValue),
+    MapValue(JsMap, JsValue, JsValue),
+    SetValue(JsSet, JsValue),
+}
+
+fn boxed(o: &JsObject) -> Option<JsValue> {
+    if let Some(v) = o.downcast_ref::<bool>() {
+        return Some((*v).into());
+    }
+    if let Some(v) = o.downcast_ref::<JsString>() {
+        return Some(v.clone().into());
+    }
+    if let Some(v) = o.downcast_ref::<f64>() {
+        return Some((*v).into());
+    }
+    o.downcast_ref::<JsBigInt>().map(|v| v.clone().into())
+}
+
+fn define_hidden(obj: &JsObject, key: JsString, value: JsValue, cx: &mut Context) -> JsResult<()> {
+    obj.define_property_or_throw(
+        key,
+        PropertyDescriptor::builder()
+            .value(value)
+            .writable(true)
+            .enumerable(false)
+            .configurable(true),
+        cx,
+    )?;
+    Ok(())
+}
+
 #[derive(Default)]
 struct Graph {
     copies: HashMap<JsObject, JsObject>,
-    pending: Vec<(JsObject, JsObject, PropertyKey)>,
+    pending: Vec<Pending>,
 }
 
 impl Graph {
+    // V8 WriteJSError snapshots own data descriptors before reading name
+    // and stack. Copying cause last permits cycles through the new Error.
+    fn error(&mut self, source: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+        let data = |key: JsString| {
+            source
+                .borrow()
+                .properties()
+                .get(&key.into())
+                .and_then(|d| d.value().cloned())
+        };
+        let message = data(js_string!("message"));
+        let cause = data(js_string!("cause"));
+        let name = source.get(js_string!("name"), cx)?.to_string(cx)?;
+        let ctors = cx.intrinsics().constructors();
+        let ctor = match name.to_std_string_lossy().as_str() {
+            "EvalError" => ctors.eval_error(),
+            "RangeError" => ctors.range_error(),
+            "ReferenceError" => ctors.reference_error(),
+            "SyntaxError" => ctors.syntax_error(),
+            "TypeError" => ctors.type_error(),
+            "URIError" => ctors.uri_error(),
+            _ => ctors.error(),
+        }
+        .constructor();
+        let message = message
+            .map(|m| m.to_string(cx).map(JsValue::from))
+            .transpose()?;
+        let stack = source.get(js_string!("stack"), cx)?;
+        let copy = ctor.construct(message.as_slice(), None, cx)?;
+        define_hidden(
+            &copy,
+            js_string!("stack"),
+            if stack.is_string() {
+                stack
+            } else {
+                JsValue::undefined()
+            },
+            cx,
+        )?;
+        if let Some(value) = cause {
+            self.pending.push(Pending::Cause(copy.clone(), value));
+        }
+        Ok(copy)
+    }
+
+    // Read internal slots rather than author-defined buffer/length getters.
+    // A tracking view must be constructed without an explicit length.
+    fn view(&mut self, source: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+        let (buffer, ctor, offset, length) =
+            if let Ok(view) = JsTypedArray::from_object(source.clone()) {
+                let buffer = view.buffer(cx)?;
+                let Some(buf) = buffer
+                    .as_object()
+                    .and_then(|o| JsArrayBuffer::from_object(o).ok())
+                else {
+                    return failed(cx);
+                };
+                let ta = source.downcast_ref::<TypedArray>().unwrap();
+                if ta.is_out_of_bounds(buf.byte_length()) {
+                    return failed(cx);
+                }
+                let len = if ta.is_auto_length() {
+                    None
+                } else {
+                    Some(view.length(cx)?)
+                };
+                (
+                    buffer,
+                    crate::blob::typed_constructor(view.kind().unwrap(), cx),
+                    view.byte_offset(cx)?,
+                    len,
+                )
+            } else {
+                let view = JsDataView::from_object(source.clone())?;
+                let buffer = view.buffer(cx)?;
+                let Some(buf) = buffer
+                    .as_object()
+                    .and_then(|o| JsArrayBuffer::from_object(o).ok())
+                else {
+                    return failed(cx);
+                };
+                let data = source.downcast_ref::<DataView>().unwrap();
+                if data.is_out_of_bounds(buf.byte_length()) {
+                    return failed(cx);
+                }
+                let len = if data.is_auto_length() {
+                    None
+                } else {
+                    Some(view.byte_length(cx)? as usize)
+                };
+                (
+                    buffer,
+                    cx.intrinsics().constructors().data_view().constructor(),
+                    view.byte_offset(cx)? as usize,
+                    len,
+                )
+            };
+        let copy = self.value(&buffer, cx)?;
+        let args = [
+            copy,
+            offset.into(),
+            length.map_or_else(JsValue::undefined, JsValue::from),
+        ];
+        let n = if length.is_some() { 3 } else { 2 };
+        match ctor.construct(&args[..n], None, cx) {
+            Ok(view) => Ok(view),
+            Err(_) => failed(cx),
+        }
+    }
+
     fn value(&mut self, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
         if v.is_symbol() || v.is_callable() {
             return failed(cx);
@@ -64,33 +216,45 @@ impl Graph {
             let Some(raw) = buf.data() else {
                 return failed(cx);
             };
-            let out = JsArrayBuffer::new(raw.len(), cx)?;
+            let mut out = JsArrayBuffer::new(raw.len(), cx)?;
+            if let Some(maximum) = buf.borrow().data().maximum() {
+                out = out.with_max_byte_length(maximum);
+            }
             out.data_mut().unwrap().copy_from_slice(&raw);
             out.into()
-        } else if let Ok(view) = JsTypedArray::from_object(source.clone()) {
-            let constructor = crate::blob::typed_constructor(view.kind().unwrap(), cx);
-            let buffer = self.value(&view.buffer(cx)?, cx)?;
-            constructor.construct(
-                &[
-                    buffer,
-                    view.byte_offset(cx)?.into(),
-                    view.length(cx)?.into(),
-                ],
-                None,
+        } else if source.is::<TypedArray>() || source.is::<DataView>() {
+            self.view(&source, cx)?
+        } else if let Some(value) = boxed(&source) {
+            value.to_object(cx)?
+        } else if let Some(re) = source.downcast_ref::<RegExp>() {
+            JsRegExp::new(
+                re.original_source().clone(),
+                re.original_flags().clone(),
                 cx,
             )?
-        } else if let Ok(view) = JsDataView::from_object(source.clone()) {
-            let buffer = self.value(&view.buffer(cx)?, cx)?;
-            let ctor = cx.intrinsics().constructors().data_view().constructor();
-            ctor.construct(
-                &[
-                    buffer,
-                    view.byte_offset(cx)?.into(),
-                    view.byte_length(cx)?.into(),
-                ],
-                None,
-                cx,
-            )?
+            .into()
+        } else if let Some(map) = source.downcast_ref::<OrderedMap<JsValue>>() {
+            // Snapshot the insertion order before getters on keys or values
+            // can add or delete entries. The pending work list is LIFO.
+            let dest = JsMap::new(cx);
+            let start = self.pending.len();
+            self.pending.extend(
+                map.iter()
+                    .map(|(k, v)| Pending::MapKey(dest.clone(), k.clone(), v.clone())),
+            );
+            self.pending[start..].reverse();
+            dest.into()
+        } else if let Some(set) = source.downcast_ref::<OrderedSet>() {
+            let dest = JsSet::new(cx);
+            let start = self.pending.len();
+            self.pending.extend(
+                set.iter()
+                    .map(|v| Pending::SetValue(dest.clone(), v.clone())),
+            );
+            self.pending[start..].reverse();
+            dest.into()
+        } else if source.is::<Error>() {
+            self.error(&source, cx)?
         } else if let Ok(date) = JsDate::from_object(source.clone()) {
             let copy = JsDate::new(cx);
             copy.set_time(date.get_time(cx)?, cx)?;
@@ -113,7 +277,8 @@ impl Graph {
                     && OrdinaryObject::property_is_enumerable(v, &[key.clone().into()], cx)?
                         .to_boolean()
                 {
-                    self.pending.push((source.clone(), dest.clone(), key));
+                    self.pending
+                        .push(Pending::Property(source.clone(), dest.clone(), key));
                 }
             }
             dest
@@ -155,10 +320,32 @@ pub(super) fn serialize(
         }
     }
     let value = graph.value(input, cx)?;
-    while let Some((source, dest, key)) = graph.pending.pop() {
-        if source.has_own_property(key.clone(), cx)? {
-            let copy = graph.value(&source.get(key.clone(), cx)?, cx)?;
-            dest.create_data_property_or_throw(key, copy, cx)?;
+    while let Some(item) = graph.pending.pop() {
+        match item {
+            Pending::Property(source, dest, key) => {
+                if source.has_own_property(key.clone(), cx)? {
+                    let copy = graph.value(&source.get(key.clone(), cx)?, cx)?;
+                    dest.create_data_property_or_throw(key, copy, cx)?;
+                }
+            }
+            Pending::MapKey(map, key, value) => {
+                // Fully visit the key before looking at the value.
+                let pos = graph.pending.len();
+                let key = graph.value(&key, cx)?;
+                graph
+                    .pending
+                    .insert(pos, Pending::MapValue(map, key, value));
+            }
+            Pending::MapValue(map, key, value) => {
+                map.set(key, graph.value(&value, cx)?, cx)?;
+            }
+            Pending::SetValue(set, value) => {
+                set.add(graph.value(&value, cx)?, cx)?;
+            }
+            Pending::Cause(dest, value) => {
+                let copy = graph.value(&value, cx)?;
+                define_hidden(&dest, js_string!("cause"), copy, cx)?;
+            }
         }
     }
     // User getters can reenter the serializer. Revalidate every transferable
@@ -178,7 +365,9 @@ pub(super) fn serialize(
         if let Some(dest) = graph.copies.get(old) {
             let copy = JsArrayBuffer::from_object(dest.clone())?;
             if copy.byte_length() != buffer.byte_length() {
-                return failed(cx);
+                copy.borrow_mut()
+                    .data_mut()
+                    .resize(buffer.byte_length() as u64)?;
             }
             copy.data_mut()
                 .unwrap()

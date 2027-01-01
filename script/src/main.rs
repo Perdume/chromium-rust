@@ -60,6 +60,12 @@ impl Realm {
             navigator,
             Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
         )?;
+        // This document has no cross-origin isolation mechanism.
+        cx.register_global_property(
+            js_string!("crossOriginIsolated"),
+            false,
+            Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
+        )?;
         wasm_memory::install(&mut cx)?;
         blob::install(&mut cx)?;
         web_url::install(&mut cx)?;

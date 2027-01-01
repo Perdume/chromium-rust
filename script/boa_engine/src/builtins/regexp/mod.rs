@@ -49,12 +49,12 @@ pub struct RegExp {
 
 impl RegExp {
     /// Returns the original source string of the regex (e.g. `"regex-test"`).
-    pub(crate) fn original_source(&self) -> &JsString {
+    pub fn original_source(&self) -> &JsString {
         &self.original_source
     }
 
     /// Returns the original flags string of the regex (e.g. `"gi"`).
-    pub(crate) fn original_flags(&self) -> &JsString {
+    pub fn original_flags(&self) -> &JsString {
         &self.original_flags
     }
 }

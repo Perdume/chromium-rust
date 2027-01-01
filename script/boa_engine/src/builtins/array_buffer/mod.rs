@@ -251,6 +251,11 @@ impl ArrayBuffer {
         self.data.as_mut()
     }
 
+    /// Declared maximum of a resizable buffer, or None for fixed length.
+    pub const fn maximum(&self) -> Option<u64> {
+        self.max_byte_len
+    }
+
     /// Sets the maximum byte length of the buffer, returning the previous value if present.
     pub(crate) fn set_max_byte_length(&mut self, max_byte_len: u64) -> Option<u64> {
         self.max_byte_len.replace(max_byte_len)
@@ -307,12 +312,14 @@ impl ArrayBuffer {
 
         if let Some(limit) = wasm_limit {
             check_wasm_resize(buf.len(), new_byte_length, limit)?;
-            buf.try_reserve_exact(new_byte_length as usize - buf.len())
-                .map_err(|_| {
-                    JsNativeError::range().with_message("Cannot grow WebAssembly memory")
-                })?;
         }
-        buf.resize(new_byte_length as usize, 0);
+        // Clones may have a larger declared maximum than their current
+        // allocation. Fail before changing the length if growth cannot fit.
+        let new_len = usize::try_from(new_byte_length)
+            .map_err(|_| JsNativeError::range().with_message("Invalid buffer length"))?;
+        buf.try_reserve_exact(new_len.saturating_sub(buf.len()))
+            .map_err(|_| JsNativeError::range().with_message("Cannot grow array buffer"))?;
+        buf.resize(new_len, 0);
         Ok(())
     }
 
@@ -866,19 +873,22 @@ impl ArrayBuffer {
         //     observable. Implementations may implement this method as a zero-copy move or a realloc.
         // 15. Perform ! DetachArrayBuffer(arrayBuffer).
         // 16. Return newBuffer.
-        if let Some(new_max_len) = new_max_len {
-            if new_len > new_max_len {
-                buf.borrow_mut().data_mut().data = Some(bytes);
-                return Err(JsNativeError::range()
-                    .with_message("`length` cannot be bigger than `maxByteLength`")
-                    .into());
-            }
-            // Should only truncate without reallocating.
-            bytes.resize(new_len as usize, 0);
-        } else {
-            bytes.resize(new_len as usize, 0);
-
-            // Realloc the vec to fit onto the new exact length.
+        let size = usize::try_from(new_len).ok();
+        if new_max_len.is_some_and(|max| new_len > max)
+            || new_len > context.host_hooks().max_buffer_size(context)
+            || size.is_none_or(|n| {
+                bytes
+                    .try_reserve_exact(n.saturating_sub(bytes.len()))
+                    .is_err()
+            })
+        {
+            buf.borrow_mut().data_mut().data = Some(bytes);
+            return Err(JsNativeError::range()
+                .with_message("Cannot allocate the transferred array buffer")
+                .into());
+        }
+        bytes.resize(new_len as usize, 0);
+        if new_max_len.is_none() {
             bytes.shrink_to_fit();
         }
 

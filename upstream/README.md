@@ -53,7 +53,7 @@
 | Blink core/fileapi/blob.cc, file.cc, platform/blob/blob_data.cc, platform/wtf/text/line_ending.cc | script/src/blob/{mod,data}.rs, script/src/sequence.rs | BlobPart 변환, 생성 시점의 바이트 복사, Linux 개행 처리, MIME 유형 정규화, 바이트 범위 계산, 수정 시각과 읽기 |
 | Blink core/fileapi/file_reader.cc, file_reader_data.cc, core/events/progress_event.cc | script/src/events/{reader,payload}.rs, script/src/timers/mod.rs | 읽기 상태 전환, 중단과 재진입, 진행 이벤트, 바이트 버퍼 및 바이너리 문자열, 텍스트와 데이터 URL 변환 |
 | Blink modules/encoding/text_encoder.cc, text_decoder.cc | script/src/blob/{encoder,decoder}.rs | UTF-16 단위 수와 UTF-8 바이트 수, 분할 입력과 오류 처리, BOM 옵션. 라벨 표와 코덱은 encoding_rs 사용 |
-| Blink core/messaging/message_channel.cc, message_port.cc, core/events/message_event.cc, bindings/core/v8/serialization/post_message_helper.cc, v8_script_value_serializer.cc, V8 src/objects/value-serializer.cc | script/src/events/messaging/{mod,clone}.rs, script/src/events/payload.rs | 두 포트 연결, 전송 목록 확인, 큐 이전, 객체 그래프 및 버퍼 복사. 문서 안에서 Rust 객체로 전달 |
+| Blink core/messaging/message_channel.cc, message_port.cc, core/events/message_event.cc, bindings/core/v8/serialization/post_message_helper.cc, v8_script_value_serializer.cc, v8_script_value_deserializer.cc, serialized_script_value.cc, V8 src/objects/value-serializer.cc | script/src/events/messaging/{mod,clone}.rs, script/src/events/payload.rs | 두 포트 연결, 전송 목록 확인, 큐 이전, 객체 그래프, 가변 버퍼와 뷰 복사. V8의 WriteJSMap, WriteJSSet, WriteJSError에 따른 순서와 순환 참조 처리. 문서 안에서 Rust 객체로 전달 |
 | Blink core/execution_context/navigator_base.cc, core/html/html_body_element.idl, core/html/forms/html_select_element.idl, html_option_element.idl | script/src/main.rs, script/src/events/dom/{mod,lists,attributes}.rs | 축소된 Linux 플랫폼 문자열, body와 option 객체 이름, select의 옵션 순회와 컬렉션의 length 재정의 |
 | Blink core/dom/dom_exception.cc, dom_exception.idl, bindings/core/v8/v8_throw_dom_exception.cc, platform/bindings/exception_messages.cc, V8 src/builtins/builtins-error.cc | script/src/events/exception.rs | DOMException 이름과 코드, 25개 상수, DOM API 오류의 스택 기록, Error.isError의 내장 오류와 DOM 예외 구별 |
 | Blink platform/loader/subresource_integrity.cc | src/blink/integrity.rs, src/network.rs | 해시 알고리즘 선택, 표준 및 URL용 Base64 처리, 내용 디코딩 전 가장 강한 알고리즘의 해시 중 하나와 일치하는지 확인 |
@@ -122,7 +122,7 @@ for file in script/tests/upstream/dom-events/*; do
 done
 find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl \
      script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
-     script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/xhr -type f | while read -r file; do
+     script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/html script/tests/upstream/xhr -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
 done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
@@ -177,6 +177,8 @@ done
 - 고정한 Chromium에 포함된 기대 파일이 실패로 기록한 검사 중 15개에서 Rust는 표준 기대값을 충족합니다. 비동기 반복자의 return.length는 1이며, 두 BYOB 요청을 모두 처리한 뒤 읽기 결과의 then 속성에 접근합니다. 변환 스트림에서는 취소 콜백 10개, 취소와 오류 및 종료의 순서 2개, 크기 계산 중 중단 1개에서 차이가 납니다. 이 결과를 Chromium과의 일치로 계산하지 않습니다.
 - 자체 통합 검사는 UTF-8 문자를 청크 경계에서 분리하고 읽기부터 쓰기까지 GC 이후 잠금 해제와 데이터 보존을 확인합니다. preventAbort와 preventCancel을 켜고 연결을 끊었을 때 양쪽 스트림을 다시 사용할 수 있는지도 검사합니다. `examples/pipeline.html`에서 연속으로 기준을 바꾼 뒤 마지막 두 행의 합계가 26 mm인지 검사합니다.
 - 별도로 `Blob-stream-byob-crash.html` 원본의 헤드리스 실행과 마지막 await 이후에 표시를 추가한 실행을 검사합니다. 자체 검사로 UTF-8 청크 경계, 미완성 입력, 70,000바이트 이상 읽기, 잠금 교체, 부분 요소에서의 오류와 분기 버퍼 독립성을 확인합니다.
+- `tests/scripts/clone.rs`에서 고정한 원본 `structured-clone.any.js`와 보조 스크립트를 Window 환경으로 실행합니다. 152개 중 113개가 통과합니다. 39개 실패 중 21개는 Response가 없어 Blob·File 내용 비교 20개와 복제할 수 없는 플랫폼 객체 검사 1개를 진행할 수 없습니다. FileList 3개, Canvas·ImageData·ImageBitmap 관련 14개, ReadableStream 전송 1개도 실패합니다. Rust 검사는 이 결과를 별도로 집계합니다.
+- 자체 검사로 Map과 Set의 열거 중 변경, 순환 구조와 키·값 방문 순서, RegExp와 기본값 래퍼의 내부 값, Error.cause의 자기 참조, 크기 변경을 추적하는 뷰와 고정 뷰의 별칭, 전송 도중의 크기 변경을 확인합니다. WebAssembly 메모리에서 복사한 가변 버퍼는 일반 배열 버퍼로 독립적으로 크기를 바꿀 수 있습니다.
 - `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,771개 항목 중 11,710개가 통과합니다. File API의 JS 기본 검사 399개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 네 파일은 148개 중 87개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
 - JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 테스트 실행기가 `location.search`를 제공해 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
 - `filereader_readAsText_blob_type_charset`은 3개 중 2개가 원본 Chromium 기대 파일과 같은 실패입니다. 명시한 인코딩이 없으면 Blob의 charset을 무시하고 UTF-8을 기본으로 사용합니다. 바이트 순서 표시가 있으면 우선합니다. `Blob-newobject` 4개와 `Blob-stream` 6개, `Blob-textStream` 8개가 통과합니다. 테스트 전용 요청에서 가상 시간과 testGc를 함께 켜면 Boa의 가비지 컬렉션을 직접 호출합니다. 공용 sab.js가 WebAssembly.Memory를 통해 공유 버퍼를 생성합니다. `encodeInto`, `textdecoder-copy`, `textdecoder-streaming`에서 각각 42개, 1개, 16개가 실패하며 테스트 이름과 오류 내용은 고정한 Chromium 기대 파일과 일치합니다.
@@ -213,11 +215,11 @@ done
 
 읽기 스트림은 Boa의 Promise와 Rust 작업 대기열을 사용합니다. Blob은 요청에 따라 최대 64 KiB씩 나누며 Blink의 Mojo 파이프와 청크 경계를 맞추지 않습니다. 자동 할당 한도는 한 번에 64 MiB입니다. 바이트 분기는 원본 바이트 요청에 버퍼 사본을 사용하므로 원본의 모든 이전 시점과 메모리 동작이 같지는 않습니다. 스트림 전송과 네트워크 응답 연동은 미구현입니다. iframe을 제거한 뒤 다른 실행 환경의 스트림을 사용하는 검사나 Worker 환경은 검증하지 않았습니다.
 
-WebAssembly.Memory는 한 객체당 1,024페이지(64 MiB)로 제한합니다. 공유 메모리는 이 한도 내에서 maximum만큼 미리 할당하며 같은 JS 실행 환경에서 여러 뷰가 데이터를 공유합니다. 일반 고정 버퍼는 확장할 때 새 버퍼로 복사합니다. 가변 버퍼는 maximum을 지정해야 하며 확장 후에도 같은 버퍼 객체를 유지합니다. maxByteLength에는 선언된 최댓값을 표시하되 64 MiB를 넘는 확장은 거부합니다. V8의 가상 주소 공간 관리와 여러 Worker 간 메모리 공유 및 격리 정책은 재현하지 않습니다. structuredClone에서 가변 버퍼 복사본의 최대 크기와 뷰의 길이 추적 속성을 보존하는 기능은 미구현입니다. WebAssembly 모듈의 검증·컴파일·실행은 지원하지 않습니다.
+WebAssembly.Memory는 한 객체당 1,024페이지(64 MiB)로 제한합니다. 공유 메모리는 이 한도 내에서 maximum만큼 미리 할당하며 같은 JS 실행 환경에서 여러 뷰가 데이터를 공유합니다. 일반 고정 버퍼는 확장할 때 새 버퍼로 복사합니다. 가변 버퍼는 maximum을 지정해야 하며 확장 후에도 같은 버퍼 객체를 유지합니다. maxByteLength에는 선언된 최댓값을 표시하되 64 MiB를 넘는 확장은 거부합니다. V8의 가상 주소 공간 관리와 여러 Worker 간 메모리 공유 및 격리 정책은 재현하지 않습니다. WebAssembly 모듈의 검증·컴파일·실행은 지원하지 않습니다.
 
 파일 데이터는 문서 메모리에 보관하며 OS 파일 선택기, 디스크 기반 Blob 저장소와 파일 접근 권한 관리는 없습니다. 연속 읽기는 완료 시점의 진행 상태만 알리고 대용량 I/O, 읽기 동시성 제한, 주기적인 중간 알림을 재현하지 않습니다. FileReaderSync와 WebAssembly 모듈 실행은 미구현입니다. Boa의 float16 및 experimental 기능으로 Float16Array와 ArrayBuffer.transfer를 사용합니다. V8의 배열 버퍼 코드 전체를 이식하지 않았습니다.
 
-메시지 포트는 같은 문서의 큐를 사용합니다. 브라우저 프로세스 간 전송, 별도 스레드, 객체 직렬화 바이트 형식, Map과 Set 등의 객체 복사와 모든 예외 순서는 검증하지 않았습니다. HTMLSelectElement는 단순한 옵션 순회를 지원하며 전체 폼 동작은 지원하지 않습니다.
+메시지 포트는 같은 문서의 큐를 사용합니다. `crossOriginIsolated`는 false이며 공유 버퍼 복제를 거부합니다. 브라우저 프로세스 간 전송, 별도 스레드와 V8의 직렬화 바이트 형식은 구현하지 않았습니다. Error의 스택 문자열은 Boa에서 가져옵니다. 직렬화 중 재진입하는 사용자 함수의 모든 예외 순서, 크기 변경에 따라 도중에 유효성을 잃는 뷰의 동작은 검증하지 않았습니다. HTMLSelectElement는 단순한 옵션 순회를 지원하며 전체 폼 동작은 지원하지 않습니다.
 
 파서가 멈출 때마다 script, style, link를 포함한 요소의 연결 상태를 비교합니다. 한 번에 새 속성과 전체 텍스트 등을 4 MB 예산 안에서 처리합니다. 속성이나 텍스트가 제한을 초과하거나 실행 프로세스가 중단되면 해당 문서의 스크립트 처리를 중지합니다. JS가 사용하는 노드와 이벤트 대상은 부모 정보를 공유합니다. 문서로 보내는 응답은 한 번에 16 MiB 이내이며, 렌더러는 누적 16,384개 요소와 512단계 깊이까지 허용합니다. 요소는 분리한 뒤에도 문서가 닫힐 때까지 보존합니다. 문자와 주석은 부모별로 순서를 보존해 전송합니다. 변경된 부모에서 기존 자식을 분리한 뒤 새 순서로 다시 연결합니다. 최상위 HTML 요소의 교체는 차단합니다. 전체 XML DOM, 사용자 정의 요소 반응, 모든 Range 경계 보정, 모든 Web IDL 바인딩 및 실시간 컬렉션의 모든 속성 동작은 구현하지 않았습니다.
 

@@ -144,6 +144,8 @@ fn disabled_scripts_skip_fetch() {
 #[path = "scripts/images.rs"]
 mod images;
 
+#[path = "scripts/clone.rs"]
+mod clone;
 #[path = "scripts/dom.rs"]
 mod dom;
 #[path = "scripts/events.rs"]
