@@ -1,5 +1,8 @@
 // HTMLCanvasElement and the ImageData methods of BaseRenderingContext2D.
 // See upstream/NOTICES. Surfaces are created lazily and reset on resize.
+mod draw;
+mod paint;
+mod path;
 use super::*;
 use bitmap::{
     ImageData,
@@ -13,7 +16,12 @@ struct Context2D {
     canvas: JsObject,
     #[unsafe_ignore_trace]
     pixels: Option<RgbaImage>,
-    fill: [u8; 4],
+    #[unsafe_ignore_trace]
+    paint: paint::Paint,
+    #[unsafe_ignore_trace]
+    saved: Vec<paint::Paint>,
+    #[unsafe_ignore_trace]
+    path: path::Path,
     dirty: bool,
 }
 pub(in crate::events) fn is_canvas(o: &JsObject) -> bool {
@@ -38,7 +46,9 @@ pub(super) fn reset(o: &JsObject) {
     if let Some(context) = get(o, |n| n.context_2d.clone()) {
         let mut state = context.downcast_mut::<Context2D>().unwrap();
         state.pixels = None;
-        state.fill = [0, 0, 0, 255];
+        state.paint = paint::Paint::default();
+        state.saved.clear();
+        state.path = path::Path::default();
         state.dirty = true;
     }
 }
@@ -56,7 +66,9 @@ pub(super) fn context(o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         Context2D {
             canvas: o.clone(),
             pixels: None,
-            fill: [0, 0, 0, 255],
+            paint: paint::Paint::default(),
+            saved: Vec::new(),
+            path: path::Path::default(),
             dirty: false,
         },
         cx,
@@ -107,8 +119,21 @@ pub(super) fn frame(o: &JsObject, remaining: &mut usize) -> JsResult<Option<serd
     Ok(Some(frame))
 }
 
-fn fill_style(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
-    let [r, g, b, a] = receiver(this)?.downcast_ref::<Context2D>().unwrap().fill;
+fn get_style(key: &str, this: &JsValue) -> JsResult<JsValue> {
+    let p = receiver(this)?
+        .downcast_ref::<Context2D>()
+        .unwrap()
+        .paint
+        .clone();
+    let [r, g, b, a] = match key {
+        "fillStyle" => p.fill,
+        "strokeStyle" => p.stroke,
+        "globalAlpha" => return Ok(p.alpha.into()),
+        "globalCompositeOperation" => return Ok(JsString::from(p.mode).into()),
+        "imageSmoothingEnabled" => return Ok(p.smooth.into()),
+        "lineWidth" => return Ok(p.line_width.into()),
+        _ => unreachable!(),
+    };
     let css = if a == 255 {
         format!("#{r:02x}{g:02x}{b:02x}")
     } else {
@@ -117,49 +142,134 @@ fn fill_style(this: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValu
     };
     Ok(JsString::from(css).into())
 }
-fn set_fill(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+fn set_style(key: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
-    let css = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
-    if let Ok(color) = color::parse_color(css.trim()) {
-        let color = color.to_alpha_color::<color::Srgb>().to_rgba8();
-        obj.downcast_mut::<Context2D>().unwrap().fill = [color.r, color.g, color.b, color.a];
+    let v = required(args, 0)?;
+    // Convert first: user-provided valueOf/toString can re-enter the canvas.
+    match key {
+        "lineWidth" | "globalAlpha" => {
+            let n = v.to_number(cx)?;
+            let mut state = obj.downcast_mut::<Context2D>().unwrap();
+            if key == "lineWidth" {
+                if n > 0. && n.is_finite() {
+                    state.paint.line_width = n;
+                }
+            } else if (0.0..=1.).contains(&n) {
+                state.paint.alpha = n;
+            }
+        }
+        "imageSmoothingEnabled" => {
+            obj.downcast_mut::<Context2D>().unwrap().paint.smooth = v.to_boolean()
+        }
+        "globalCompositeOperation" => {
+            let s = v.to_string(cx)?.to_std_string_lossy();
+            if let Some(mode) = paint::MODES.into_iter().find(|m| *m == s) {
+                obj.downcast_mut::<Context2D>().unwrap().paint.mode = mode;
+            }
+        }
+        "fillStyle" | "strokeStyle" => {
+            let css = v.to_string(cx)?.to_std_string_lossy();
+            if let Ok(color) = color::parse_color(css.trim()) {
+                let color = color.to_alpha_color::<color::Srgb>().to_rgba8();
+                let rgba = [color.r, color.g, color.b, color.a];
+                let mut state = obj.downcast_mut::<Context2D>().unwrap();
+                if key == "fillStyle" {
+                    state.paint.fill = rgba;
+                } else {
+                    state.paint.stroke = rgba;
+                }
+            }
+        }
+        _ => unreachable!(),
     }
     Ok(JsValue::undefined())
 }
-fn paint_rect(
-    obj: &JsObject,
-    args: &[JsValue],
-    clear: bool,
-    cx: &mut Context,
-) -> JsResult<JsValue> {
-    use image::{Pixel, Rgba};
-    let mut values = [0.; 4];
-    for (i, v) in values.iter_mut().enumerate() {
-        *v = required(args, i)?.to_number(cx)?;
+
+fn numbers<const N: usize>(args: &[JsValue], cx: &mut Context) -> JsResult<[f64; N]> {
+    if args.len() < N {
+        return Err(invalid("Not enough arguments"));
     }
-    let [x, y, w, h] = values;
-    if !values.iter().all(|v| v.is_finite()) || w == 0. || h == 0. {
+    let mut values = [0.; N];
+    for (value, arg) in values.iter_mut().zip(args) {
+        *value = arg.to_number(cx)?;
+    }
+    Ok(values)
+}
+fn transform(name: &str, obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let matrix = match name {
+        "translate" => {
+            let [x, y] = numbers(args, cx)?;
+            [1., 0., 0., 1., x, y]
+        }
+        "scale" => {
+            let [x, y] = numbers(args, cx)?;
+            [x, 0., 0., y, 0., 0.]
+        }
+        "rotate" => {
+            let [angle] = numbers(args, cx)?;
+            let (sin, cos) = angle.sin_cos();
+            [cos, sin, -sin, cos, 0., 0.]
+        }
+        "resetTransform" => paint::IDENTITY,
+        "setTransform" if args.is_empty() => paint::IDENTITY,
+        _ => numbers(args, cx)?,
+    };
+    if matrix.iter().all(|n| n.is_finite()) {
+        let mut state = obj.downcast_mut::<Context2D>().unwrap();
+        if matches!(name, "resetTransform" | "setTransform") {
+            state.paint.transform = matrix;
+        } else {
+            state.paint.concat(matrix);
+        }
+    }
+    Ok(JsValue::undefined())
+}
+fn with_pixels(
+    obj: &JsObject,
+    cx: &mut Context,
+    paint: impl FnOnce(paint::Paint, &mut RgbaImage),
+) -> JsResult<JsValue> {
+    let canvas = obj.downcast_ref::<Context2D>().unwrap().canvas.clone();
+    let (width, height) = (dimension(&canvas, "width"), dimension(&canvas, "height"));
+    if width == 0 || height == 0 {
         return Ok(JsValue::undefined());
     }
-    let canvas = obj.downcast_ref::<Context2D>().unwrap().canvas.clone();
-    let (width, height) = dimensions(&canvas, cx)?;
+    if !pixels::fits(width, height) {
+        return Err(event::exception("InvalidStateError", cx)?);
+    }
     let mut state = obj.downcast_mut::<Context2D>().unwrap();
-    let color = Rgba(state.fill);
+    let style = state.paint.clone();
     let dest = state
         .pixels
         .get_or_insert_with(|| RgbaImage::new(width, height));
-    for row in y.min(y + h).floor() as u32..(y.max(y + h).ceil() as u32).min(height) {
-        for col in x.min(x + w).floor() as u32..(x.max(x + w).ceil() as u32).min(width) {
-            let p = dest.get_pixel_mut(col, row);
-            if clear {
-                *p = Rgba([0; 4]);
-            } else {
-                p.blend(&color);
-            }
-        }
-    }
+    paint(style, dest);
     state.dirty = true;
     Ok(JsValue::undefined())
+}
+fn draw_image(obj: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let source = required(args, 0)?
+        .as_object()
+        .filter(|o| o.is::<bitmap::Bitmap>() || is_canvas(o))
+        .ok_or_else(|| invalid("Expected CanvasImageSource"))?;
+    let count = match args.len() {
+        3 => 2,
+        5 => 4,
+        9.. => 8,
+        _ => return Err(invalid("Expected 3, 5 or 9 drawImage arguments")),
+    };
+    let mut values = [0.; 8];
+    let coords = &mut values[..count];
+    for (v, arg) in coords.iter_mut().zip(&args[1..]) {
+        *v = arg.to_number(cx)?;
+    }
+    // Snapshot after all conversions, before borrowing the target for self-draws.
+    let image = bitmap::snapshot(&source, cx)?;
+    if !coords.iter().all(|n| n.is_finite()) {
+        return Ok(JsValue::undefined());
+    }
+    with_pixels(obj, cx, |paint, dest| {
+        draw::draw(paint, dest, &image, coords)
+    })
 }
 fn receiver(this: &JsValue) -> JsResult<JsObject> {
     this.as_object()
@@ -179,8 +289,35 @@ fn rect(args: &[JsValue], cx: &mut Context) -> JsResult<Rect> {
 }
 fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
-    if matches!(name, "fillRect" | "clearRect") {
-        return paint_rect(&obj, args, name == "clearRect", cx);
+    match name {
+        "beginPath" | "moveTo" | "lineTo" | "closePath" | "rect" | "fill" | "clip" => {
+            return path::invoke(name, &obj, args, cx);
+        }
+        "save" | "restore" => {
+            let mut state = obj.downcast_mut::<Context2D>().unwrap();
+            if name == "save" {
+                let p = state.paint.clone();
+                state.saved.push(p);
+            } else if let Some(p) = state.saved.pop() {
+                state.paint = p;
+            }
+            return Ok(JsValue::undefined());
+        }
+        "rotate" | "scale" | "translate" | "transform" | "setTransform" | "resetTransform" => {
+            return transform(name, &obj, args, cx);
+        }
+        "fillRect" | "strokeRect" | "clearRect" => {
+            let values = numbers::<4>(args, cx)?;
+            if !values.iter().all(|v| v.is_finite())
+                || ((values[2] == 0. || values[3] == 0.)
+                    && (name != "strokeRect" || values[2] == values[3]))
+            {
+                return Ok(JsValue::undefined());
+            }
+            return with_pixels(&obj, cx, |p, dest| p.rectangle(dest, name, values));
+        }
+        "drawImage" => return draw_image(&obj, args, cx),
+        _ => {}
     }
     if name == "createImageData" {
         let (width, height) = if args.len() == 1 {
@@ -228,52 +365,36 @@ fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsR
         .ok_or_else(|| invalid("Expected pixel source"))?;
     let x = required(args, 1)?.to_i32(cx)?;
     let y = required(args, 2)?.to_i32(cx)?;
-    let dirty = if name == "putImageData" && args.len() > 3 {
+    let dirty = if args.len() > 3 {
         Some(rect(&args[3..], cx)?)
     } else {
         None
     };
-    let image = if name == "putImageData" {
-        let data = source
-            .downcast_ref::<ImageData>()
-            .ok_or_else(|| invalid("Expected ImageData"))?;
-        std::rc::Rc::new(data.pixels(cx)?)
-    } else {
-        if !source.is::<bitmap::Bitmap>() && !is_canvas(&source) {
-            return Err(invalid("Expected CanvasImageSource"));
+    let image = source
+        .downcast_ref::<ImageData>()
+        .ok_or_else(|| invalid("Expected ImageData"))?
+        .pixels(cx)?;
+    with_pixels(&obj, cx, |_, dest| {
+        if let Some(d) = dirty {
+            let x0 = d.x.max(0) as u32;
+            let y0 = d.y.max(0) as u32;
+            let x1 = d.x.saturating_add_unsigned(d.w).max(0) as u32;
+            let y1 = d.y.saturating_add_unsigned(d.h).max(0) as u32;
+            let dw = x1.min(image.width()).saturating_sub(x0);
+            let dh = y1.min(image.height()).saturating_sub(y0);
+            if dw > 0 && dh > 0 {
+                let crop = imageops::crop_imm(&image, x0, y0, dw, dh);
+                imageops::replace(
+                    dest,
+                    &*crop,
+                    i64::from(x) + i64::from(x0),
+                    i64::from(y) + i64::from(y0),
+                );
+            }
+        } else {
+            imageops::replace(dest, &image, i64::from(x), i64::from(y));
         }
-        if args.len() != 3 {
-            return Err(event::exception("NotSupportedError", cx)?);
-        }
-        bitmap::snapshot(&source, cx)?
-    };
-    let canvas = obj.downcast_ref::<Context2D>().unwrap().canvas.clone();
-    let (w, h) = dimensions(&canvas, cx)?;
-    let mut state = obj.downcast_mut::<Context2D>().unwrap();
-    state.dirty = true;
-    let dest = state.pixels.get_or_insert_with(|| RgbaImage::new(w, h));
-    if let Some(d) = dirty {
-        let x0 = d.x.max(0) as u32;
-        let y0 = d.y.max(0) as u32;
-        let x1 = d.x.saturating_add_unsigned(d.w).max(0) as u32;
-        let y1 = d.y.saturating_add_unsigned(d.h).max(0) as u32;
-        let dw = x1.min(image.width()).saturating_sub(x0);
-        let dh = y1.min(image.height()).saturating_sub(y0);
-        if dw > 0 && dh > 0 {
-            let crop = imageops::crop_imm(&*image, x0, y0, dw, dh);
-            imageops::replace(
-                dest,
-                &*crop,
-                i64::from(x) + i64::from(x0),
-                i64::from(y) + i64::from(y0),
-            );
-        }
-    } else if name == "putImageData" {
-        imageops::replace(dest, &*image, i64::from(x), i64::from(y));
-    } else {
-        imageops::overlay(dest, &*image, i64::from(x), i64::from(y));
-    }
-    Ok(JsValue::undefined())
+    })
 }
 impl Class for Context2D {
     const NAME: &'static str = "CanvasRenderingContext2D";
@@ -300,19 +421,44 @@ impl Class for Context2D {
         )
         .build();
         class.accessor(js_string!("canvas"), Some(getter), None, ACCESS);
-        let getter = FunctionObjectBuilder::new(
-            class.context().realm(),
-            NativeFunction::from_fn_ptr(fill_style),
-        )
-        .build();
-        let setter = FunctionObjectBuilder::new(
-            class.context().realm(),
-            NativeFunction::from_fn_ptr(set_fill),
-        )
-        .length(1)
-        .build();
-        class.accessor(js_string!("fillStyle"), Some(getter), Some(setter), ACCESS);
+        for key in [
+            "fillStyle",
+            "strokeStyle",
+            "lineWidth",
+            "globalAlpha",
+            "globalCompositeOperation",
+            "imageSmoothingEnabled",
+        ] {
+            let get = FunctionObjectBuilder::new(
+                class.context().realm(),
+                NativeFunction::from_copy_closure(move |this, _, _| get_style(key, this)),
+            )
+            .build();
+            let set = FunctionObjectBuilder::new(
+                class.context().realm(),
+                NativeFunction::from_copy_closure(move |t, a, c| set_style(key, t, a, c)),
+            )
+            .length(1)
+            .build();
+            class.accessor(JsString::from(key), Some(get), Some(set), ACCESS);
+        }
         for (key, len) in [
+            ("beginPath", 0),
+            ("closePath", 0),
+            ("moveTo", 2),
+            ("lineTo", 2),
+            ("rect", 4),
+            ("fill", 0),
+            ("clip", 0),
+            ("save", 0),
+            ("restore", 0),
+            ("translate", 2),
+            ("scale", 2),
+            ("rotate", 1),
+            ("transform", 6),
+            ("setTransform", 0),
+            ("resetTransform", 0),
+            ("strokeRect", 4),
             ("fillRect", 4),
             ("clearRect", 4),
             ("createImageData", 1),

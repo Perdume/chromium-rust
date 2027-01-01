@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>산을 건너는 케이블카</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f4e9;color:#183931;font:16px sans-serif}
+main{max-width:1000px;margin:auto;padding:32px 5vw}
+header,footer,nav,section{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,footer{font:14px monospace}
+header{padding-bottom:15px;border-bottom:1px solid #b4bdae}
+header b{letter-spacing:2px}
+section{margin:20px 0}
+h1{font-size:30px;margin:0;letter-spacing:-1px}
+button{border:1px solid #b4bdae;border-radius:6px;background:transparent;color:#183931;font:bold 15px sans-serif;padding:9px 15px}
+button.on{background:#183931;color:#fff;border-color:#183931}
+canvas{display:block;width:100%;height:auto}
+footer{margin-top:16px}
+#status{font:bold 15px sans-serif}
+</style>
+<main>
+<header><b>ALPINE LINE</b><span>CHROMIUM RUST 0.45</span></header>
+<section>
+<h1>산을 건너는 케이블카</h1>
+<nav><button id="all" class="on">전경</button><button id="peak">설산</button><button id="car">케이블카</button></nav>
+</section>
+<canvas id="view" width="900" height="450"></canvas>
+<footer><span id="status">산맥을 그리는 중</span><span id="scale"></span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const atlas=document.createElement('canvas');
+atlas.width=1800;atlas.height=900;
+const g=atlas.getContext('2d');
+g.scale(2,2);
+function rect(color,...xy){g.fillStyle=color;g.fillRect(...xy)}
+function poly(color,...p){
+  g.beginPath();g.moveTo(p[0],p[1]);
+  for(let i=2;i<p.length;i+=2)g.lineTo(p[i],p[i+1]);
+  g.closePath();g.fillStyle=color;g.fill();
+}
+function disk(color,x,y,r){
+  const coords=[];
+  for(let a=0;a<64;a++)coords.push(x+r*Math.cos(a*Math.PI/32),y+r*Math.sin(a*Math.PI/32));
+  poly(color,...coords);
+}
+let seed=2045;
+function random(){seed=seed*16807%2147483647;return seed/2147483647;}
+const cream='#fff2d0',green='#153e37',pine='#0a3433',red='#cf4332';
+rect('#a8d4c8',0,0,900,450);
+disk('#ffda75',324,127,94);
+g.globalAlpha=0.65;
+for(let i=0;i<20;i++)rect(cream,random()*900,36+random()*148,26+random()*136,1+random()*3);
+g.globalAlpha=1;
+poly('#74b6ac',0,75,144,176,219,111,331,217,472,86,572,198,625,145,767,239,900,72,900,450,0,450);
+poly('#407e7b',0,210,136,133,185,174,254,117,291,133,380,49,476,170,515,153,687,301,900,150,900,450,0,450);
+poly(cream,197,170,254,117,291,133,380,49,476,170,515,153,564,195,506,172,476,198,429,150,436,176,390,127,345,173,363,115,281,199,297,160,255,143);
+poly('#b4d9ca',380,49,476,170,515,153,537,180,506,172,476,198,429,150,436,176,390,127,395,110,364,135);
+poly('#256263',0,178,113,226,198,192,263,239,408,155,499,246,601,178,688,244,900,122,900,450,0,450);
+poly('#144f4b',0,226,139,262,205,242,319,301,469,233,522,274,608,219,753,302,900,176,900,450,0,450);
+poly('#72b9ab',137,305,777,305,858,450,58,450);
+for(let i=0;i<100;i++)rect(i%4?'#9cd1b6':'#498d83',100+random()*710,307+random()*143,4+random()*55,1.2);
+function tree(x,y,h,c){
+  g.save();g.translate(x,y);g.scale(h/100,h/100);
+  rect(c,-2,-30,4,35);
+  poly(c,0,-100,14,-57,8,-60,20,-32,13,-35,26,-6,-26,-6,-13,-35,-20,-32,-8,-60,-14,-57);
+  g.restore();
+}
+for(let i=0;i<2;i++){
+  g.save();
+  if(i){g.translate(900,0);g.scale(-1,1);}
+  for(let j=0;j<2;j++){
+    const edge=(i?351:467)-j*138,c=j?pine:green;
+    const ridge=x=>239+j*51+167*x/edge+Math.sin(x/37)*7;
+    const points=[0,450];
+    for(let x=0;x<edge;x+=3)points.push(x,ridge(x));
+    poly(c,...points,edge+45,450);
+    for(let k=0;k<100;k++){
+      const x=random()*edge;
+      tree(x,ridge(x)+4,(0.35+random())*(edge-x)*(j?0.42:0.17)+9,c);
+    }
+  }
+  g.restore();
+}
+for(let i=0;i<4;i++){
+  g.save();g.translate(109+i*24,73+(i%3)*10);g.rotate(-0.21);
+  poly(green,-9,-3,-3,-2,0,0,5,-2,10,-2,5,0,0,3,-4,0);g.restore();
+}
+poly(pine,0,170,900,18,900,22,0,174);
+poly(pine,0,182,900,30,900,32,0,184);
+g.save();g.translate(670,68);
+g.rotate(-0.167);rect(pine,-31,-5,62,12);rect(pine,-24,-10,10,7);rect(pine,14,-10,10,7);g.restore();
+poly(pine,666,68,675,68,695,97,677,125,666,125,685,97);
+rect(pine,647,115,48,13);
+poly('#7c2d2b',607,141,693,124,729,137,734,209,714,230,629,241,608,224);
+poly(red,607,141,693,124,696,227,629,241,608,224);
+poly(cream,607,141,693,124,729,137,694,142,608,158);
+poly(pine,616,162,685,149,688,189,616,201);
+poly(pine,700,149,722,145,726,183,701,188);
+poly('#659b90',621,166,681,155,682,181,621,193);
+poly('#f9d690',621,166,681,155,653,187,621,193);
+rect(pine,649,159,5,32);rect(cream,621,210,47,4);rect(cream,621,218,28,3);
+const view=el('view').getContext('2d');
+const ids=['all','peak','car'];
+function select(i){
+  ids.forEach((id,n)=>el(id).className=n===i?'on':'');
+  if(i===0)view.drawImage(atlas,0,0,900,450);
+  else view.drawImage(atlas,i===1?245:865,i===1?0:55,900,450,0,0,900,450);
+  el('status').textContent=['호수를 가로지르는 산악 노선','눈 덮인 능선','숲 위의 빨간 케이블카'][i];
+  el('scale').textContent=i===0?'01 / 03    1×':i===1?'02 / 03    2×':'03 / 03    2×';
+}
+ids.forEach((id,i)=>el(id).onclick=()=>select(i));
+select(0);
+</script>
+</html>

@@ -36,3 +36,7 @@ script/tests/upstream/errors/scripting/processing-model-2/compile-error-same-ori
 script/tests/upstream/errors/scripting/processing-model-2/runtime-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/rejections/support/promise-access-control.py whitespace=-space-before-tab
 script/tests/upstream/html/canvas/element/pixel-manipulation/2d.imageData.*.html whitespace=-blank-at-eof
+script/tests/upstream/html/canvas/element/compositing/2d.*.html whitespace=-blank-at-eof
+script/tests/upstream/html/canvas/element/drawing-images-to-the-canvas/2d.*.html whitespace=-blank-at-eof
+script/tests/upstream/html/canvas/element/the-canvas-state/2d.*.html whitespace=-blank-at-eof
+script/tests/upstream/html/canvas/element/transformations/2d.*.html whitespace=-blank-at-eof

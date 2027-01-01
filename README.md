@@ -1,4 +1,4 @@
-# Chromium Rust 0.44.0
+# Chromium Rust 0.45.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -122,7 +122,11 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 `ImageData`와 `ImageBitmap`, 창의 `atob`와 `btoa`를 지원합니다. `createImageBitmap`은 Blob, File, ImageData, ImageBitmap, HTMLCanvasElement를 받을 수 있습니다. Rust 이미지 디코더로 PNG, JPEG, GIF, WebP, BMP의 첫 프레임을 읽습니다.
 
-현재 Canvas 2D는 단색 사각형 채우기와 지우기, 픽셀 생성·읽기·쓰기, Canvas와 ImageBitmap을 좌표에 그리는 `drawImage(source, x, y)`를 지원합니다. 경로, 글자, 변환 행렬, 동영상·HTML 이미지 요소, OffscreenCanvas, WebGL은 미구현입니다. 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas의 RGBA 데이터 합계는 최대 8 MiB입니다.
+0.45.0의 [산을 건너는 케이블카](examples/atlas.html)에서 전경, 설산, 케이블카를 고르면 화면에 표시할 영역이 바뀝니다. Canvas에 그린 1,800 × 900 풍경을 절반 크기로 줄이거나 그중 900 × 450 영역을 실제 픽셀 크기로 보여 줍니다.
+
+Canvas 2D는 Canvas와 ImageBitmap을 받는 세 가지 `drawImage` 호출 형식을 지원합니다. 같은 캔버스를 원본으로 쓰면 그리기 직전의 픽셀을 복사합니다. `imageSmoothingEnabled`를 끄면 가장 가까운 픽셀을, 켜면 주변 픽셀의 색과 투명도를 보간한 값을 씁니다. 단색 사각형의 채우기·테두리·지우기, 픽셀 읽기·쓰기, 직선 다각형 경로 채우기, 클리핑 영역 교차, 이동·회전·확대와 축소, 그리기 상태 저장과 복원, 전역 투명도 및 합성 연산 12개를 지원합니다.
+
+곡선과 일반 경로의 테두리, 글자, 그라디언트, `Path2D`, `DOMMatrix`, 동영상·HTML 이미지 요소를 원본으로 쓰는 그리기, OffscreenCanvas, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas의 RGBA 데이터 합계는 최대 8 MiB입니다.
 
 ## 실행 패키지
 

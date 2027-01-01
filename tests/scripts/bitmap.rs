@@ -21,6 +21,11 @@ fn upstream(path: &str, count: usize) {
         if path.ends_with("/images/background.png") {
             return ("404 Not Found".into(), "text/plain".into(), vec![]);
         }
+        assert!(!path.contains(".."));
+        if path.ends_with(".png") {
+            let body = fs::read(format!("{ROOT}{path}")).unwrap_or_else(|e| panic!("{path} {e}"));
+            return ("200 OK".into(), "image/png".into(), body);
+        }
         let (mime, body) = match path {
             "/resources/testharness.js" => ("text/javascript", HARNESS.to_owned()),
             "/resources/testharnessreport.js" => ("text/javascript", REPORT.to_owned()),
@@ -31,7 +36,6 @@ fn upstream(path: &str, count: usize) {
             ),
             "/html/webappapis/atob/base64.any.html" => ("text/html", BASE64_HTML.to_owned()),
             _ => {
-                assert!(!path.contains(".."));
                 let mime = if path.ends_with(".html") {
                     "text/html"
                 } else if path.ends_with(".json") {
@@ -70,21 +74,44 @@ fn bitmap_sources() {
         );
     }
 }
-#[test]
-fn image_data() {
-    let mut files = fs::read_dir(format!("{ROOT}/html/canvas/element/pixel-manipulation"))
+fn generated(folder: &str, prefix: &str, count: usize) {
+    let dir = format!("/html/canvas/element/{folder}");
+    let mut files = fs::read_dir(format!("{ROOT}{dir}"))
         .unwrap()
         .map(|f| f.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with("2d.imageData.") && name.ends_with(".html"))
+        .filter(|name| name.starts_with(prefix) && name.ends_with(".html"))
         .collect::<Vec<_>>();
     files.sort();
-    assert_eq!(files.len(), 27);
+    assert_eq!(files.len(), count);
     for file in files {
-        upstream(
-            &format!("/html/canvas/element/pixel-manipulation/{file}"),
-            1,
-        );
+        let tests = match file.as_str() {
+            "2d.state.saverestore.fillStyle.html"
+            | "2d.state.saverestore.globalAlpha.html"
+            | "2d.state.saverestore.globalCompositeOperation.html" => 4,
+            _ => 1,
+        };
+        upstream(&format!("{dir}/{file}"), tests);
     }
+}
+#[test]
+fn image_data() {
+    generated("pixel-manipulation", "2d.imageData.", 27);
+}
+#[test]
+fn draw_image() {
+    generated("drawing-images-to-the-canvas", "2d.drawImage.", 26);
+}
+#[test]
+fn transformations() {
+    generated("transformations", "2d.transformation.", 22);
+}
+#[test]
+fn composite() {
+    generated("compositing", "2d.composite.", 74);
+}
+#[test]
+fn canvas_state() {
+    generated("the-canvas-state", "2d.state.", 7);
 }
 
 #[test]
@@ -223,4 +250,95 @@ fn demo_uses_latest_selection() {
     );
     let text = super::parser::run("bitmap-demo", &html);
     assert!(text.contains("밤 · 수면에 비친 풍경"), "{text}");
+}
+
+#[test]
+fn transformed_canvas_pixels() {
+    let result=run(vec![r#"
+    function surface(w,h){
+        const c=document.createElement('canvas');
+        c.width=w;c.height=h;return c.getContext("2d");
+    }
+    function pixel(ctx,x,y){return ctx.getImageData(x,y,1,1).data;}
+    const red=[255,0,0,255], blue=[0,0,255,255], empty=[0,0,0,0];
+    test(()=>{
+        const src=surface(2,1), dst=surface(6,1);
+        src.fillStyle='red';src.fillRect(0,0,1,1);
+        src.fillStyle='blue';src.fillRect(1,0,1,1);
+        dst.imageSmoothingEnabled=false;
+        dst.drawImage(src.canvas,-1,0,3,1,0,0,6,1);
+        assert_array_equals(pixel(dst,1,0),empty);
+        assert_array_equals(pixel(dst,2,0),red);
+        assert_array_equals(pixel(dst,4,0),blue);
+        dst.save();dst.translate(6,0);dst.scale(-1,1);
+        dst.drawImage(dst.canvas,0,0,6,1);dst.restore();
+        assert_array_equals(pixel(dst,0,0),blue);
+        assert_array_equals(pixel(dst,3,0),red);
+        dst.drawImage(src.canvas,0,0,1e30,1);
+        assert_array_equals(pixel(dst,5,0),red);
+    }, "Clipped, reflected self-copy and large destination");
+    test(()=>{
+        const s=surface(2,1), d=surface(4,1);
+        s.putImageData(new ImageData(new Uint8ClampedArray([...red,0,0,255,0]),2),0,0);
+        d.drawImage(s.canvas,0,0,4,1);
+        assert_array_equals(pixel(d,1,0),[255,0,0,191]);
+        assert_array_equals(pixel(d,2,0),[255,0,0,64]);
+        assert_array_equals(pixel(d,3,0),empty);
+        d.save();d.imageSmoothingEnabled=false;d.restore();
+        assert_true(d.imageSmoothingEnabled);
+    }, "Premultiplied sampling and state");
+    test(()=>{
+        const c=surface(8,8);
+        c.fillStyle="red";c.rect(0,0,8,8);c.rect(2,2,4,4);
+        c.save();c.clip("evenodd");c.fillRect(0,0,8,8);
+        assert_array_equals(pixel(c,1,1),red);
+        assert_array_equals(pixel(c,2,2),empty);
+        c.beginPath();c.rect(0,0,4,8);c.clip();
+        c.clearRect(0,0,8,8);
+        assert_array_equals(pixel(c,1,1),empty);
+        assert_array_equals(pixel(c,7,7),red);
+        c.restore();c.fillStyle="blue";c.fill();
+        assert_array_equals(pixel(c,3,3),blue);
+        c.save();c.strokeStyle="red";c.lineWidth=2;c.strokeRect(2,2,4,4);
+        assert_array_equals(pixel(c,1,3),red);
+        c.canvas.width=8;c.restore();
+        assert_equals(c.lineWidth,1);c.fill();assert_array_equals(pixel(c,1,1),empty);
+    }, "Intersected clips, path persistence and resize");
+    promise_test(async t=>{
+        const s=surface(1,1),d=surface(2,2);
+        const n={valueOf(){s.fillStyle="red";s.fillRect(0,0,1,1);return 0;}};
+        d.drawImage(s.canvas,n,0,1,1);
+        assert_array_equals(pixel(d,0,0),red);
+        const b=await createImageBitmap(s.canvas);
+        for(const count of [1,2,4,6,7,8]){
+            assert_throws_js(TypeError,()=>d.drawImage(b,...Array(count-1).fill(1)));
+        }
+        assert_throws_dom('InvalidStateError',()=>d.drawImage(b,0,{valueOf(){b.close();return 1;}}));
+    }, "Convert coordinates before snapshot and validate overloads");
+    "#.into()]);
+    assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
+}
+
+#[test]
+fn atlas_zoom_crops_the_source() {
+    let html = include_str!("../../examples/atlas.html").replace(
+        "</html>",
+        r#"<script>
+        function sample(ctx,x,y) {return ctx.getImageData(x,y,1,1).data.join(',')}
+        const original=sample(view,335,185);
+        el('peak').click();
+        const peak=sample(view,335,185);
+        const expectedPeak=sample(g,580,185);
+        el('car').click();
+        const car=sample(view,335,185);
+        const expectedCar=sample(g,1200,240);
+        if (peak===expectedPeak && car===expectedCar && car!==peak && car!==original)
+            document.title='atlas-crops-ok';
+        </script></html>"#,
+    );
+    let text = super::parser::run("atlas-zoom", &html);
+    assert!(
+        text.contains("atlas-crops-ok") && text.contains("숲 위의 빨간 케이블카"),
+        "{text}"
+    );
 }
