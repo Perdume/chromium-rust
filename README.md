@@ -1,4 +1,4 @@
-# Chromium Rust 0.29.0
+# Chromium Rust 0.30.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -56,7 +56,9 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.28.0에서는 스크립트에서 `Headers`로 HTTP 헤더를 만들고 읽거나 수정할 수 있습니다. 이름의 대소문자를 구분하지 않고, 중복 헤더를 합칩니다. `Set-Cookie`는 순회할 때와 `getSetCookie()`로 읽을 때 개별 값이 유지됩니다.
 
-0.29.0에서는 [색으로 읽는 응답](examples/response.html) 예제에서처럼 `Response.json()`으로 만든 응답을 복제해 JSON과 바이트로 각각 읽을 수 있습니다. `Response` 생성자에 문자열, 바이트 버퍼나 뷰, Blob, File, URLSearchParams, FormData, ReadableStream을 전달할 수 있습니다. 응답의 본문을 읽거나 취소하면 `bodyUsed`가 바뀝니다. 스크립트에서 네트워크 요청을 보내는 `fetch()`와 `Request`는 아직 지원하지 않습니다.
+0.29.0에서는 [색으로 읽는 응답](examples/response.html) 예제에서처럼 `Response.json()`으로 만든 응답을 복제해 JSON과 바이트로 각각 읽을 수 있습니다. `Response` 생성자에 문자열, 바이트 버퍼나 뷰, Blob, File, URLSearchParams, FormData, ReadableStream을 전달할 수 있습니다. 응답의 본문을 읽거나 취소하면 `bodyUsed`가 바뀝니다.
+
+0.30.0에서는 `Request`로 요청을 만들고 `clone()`으로 본문을 두 번 읽을 수 있습니다. 요청을 복제하면 헤더는 따로 수정할 수 있고 원래 요청의 취소 신호는 복제본에도 전달됩니다. `new Request(기존요청)`이 성공하면 기존 요청의 본문은 사용한 상태로 바뀝니다. `no-cors` 모드에서는 허용된 메서드와 헤더만 사용할 수 있습니다. 현재 스크립트에서 `fetch()`를 통해 네트워크로 요청을 전송하는 기능은 미구현입니다.
 
 ## 실행 패키지
 

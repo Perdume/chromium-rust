@@ -146,6 +146,7 @@ fn listen(this: &JsValue, args: &[JsValue], cx: &mut Context, remove: bool) -> J
             _ => {}
         }
     }
+    abort::update_registration(&obj);
     Ok(JsValue::undefined())
 }
 
@@ -182,6 +183,8 @@ fn set_handler(
         }
         _ => {}
     }
+    drop(target);
+    abort::update_registration(obj);
     Ok(())
 }
 

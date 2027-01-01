@@ -4,7 +4,7 @@ use crate::blob::streams::body;
 use boa_engine::{
     JsArgs, JsData, JsString, JsSymbol, NativeFunction,
     class::{Class, ClassBuilder},
-    object::{FunctionObjectBuilder, builtins::JsPromise},
+    object::FunctionObjectBuilder,
     property::Attribute,
 };
 use boa_gc::{Finalize, Trace};
@@ -106,13 +106,7 @@ impl Response {
                 } else {
                     code.to_uint16(cx)?
                 };
-                let base = url::Url::parse(&crate::modules::base(cx))
-                    .or_else(|_| url::Url::parse(&crate::modules::document_url(cx)))
-                    .ok();
-                let location = url::Url::options()
-                    .base_url(base.as_ref())
-                    .parse(&raw)
-                    .map_err(|_| invalid())?;
+                let location = resolve_url(&raw, cx)?;
                 if !matches!(status, 301 | 302 | 303 | 307 | 308) {
                     return Err(status_error().into());
                 }
@@ -171,15 +165,11 @@ impl Response {
         copy.body = second;
         Ok(Self::from_data(copy, cx)?.into())
     }
-    fn consume(this: &JsValue, method: &'static str, cx: &mut Context) -> JsResult<JsValue> {
-        let obj = Self::object(this)?;
-        let data = obj.downcast_ref::<Self>().unwrap().clone();
-        let mime = data
-            .headers
-            .downcast_ref::<Headers>()
-            .unwrap()
-            .content_type();
-        body::consume(&data.body, method, mime, cx)
+}
+
+impl Body for Response {
+    fn parts(&self) -> (JsValue, JsObject) {
+        (self.body.clone(), self.headers.clone())
     }
 }
 
@@ -225,27 +215,7 @@ impl Class for Response {
                 }),
             );
         }
-        for method in ["arrayBuffer", "blob", "bytes", "text", "json", "formData"] {
-            class.method(
-                JsString::from(method),
-                0,
-                NativeFunction::from_copy_closure(move |this, _, cx| {
-                    match Self::consume(this, method, cx) {
-                        Ok(value) => Ok(value),
-                        Err(e) => Ok(JsPromise::reject(e, cx)?.into()),
-                    }
-                }),
-            );
-        }
-        class.method(
-            js_string!("textStream"),
-            0,
-            NativeFunction::from_copy_closure(|this, _, cx| {
-                let obj = Self::object(this)?;
-                let body = obj.downcast_ref::<Self>().unwrap().body.clone();
-                body::text_stream(&body, cx)
-            }),
-        );
+        Self::install_body(class);
         class.method(
             js_string!("clone"),
             0,

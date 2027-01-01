@@ -1,4 +1,6 @@
 mod headers;
+mod policy;
+mod request;
 mod response;
 use boa_engine::{JsObject, js_string};
 
@@ -27,7 +29,8 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
         .as_callable()
         .unwrap();
     cx.insert_data(JsonMethods { parse, stringify });
-    cx.register_global_class::<response::Response>()
+    cx.register_global_class::<response::Response>()?;
+    cx.register_global_class::<request::Request>()
 }
 
 // Keep the realm's original JSON operations even if scripts replace globalThis.JSON.
@@ -41,4 +44,65 @@ pub(crate) fn parse_json(text: JsValue, cx: &mut Context) -> JsResult<JsValue> {
         .parse
         .clone()
         .call(&JsValue::undefined(), &[text], cx)
+}
+
+// Web IDL Body mixin. Only snapshot references before a read, since
+// acquiring the reader can synchronously invoke an author pull callback.
+use crate::blob::streams::body;
+use boa_engine::{
+    JsString, NativeFunction,
+    class::{Class, ClassBuilder},
+    object::builtins::JsPromise,
+};
+
+trait Body: Class {
+    fn parts(&self) -> (JsValue, JsObject);
+    fn snapshot(this: &JsValue) -> JsResult<(JsValue, JsObject)> {
+        let obj = this
+            .as_object()
+            .ok_or_else(|| JsNativeError::typ().with_message("Invalid Body receiver"))?;
+        Ok(obj
+            .downcast_ref::<Self>()
+            .ok_or_else(|| JsNativeError::typ().with_message("Invalid Body receiver"))?
+            .parts())
+    }
+    fn install_body(class: &mut ClassBuilder<'_>) {
+        for method in ["arrayBuffer", "blob", "bytes", "text", "json", "formData"] {
+            class.method(
+                JsString::from(method),
+                0,
+                NativeFunction::from_copy_closure(move |this, _, cx| {
+                    let result = Self::snapshot(this).and_then(|(stream, headers)| {
+                        let mime = headers
+                            .downcast_ref::<headers::Headers>()
+                            .unwrap()
+                            .content_type();
+                        body::consume(&stream, method, mime, cx)
+                    });
+                    match result {
+                        Ok(v) => Ok(v),
+                        Err(e) => Ok(JsPromise::reject(e, cx)?.into()),
+                    }
+                }),
+            );
+        }
+        class.method(
+            js_string!("textStream"),
+            0,
+            NativeFunction::from_copy_closure(|this, _, cx| {
+                let (stream, _) = Self::snapshot(this)?;
+                body::text_stream(&stream, cx)
+            }),
+        );
+    }
+}
+
+fn resolve_url(input: &str, cx: &Context) -> JsResult<url::Url> {
+    let base = url::Url::parse(&crate::modules::base(cx))
+        .or_else(|_| url::Url::parse(&crate::modules::document_url(cx)))
+        .ok();
+    Ok(url::Url::options()
+        .base_url(base.as_ref())
+        .parse(input)
+        .map_err(|_| JsNativeError::typ().with_message("Invalid URL"))?)
 }

@@ -16,6 +16,12 @@ pub(super) struct Signal {
     reason: JsValue,
     hooks: Vec<WeakGc<Hook>>,
     algorithms: Vec<JsObject>,
+    // Request signals share the original source. A weak registration avoids
+    // retaining every discarded clone for the lifetime of its controller.
+    source: Option<JsObject>,
+    registration: Option<Gc<JsObject>>,
+    dependents: Vec<WeakGc<JsObject>>,
+    observed: Vec<JsObject>,
 }
 
 pub(crate) fn check(value: JsValue) -> JsResult<Option<JsObject>> {
@@ -60,6 +66,10 @@ pub(crate) fn new_signal(reason: JsValue, cx: &mut Context) -> JsResult<JsObject
             reason,
             hooks: Vec::new(),
             algorithms: Vec::new(),
+            source: None,
+            registration: None,
+            dependents: Vec::new(),
+            observed: Vec::new(),
         },
         cx,
     )
@@ -161,12 +171,83 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     handler(&signal.prototype(), "abort", cx)
 }
 
+// A discarded Request can still have a live signal listener. Keep a
+// dependent alive while its abort event or a native cancellation is observed.
+pub(super) fn update_registration(obj: &JsObject) {
+    let Some(child) = obj.downcast_ref::<Signal>() else {
+        return;
+    };
+    let Some(source) = &child.source else { return };
+    let observed = !child.algorithms.is_empty()
+        || child
+            .data
+            .downcast_ref::<Target>()
+            .unwrap()
+            .listeners
+            .iter()
+            .any(|l| l.name == js_string!("abort"));
+    let mut parent = source.downcast_mut::<Signal>().unwrap();
+    if observed {
+        if !parent.observed.contains(obj) {
+            parent.observed.push(obj.clone());
+        }
+    } else {
+        parent.observed.retain(|item| item != obj);
+    }
+}
+
+pub(crate) fn follow(parent: Option<&JsObject>, cx: &mut Context) -> JsResult<JsObject> {
+    let Some(parent) = parent else {
+        return new_signal(JsValue::undefined(), cx);
+    };
+    let (why, source) = {
+        let signal = parent.downcast_ref::<Signal>().unwrap();
+        (
+            signal.reason.clone(),
+            signal.source.clone().unwrap_or_else(|| parent.clone()),
+        )
+    };
+    let child = new_signal(why.clone(), cx)?;
+    if why.is_undefined() {
+        let registration = Gc::new(child.clone());
+        {
+            let mut root = source.downcast_mut::<Signal>().unwrap();
+            if root.dependents.len() >= 32 && root.dependents.len() == root.dependents.capacity() {
+                root.dependents.retain(WeakGc::is_upgradable);
+            }
+            root.dependents.push(WeakGc::new(&registration));
+        }
+        let mut signal = child.downcast_mut::<Signal>().unwrap();
+        signal.source = Some(source);
+        signal.registration = Some(registration);
+    }
+    Ok(child)
+}
+
 pub(crate) fn signal_abort(obj: &JsObject, value: &JsValue, cx: &mut Context) -> JsResult<()> {
-    if !aborted(obj) {
-        let why = reason(value, cx)?;
+    if aborted(obj) {
+        return Ok(());
+    }
+    let why = reason(value, cx)?;
+    let mut targets = vec![obj.clone()];
+    let pending = std::mem::take(&mut obj.downcast_mut::<Signal>().unwrap().dependents);
+    targets.extend(
+        pending
+            .iter()
+            .filter_map(WeakGc::upgrade)
+            .map(|signal| (*signal).clone()),
+    );
+    // Commit all dependent reasons before the source's abort listeners run.
+    for target in &targets {
+        let mut signal = target.downcast_mut::<Signal>().unwrap();
+        signal.reason = why.clone();
+        signal.source = None;
+        signal.registration = None;
+        signal.observed.clear();
+    }
+    for obj in &targets {
         let (hooks, algorithms) = {
             let mut signal = obj.downcast_mut::<Signal>().unwrap();
-            signal.reason = why.clone();
             (
                 std::mem::take(&mut signal.hooks),
                 std::mem::take(&mut signal.algorithms),
@@ -197,6 +278,8 @@ pub(crate) fn add_algorithm(signal: &JsObject, callback: JsObject) -> Option<JsV
         return Some(data.reason.clone());
     }
     data.algorithms.push(callback);
+    drop(data);
+    update_registration(signal);
     None
 }
 pub(crate) fn remove_algorithm(signal: &JsObject, callback: &JsObject) {
@@ -205,4 +288,5 @@ pub(crate) fn remove_algorithm(signal: &JsObject, callback: &JsObject) {
         .unwrap()
         .algorithms
         .retain(|f| f != callback);
+    update_registration(signal);
 }

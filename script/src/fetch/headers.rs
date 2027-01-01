@@ -14,12 +14,14 @@ fn invalid() -> JsNativeError {
     JsNativeError::typ().with_message("Invalid HTTP header")
 }
 
-fn field_name(mut name: String) -> JsResult<String> {
-    if name.is_empty()
-        || !name
+pub(super) fn token(name: &str) -> bool {
+    !name.is_empty()
+        && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-    {
+}
+fn field_name(mut name: String) -> JsResult<String> {
+    if !token(&name) {
         return Err(invalid().into());
     }
     name.make_ascii_lowercase();
@@ -38,6 +40,8 @@ fn normalize(value: &str) -> JsResult<&str> {
 pub(super) enum Guard {
     #[default]
     None,
+    Request,
+    NoCors,
     Response,
     Immutable,
 }
@@ -52,31 +56,68 @@ pub(super) struct Headers {
 }
 
 impl Headers {
-    fn permits(&self, name: &str) -> JsResult<bool> {
+    fn permits(&self, name: &str, value: &str, action: &str) -> JsResult<bool> {
         match self.guard {
             Guard::Immutable => Err(JsNativeError::typ()
                 .with_message("Headers are immutable")
                 .into()),
+            Guard::Request => Ok(policy::request_header(name, value)),
+            Guard::NoCors => {
+                if action == "delete" {
+                    return Ok(matches!(
+                        name,
+                        "accept"
+                            | "accept-language"
+                            | "content-language"
+                            | "content-type"
+                            | "range"
+                    ));
+                }
+                if action == "append"
+                    && let Some((_, prior)) = self.fields[self.range(name)].first()
+                {
+                    // Check the combined length including the comma and space.
+                    if value.len() > 256 {
+                        return Ok(false);
+                    }
+                    return Ok(policy::no_cors(name, &format!("{prior}, {value}")));
+                }
+                Ok(policy::no_cors(name, value))
+            }
             Guard::Response => Ok(!matches!(name, "set-cookie" | "set-cookie2")),
             Guard::None => Ok(true),
         }
     }
-    pub(super) fn response(fields: Vec<(String, String)>, mime: &str) -> JsResult<Self> {
+    pub(super) fn fill(guard: Guard, fields: Vec<(String, String)>) -> JsResult<Self> {
         let mut h = Self {
-            guard: Guard::Response,
+            guard,
             fields: vec![],
         };
         for (key, value) in fields {
             let name = field_name(key)?;
             let value = normalize(&value)?;
-            if h.permits(&name)? {
+            if h.permits(&name, value, "append")? {
                 h.append(name, value);
             }
         }
-        if !mime.is_empty() && h.range("content-type").is_empty() {
-            h.append("content-type".into(), mime);
-        }
         Ok(h)
+    }
+    pub(super) fn response(fields: Vec<(String, String)>, mime: &str) -> JsResult<Self> {
+        let mut h = Self::fill(Guard::Response, fields)?;
+        h.set_mime(mime)?;
+        Ok(h)
+    }
+    pub(super) fn set_mime(&mut self, mime: &str) -> JsResult<()> {
+        if !mime.is_empty()
+            && self.range("content-type").is_empty()
+            && self.permits("content-type", mime, "append")?
+        {
+            self.append("content-type".into(), mime);
+        }
+        Ok(())
+    }
+    pub(super) fn snapshot(&self) -> Vec<(String, String)> {
+        self.fields.clone()
     }
     pub(super) fn immutable(location: Option<String>) -> Self {
         let mut h = Self {
@@ -140,7 +181,7 @@ impl Headers {
         let name = field_name(name)?;
         let value = normalize(&value)?;
         let mut list = obj.downcast_mut::<Self>().unwrap();
-        if (write || action == "delete") && !list.permits(&name)? {
+        if (write || action == "delete") && !list.permits(&name, value, action)? {
             return Ok(JsValue::undefined());
         }
         let range = list.range(&name);

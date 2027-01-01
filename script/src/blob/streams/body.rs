@@ -226,3 +226,23 @@ pub(crate) fn consume(
     read(&load, cx)?;
     Ok(promise.into())
 }
+
+pub(crate) fn is_stream(value: &JsValue) -> bool {
+    value.as_object().is_some_and(|o| o.is::<Stream>())
+}
+
+// Blink replaces the source Request's stream with a locked, disturbed
+// placeholder after successfully constructing a Request from it.
+pub(crate) fn spent(cx: &mut Context) -> JsResult<JsValue> {
+    let s = Gc::new(GcRefCell::new(State::default()));
+    {
+        let mut st = s.borrow_mut();
+        st.bytes = true;
+        st.started = true;
+        st.closed = true;
+        st.disturbed = true;
+    }
+    let value: JsValue = Stream::from_data(Stream(s), cx)?.into();
+    Reader::<false>::create(&value, cx)?;
+    Ok(value)
+}

@@ -162,6 +162,8 @@ mod modules;
 mod paint;
 #[path = "scripts/parser.rs"]
 mod parser;
+#[path = "scripts/request.rs"]
+mod request;
 #[path = "scripts/streams.rs"]
 mod streams;
 #[path = "scripts/url.rs"]

@@ -25,3 +25,8 @@ script/tests/upstream/wasm/jsapi/memory/constructor-types.tentative.any-expected
 script/tests/upstream/wasm/jsapi/memory/type.tentative.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/fetch/api/response/response-consume-empty.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/fetch/api/response/response-error-from-stream.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/fetch/api/request/request-consume-empty.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/fetch/api/request/request-disturbed.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/fetch/api/request/request-error.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/fetch/api/request/request-headers.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/fetch/api/request/request-init-stream.any.js whitespace=-blank-at-eof
