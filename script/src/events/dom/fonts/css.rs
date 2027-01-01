@@ -102,38 +102,69 @@ pub(super) fn family(input: &str) -> Option<String> {
     };
     (!value.is_empty() && parser.is_exhausted()).then_some(value)
 }
+// AtRuleDescriptorParser::ConsumeFontFaceSrc skips an invalid source up to
+// the next top-level comma. A valid format hint is not a byte signature.
 pub(super) fn sources(input: &str, base: Option<&url::Url>) -> Option<Vec<String>> {
-    let mut p = Parser::new(input);
-    let mut urls = vec![];
-    loop {
+    let items = Parser::new(input).parse_comma_separated_ignoring_errors::<_, _, ()>(|p| {
         if let Ok(url) = p.try_parse(|p| p.expect_url()) {
-            if let Ok(url) = url::Url::options().base_url(base).parse(&url) {
-                urls.push(String::from(url));
+            let explicit = p
+                .try_parse(|p| p.expect_function_matching("format"))
+                .is_ok();
+            if explicit {
+                p.parse_nested_block(|p| {
+                    let (name, quoted) = match p.next()? {
+                        Token::Ident(s) => (s, false),
+                        Token::QuotedString(s) => (s, true),
+                        _ => return Err(cssparser::ParseError::custom(())),
+                    };
+                    let name = name.to_ascii_lowercase();
+                    if matches!(
+                        name.as_str(),
+                        "collection" | "opentype" | "truetype" | "woff" | "woff2"
+                    ) || quoted
+                        && matches!(
+                            name.as_str(),
+                            "opentype-variations"
+                                | "truetype-variations"
+                                | "woff-variations"
+                                | "woff2-variations"
+                        )
+                    {
+                        Ok(())
+                    } else {
+                        Err(cssparser::ParseError::custom(()))
+                    }
+                })?;
             }
-            if p.try_parse(|p| p.expect_function_matching("format"))
-                .is_ok()
-            {
-                p.parse_nested_block::<_, _, ()>(|p| Ok(p.expect_ident_or_string()?.to_string()))
-                    .ok()?;
-            }
+            let parsed = url::Url::options()
+                .base_url(base)
+                .parse(&url)
+                .ok()
+                .filter(|url| {
+                    explicit
+                        || url.scheme() == "data"
+                        || !url.as_str().to_ascii_lowercase().ends_with(".eot")
+                });
+            Ok(parsed.map(String::from))
         } else {
-            p.expect_function_matching("local").ok()?;
+            p.expect_function_matching("local")?;
             p.parse_nested_block::<_, _, ()>(|p| {
-                p.expect_ident_or_string()?;
-                while !p.is_exhausted() {
+                if p.try_parse(|p| p.expect_string_cloned()).is_err() {
                     p.expect_ident()?;
+                    while !p.is_exhausted() {
+                        p.expect_ident()?;
+                    }
                 }
                 Ok(())
-            })
-            .ok()?;
+            })?;
+            Ok(None)
         }
-        if p.is_exhausted() {
-            break;
-        }
-        p.expect_comma().ok()?;
+    });
+    if items.is_empty() {
+        return None;
     }
-    urls.reverse();
-    Some(urls)
+    // next_source pops the next candidate from the end.
+    Some(items.into_iter().rev().flatten().collect())
 }
 #[derive(Clone, Default)]
 pub(super) struct Descriptors(BTreeMap<String, String>);

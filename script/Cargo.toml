@@ -1,6 +1,6 @@
 [package]
 name="chromium-rust-js"
-version = "0.52.0"
+version = "0.53.0"
 edition="2024"
 
 [dependencies]
@@ -18,6 +18,7 @@ boa_parser = "0.22"
 html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 float16 = "0.1.7"
+flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
 color = "0.3.3"
 tiny-skia-path = "0.12.0"
 svgtypes = "0.16.2"

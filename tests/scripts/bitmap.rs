@@ -1680,3 +1680,72 @@ fn webfont_platform() {
         "{text}"
     );
 }
+
+#[test]
+fn webfont_format_specifiers() {
+    upstream("/css/css-fonts/format-specifiers-variations.html", 48);
+}
+
+#[test]
+fn webfont_woff_rendering() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let encode =
+        |name: &str| BASE64_STANDARD.encode(fs::read(format!("{ROOT}/fonts/{name}.woff")).unwrap());
+    let result=run(vec![r#"
+    const bytes=raw=>Uint8Array.from(atob(raw),ch=>ch.charCodeAt(0));
+    const good="__PASS__", fallback="__FAIL__";
+    const url=raw=>"url(data:font/woff;base64,"+raw+")";
+    function draw(canvas,name) {
+        canvas.width=160;canvas.height=72;
+        const c=canvas.getContext("2d");c.font="64px "+name;
+        assert_approx_equals(c.measureText("P").width,4708/32,.001);
+        c.fillText("P",0,56);
+        const data=c.getImageData(0,0,160,72).data;
+        assert_true(data.some(n=>n>0));
+        return data.join(",");
+    }
+    promise_test(async t=>{
+        const a=new FontFace("Alpha",bytes(good));
+        const b=new FontFace("Beta",url(fallback)+" format(svg), "+url(good)+" format(WoFF)");
+        const d=new FontFace("Delta",bytes(fallback).buffer);
+        for(const f of [a,b,d]){ document.fonts.add(f);await f.load(); }
+        const ink=draw(document.createElement("canvas"),"Alpha");
+        assert_equals(draw(new OffscreenCanvas(1,1),"Beta"),ink);
+        assert_not_equals(draw(new OffscreenCanvas(1,1),"Delta"),ink);
+    },"The same WOFF glyph paints identically from a view and a URL and differs from the fallback glyph");
+    promise_test(async t=>{
+        const truncated=bytes(good).slice(0,-1);
+        const face=new FontFace("Bad",truncated);
+        await promise_rejects_dom(t,"SyntaxError",face.loaded);
+        const broken=url(btoa(String.fromCharCode(...truncated)));
+        await promise_rejects_dom(t,"NetworkError",new FontFace("Missing",broken).load());
+        const f=new FontFace("Valid",broken+", "+url(good)+" format('woff')");
+        assert_equals(await f.load(),f);
+        assert_equals(f.status,"loaded");
+    },"Broken WOFF data rejects with the appropriate exception or tries the next source");
+    "#.replace("__PASS__",&encode("pass")).replace("__FAIL__",&encode("fail"))]);
+    assert_eq!(result, json!({"status":0,"count":2,"failures":[]}));
+}
+
+#[test]
+fn webfont_woff_source_order() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| {
+        match path {
+        "/index.html"=>("200 OK".into(),"text/html".into(),br#"<!doctype html>
+        <style>@font-face{font-family: Route;
+        src:url(old.EOT),url(unused) format('unsupported'),url(skip) format(woff,ttf),
+            url(other) format(woff-variations), url(broken.woff), url(pass.woff) format("woff-variations"),url(last.woff);}
+        </style><title>pending</title><script>
+        document.fonts.load("64px Route","P").then(faces=>{
+          const c=document.createElement("canvas").getContext("2d");
+          c.font="64px Route";document.title=faces[0].status+" "+c.measureText("P").width;
+        });
+        </script>"#.to_vec()),
+        "/broken.woff"=>("200 OK".into(),"font/woff".into(),b"wOFF".to_vec()),
+        "/pass.woff"=>("200 OK".into(),"font/woff".into(),fs::read(format!("{ROOT}/fonts/pass.woff")).unwrap()),
+        _=>panic!("unexpected request {path}"),
+    }
+    });
+    assert_eq!(title, "loaded 147.125", "{requests:?}");
+    assert_eq!(requests, ["/index.html", "/broken.woff", "/pass.woff"]);
+}

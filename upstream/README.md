@@ -1,10 +1,10 @@
 # 원본 추적 및 검증
 
-기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다. V8 수치 비교에서 참조할 [fast_float](https://github.com/fastfloat/fast_float/tree/b0ab987b3dfdde13fa1915f65ef2a5c068d9208c)과 [Dragonbox](https://github.com/jk-jeon/dragonbox/tree/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44)는 DEPS에 고정된 버전입니다.
+기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다. WOFF 1 비교에는 같은 DEPS의 [OpenType Sanitizer](https://github.com/khaledhosny/ots/tree/46bea9879127d0ff1c6601b078e2ce98e83fcd33)를 사용합니다. V8 수치 비교에서 참조할 [fast_float](https://github.com/fastfloat/fast_float/tree/b0ab987b3dfdde13fa1915f65ef2a5c068d9208c)과 [Dragonbox](https://github.com/jk-jeon/dragonbox/tree/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44)는 DEPS에 고정된 버전입니다.
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,768개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,780개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -88,6 +88,8 @@
 | Blink OffscreenCanvas, OffscreenCanvasModule, HTMLCanvasElementModule, OffscreenCanvasRenderingContext2D, V8ScriptValueSerializer | script/src/events/dom/canvas/{offscreen,paint}.rs, script/src/events/dom/canvas.rs, script/src/events/messaging/clone.rs | 2D 컨텍스트, 불투명 버퍼, 크기 변경, 비트맵 소유권 이전, 원래 요소에 표시, 전송 목록 검사와 분리 |
 | Blink WindowProperties::AnonymousNamedGetter, WindowNameCollection::ElementMatches | script/src/events/dom/{lists,bridge}.rs | 현재 문서의 id 및 form, img, embed, object의 name으로 창에서 요소를 조회하고 여러 요소가 일치할 때 실시간 HTMLCollection 반환 |
 | Blink Canvas2DRecorderContext::drawImage, CanvasRenderingContext::AdjustRectForCanvas, ClipRectsToImageRect, gfx::RectF | script/src/events/dom/canvas/draw.rs | 인자 변환 후 원본 복사, 음수 크기 정규화, 원본과 출력 사각형의 비례 자르기, 픽셀 샘플링 |
+| Blink WebFontDecoder, OTS src/ots.cc의 ValidateVersionTag, ProcessWOFF, ProcessGeneric, GetTableData | script/src/events/dom/fonts/woff.rs | WOFF 1 크기, 정렬, 블록 위치, 압축 해제 및 sfnt 재구성. 개별 테이블 검증과 재작성은 제외 |
+| Blink AtRuleDescriptorParser의 ConsumeFontFaceSrc, CSSFontFaceSrcValue::IsSupportedFormat | script/src/events/dom/fonts/css.rs | format() 힌트, 잘못된 후보 건너뛰기, 형식 힌트 없는 .eot 제외 |
 | Blink FontFace, CSSFontFace, BinaryDataFontFaceSource, RemoteFontFaceSource | script/src/events/dom/fonts/{mod,css}.rs, script/src/fetch/request/loader.rs | 글꼴 설명자, 바이너리 복사, 여러 URL 순차 시도, 로딩 상태와 실패 원인 |
 | Blink FontFaceSet, FontFaceSetDocument, FontFaceSetLoadEvent | script/src/events/dom/fonts/set.rs, script/src/events/payload.rs | CSS 규칙과 스크립트가 등록한 글꼴, 집합 순회, 로딩 주기별 ready와 이벤트 |
 | Blink FontSelectionAlgorithm::WeightDistance, CSSSegmentedFontFace, OpenTypeBaselineMetrics | script/src/events/dom/fonts/mod.rs, script/src/events/dom/canvas/text/layout.rs | 굵기 선택, 문자 범위, 가로쓰기 BASE 테이블, 글꼴별 크기와 높이 조정 |
@@ -170,7 +172,7 @@ done
 for file in script/tests/upstream/dom-events/*; do
     cmp "$file" "$wpt/dom/events/${file##*/}"
 done
-find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl \
+find script/tests/upstream/css script/tests/upstream/fonts script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl \
      script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
      script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/html script/tests/upstream/xhr script/tests/upstream/fetch -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
@@ -211,6 +213,7 @@ done
 ./upstream/compare-path.sh ../reference
 ./upstream/compare-text.sh ../reference
 ./upstream/compare-fonts.sh ../reference
+./upstream/compare-woff.sh ../reference
 sha256sum -c upstream/FONT-SHA256SUMS
 ./upstream/compare-mutations.sh ../reference
 ./upstream/compare-module-credentials.sh ../reference
@@ -307,11 +310,14 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/bitmap.rs`에서 Window용 Base64 WPT 380개, ImageData 생성과 배열 동작 27개, MIME이 잘못 지정된 Blob과 큰 좌표의 ImageBitmap 검사 8개를 실행합니다. Base64는 원본 JSON을 HTTP로 가져오며 캔버스 검사는 원본 HTML과 공용 JS 및 CSS를 사용합니다. 자체 검사는 배열의 오프셋, 분리된 버퍼, 전송 도중의 재진입, 늦게 도착한 결과의 폐기와 최종 PNG의 픽셀을 확인합니다.
 - `compare-bitmap.sh`가 고정 버전의 NormalizedCropRect와 ParseDstSize를 추출합니다. 폭과 높이의 부호 및 지정 여부를 바꾼 100,000건에서 정규화된 좌표와 크기를 비교합니다. C++ 참조 프로그램은 이 검사를 할 때만 빌드합니다. 디코딩, 보간 및 픽셀 합성 전체에 대한 일치 검사는 남아 있습니다.
 - ImageData는 Uint8ClampedArray, Float16Array, Float32Array를 유지합니다. 그리기와 비트맵 변환에는 8비트 RGBA를 사용하므로 원본의 부동소수점 정밀도나 광색역을 유지하지 않습니다. colorSpaceConversion은 입력값만 검증합니다. `image` 크레이트의 보간 방식은 Skia와 다르며 사각형과 경로는 픽셀 중심의 포함 여부로 그립니다.
+- `compare-woff.sh`는 고정한 OTS의 ProcessWOFF, ProcessGeneric 중 테이블 중첩 검사까지의 부분, GetTableData를 추출합니다. 정상 입력 5,000건의 sfnt 버전과 태그별 길이·압축 해제 바이트, 잘못된 입력 15,000건의 거부 결과를 비교합니다. 비교 프로그램을 빌드할 때만 C++20 컴파일러와 zlib 개발 파일이 필요합니다. 브라우저는 flate2의 Rust 백엔드를 사용합니다.
+- CSS Fonts 원본 `format-specifiers-variations.html`의 48개 검사는 실제 Ahem.ttf에 여러 형식 힌트를 붙입니다. 유효한 힌트와 실제 내용이 다를 때도 바이트로 형식을 판별합니다. WPT의 pass.woff와 fail.woff는 서로 다른 글리프가 들어 있는 정상 글꼴입니다. 별도 검사에서 각 글리프의 픽셀, 측정 폭, HTTP 요청 순서, 손상된 압축 데이터, 원래 테이블의 체크섬과 전체 sfnt 체크섬을 확인합니다.
+- WOFF 1 입력과 복원 결과를 각각 4,000,000바이트로 제한하며 태그 중복과 테이블 수 4,096개 이상을 거부합니다. Chromium의 크기 제한과 다릅니다. 일반 문서의 Blitz 레이아웃은 별도로 글꼴을 요청하며 WOFF를 지원하지 않아 Canvas와 다른 URL을 선택할 수 있습니다. `tech()` 힌트는 지원하지 않습니다.
 - `compare-fonts.sh`는 Blink의 `WeightDistance`와 두 검색 경계 상수를 추출해 정수 굵기 1~1,000에 대해 고정 굵기와 범위가 있는 후보 100,000건의 거리를 비교합니다. 기울기의 각도, 폭과 가변 글꼴 축 선택은 포함하지 않습니다.
 - CSS Font Loading의 원본 HTML 17개 문서에서 64개 검사를 실행합니다. 테스트 서버가 `.sub.html`의 호스트 변수를 로컬 주소로 치환합니다. Canvas에서 실제 글꼴을 사용하는 원본 문서 78개도 검사합니다. 일반 Canvas와 OffscreenCanvas 각각 39개입니다. 원본 TTF 다섯 개와 OTF 한 개의 해시 및 라이선스는 `SHA256SUMS`, `NOTICES`에 기록했습니다.
 - 별도 검사에서는 배열 뷰의 오프셋과 복사, 글꼴별 크기·높이 조정, 문자 범위, 로딩 중 등록 해제, 성공과 실패가 섞인 이벤트의 순서 및 읽기 전용 배열, 스타일 요소 수정, URI 기준 주소, HTTP 상태와 대체 URL을 확인합니다. 다른 출처로 가는 리디렉션은 두 번째 서버로 요청을 보내기 전에 차단합니다.
 - 스크립트가 등록한 글꼴과 문서 내 최상위 `@font-face` 규칙을 Canvas에 연결합니다. 글꼴 집합이나 Canvas에서 조회할 때 스타일을 갱신합니다. `check()`는 다운로드를 시작하지 않습니다. 작업 프로세스에는 전체 CSS 레이아웃 정보가 없어 `ready`를 읽으면 연결된 인라인 글꼴 전체를 기다립니다. 실제 문서에서 사용한 글꼴만 기다리는 동작 및 렌더링 완료 시점과의 일치는 남아 있습니다. `load()`와 그리기에서는 요청한 이름과 굵기, 기울기 여부, 문자 범위를 확인합니다.
-- 바이너리는 Skrifa와 HarfRust에서 읽을 수 있는지, 기본 메트릭·문자 매핑·윤곽 테이블이 있는지 확인합니다. Chromium의 OpenType Sanitizer 검증, 외부 스타일시트와 중첩 규칙, WOFF 계열, `local()` 검색, CORS 글꼴, 가변 축 적용, Worker와의 동기화는 지원하지 않습니다. 다른 출처의 읽기 권한을 부여하지 않으며 HTTP(S) 글꼴 다운로드는 이미지와 같은 크기·연결 제한을 사용합니다.
+- 바이너리는 Skrifa와 HarfRust에서 읽을 수 있는지, 기본 메트릭·문자 매핑·윤곽 테이블이 있는지 확인합니다. Chromium의 개별 OpenType 테이블 검증, 외부 스타일시트와 중첩 규칙, WOFF2, `local()` 검색, CORS 글꼴, 가변 축 적용, Worker와의 동기화는 지원하지 않습니다. 다른 출처의 읽기 권한을 부여하지 않으며 HTTP(S) 글꼴 다운로드는 이미지와 같은 크기·연결 제한을 사용합니다.
 - `compare-text.sh`는 고정한 Blink의 `TextMetrics::GetFontBaseline`과 `Update`의 정렬 분기를 추출합니다. OpenType BASE 테이블의 별도 지정값이 없는 경우를 대상으로 여섯 기준선, 다섯 정렬, 두 방향을 조합한 60,000건의 x·y 오프셋을 비교합니다. 실제 글꼴 해석과 픽셀은 이 비교에서 다루지 않습니다.
 - `tests/scripts/bitmap.rs`에서 2D 텍스트 Window WPT 원본 86개를 HTTP로 실행합니다. HTML Canvas 44개와 OffscreenCanvas 42개입니다. 정렬, 글꼴 구문과 저장된 속성, 커닝, 간격, 방향별 측정, 최대 너비 및 경로 보존을 검사합니다. 자체 검사는 한글 실측 경계와 픽셀, 아랍어 연결과 오른쪽 정렬, 클리핑·그라디언트·윤곽선, 변환 중 재진입, 상태 초기화와 엽서의 색상 전환을 다룹니다.
 - 내장 글꼴 9개의 해시는 `FONT-SHA256SUMS`에 기록합니다. `unicode-bidi`로 시각 순서를 결정하고 HarfRust로 글리프를 배치하며 Skrifa로 윤곽을 읽습니다. 윤곽선의 픽셀당 표본 수는 4×4입니다. 한 번에 그리는 문자열은 UTF-8 16 KiB, 측정은 256 KiB까지 허용합니다. CSS 계단식 상속 전체, 언어별 글꼴 선택, 힌팅·가변 글꼴 축·세로쓰기 BASE 테이블, 글꼴 폭별 선택, 확장 TextMetrics의 글자 묶음 API는 남아 있습니다. ex·ch 단위는 0.5em으로 근사하며 소형 대문자 등은 해당 글꼴의 OpenType 기능이 있을 때만 적용합니다.

@@ -2,6 +2,7 @@
 // opens font files or sockets. URL responses go through the host Fetch IPC.
 mod css;
 mod set;
+mod woff;
 use super::*;
 use boa_engine::{JsSymbol, builtins::promise::ResolvingFunctions, object::builtins::JsPromise};
 use css::Descriptors;
@@ -44,6 +45,11 @@ impl File {
         if bytes.len() > MAX_BYTES {
             return None;
         }
+        let bytes = if bytes.starts_with(b"wOFF") {
+            woff::decode(&bytes)?
+        } else {
+            bytes
+        };
         let f = FontRef::new(&bytes).ok()?;
         if !(16..=16384).contains(&f.head().ok()?.units_per_em())
             || f.maxp().ok()?.num_glyphs() == 0

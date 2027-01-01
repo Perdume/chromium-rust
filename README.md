@@ -1,4 +1,4 @@
-# Chromium Rust 0.52.0
+# Chromium Rust 0.53.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -158,9 +158,11 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.52.0의 [바다역 출발 안내](examples/platform.html)는 가상 열차 시간표입니다. 오전·오후·심야를 선택하면 출발 시각, 열차 번호, 승강장이 바뀝니다. 전광판용 숫자 글꼴을 HTML에 포함해 인터넷 연결 없이도 `FontFace.load()`로 읽고 Canvas에 그립니다.
 
-현재 창에서 `new FontFace()`, `document.fonts`, `FontFaceSetLoadEvent`와 문서 내 `<style>`의 기본 `@font-face` 규칙을 지원합니다. 글꼴을 등록하고 불러온 뒤 일반 Canvas와 OffscreenCanvas에서 사용할 수 있습니다. TrueType과 OpenType 글꼴은 ArrayBuffer, 배열 뷰, `data:` URL, 같은 출처의 HTTP(S) URL로 전달할 수 있습니다. 한 파일의 크기는 최대 4,000,000바이트입니다.
+현재 창에서 `new FontFace()`, `document.fonts`, `FontFaceSetLoadEvent`와 문서 내 `<style>`의 기본 `@font-face` 규칙을 지원합니다. 글꼴을 등록하고 불러온 뒤 일반 Canvas와 OffscreenCanvas에서 사용할 수 있습니다. TrueType, OpenType, WOFF 1 글꼴은 ArrayBuffer, 배열 뷰, `data:` URL, 같은 출처의 HTTP(S) URL로 전달할 수 있습니다. 한 파일의 크기는 최대 4,000,000바이트입니다.
 
-스크립트로 추가한 글꼴은 현재 Canvas에 적용됩니다. 일반 문서의 레이아웃과 다시 그리기는 동기화하지 않습니다. 외부 CSS 파일의 규칙을 Canvas로 전달하는 기능, WOFF·WOFF2, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
+0.53.0은 Canvas와 OffscreenCanvas에서 WOFF 1 글꼴을 읽습니다. 압축을 풀기 전과 후에 각각 4,000,000바이트 한도를 적용합니다. 유효하지 않은 형식 표시는 건너뛰고 로드에 실패하면 다음 URL을 시도합니다. 바다역 예제의 숫자 글꼴을 TTF에서 WOFF로 바꿔 2,104바이트에서 1,064바이트로 줄였습니다.
+
+스크립트로 추가한 글꼴은 현재 Canvas에 적용됩니다. 일반 문서의 레이아웃과 다시 그리기는 동기화하지 않습니다. 외부 CSS 파일의 규칙을 Canvas로 전달하는 기능, WOFF2, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
 
 ## 실행 패키지
 
