@@ -202,6 +202,7 @@ pub(super) fn branches(
             st.pull = Some(algorithm(&pair, i, false, cx));
             st.cancel = Some(algorithm(&pair, i, true, cx));
         }
+        network::inherit(&source, &branch, cx)?;
         watch(&branch, JsPromise::resolve(undefined(), cx)?, true, cx)?;
         streams[i] = Stream::from_data(Stream(branch), cx)?.into();
     }

@@ -35,7 +35,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.32 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.33 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }
@@ -149,6 +149,24 @@ impl Client {
     }
 
     pub fn resources(&self) -> Arc<Resources> {
+        // A script can pause for a module while its Fetch channel is full.
+        // Keep module and document loads independent of those blocked writers.
+        let (downloads, ready) = mpsc::sync_channel::<Download>(64);
+        let ready = Arc::new(Mutex::new(ready));
+        for _ in 0..4 {
+            let agent = self.clone();
+            let ready = ready.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let job = ready.lock().unwrap().recv();
+                    let Ok(Download(input, sender, owner)) = job else {
+                        break;
+                    };
+                    let result = input.load(&agent, &owner, &sender);
+                    let _ = sender.send(result);
+                }
+            });
+        }
         let (tx, rx) = mpsc::sync_channel::<Job>(64);
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..4 {
@@ -160,10 +178,6 @@ impl Client {
                     let (request, handler, tracker) = match job {
                         Err(_) => break,
                         Ok(Job::Render(req, handler, tracker)) => (req, handler, tracker),
-                        Ok(Job::Fetch(input, sender, owner)) => {
-                            let _ = sender.send(input.load(&agent, &owner));
-                            continue;
-                        }
                         Ok(Job::Script(url, kind, sender, tracker)) => {
                             let _ = sender.send(agent.read_script(&url, kind));
                             tracker.complete();
@@ -191,6 +205,7 @@ impl Client {
         }
         Arc::new(Resources {
             tx,
+            downloads,
             tracker: Arc::default(),
         })
     }
@@ -217,8 +232,8 @@ pub enum ScriptKind {
         integrity: String,
     },
 }
+struct Download(Fetch, mpsc::SyncSender<Option<Value>>, std::sync::Weak<()>);
 enum Job {
-    Fetch(Box<Fetch>, mpsc::Sender<Option<Value>>, std::sync::Weak<()>),
     Render(Request, Box<dyn NetHandler>, Arc<Tracker>),
     Script(Url, ScriptKind, mpsc::Sender<Option<String>>, Arc<Tracker>),
 }
@@ -231,6 +246,7 @@ pub struct FetchHandle {
 }
 
 pub struct Resources {
+    downloads: mpsc::SyncSender<Download>,
     tx: mpsc::SyncSender<Job>,
     pub tracker: Arc<Tracker>,
 }
@@ -242,11 +258,12 @@ impl Resources {
         if inflight.checked_add(keepalive_bytes)? > 64 * 1024 {
             return None;
         }
-        let (tx, rx) = mpsc::channel();
+        // Limit the backlog while the document is busy or blocked on a module.
+        let (tx, rx) = mpsc::sync_channel(4);
         let owner = Arc::new(());
         let _ = self
-            .tx
-            .try_send(Job::Fetch(Box::new(input), tx, Arc::downgrade(&owner)));
+            .downloads
+            .try_send(Download(input, tx, Arc::downgrade(&owner)));
         Some(FetchHandle {
             rx,
             _owner: owner,

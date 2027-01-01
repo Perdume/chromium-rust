@@ -145,7 +145,12 @@ pub fn resume_fetch(page: &mut Page) -> Result<bool> {
     let Some((i, id, mut result)) = ready else {
         return Ok(false);
     };
-    worker.loads.remove(i);
+    let load = worker.loads.remove(i);
+    if result["stream"] == true || result["chunk"].is_string() {
+        // Round-robin across active downloads. One large response must not
+        // prevent a second request from delivering its headers.
+        worker.loads.push(load);
+    }
     result["id"] = json!(id);
     let mut worker = page.worker.take().unwrap();
     worker.run(page, json!({"fetchResult":result}))?;

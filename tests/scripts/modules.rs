@@ -29,6 +29,13 @@ pub(super) fn serve_raw(
     path: &str,
     respond: impl Fn(&str, &str, &[String], &[u8]) -> (String, String, Vec<u8>) + Send + 'static,
 ) -> (String, Vec<String>) {
+    serve_with_streams(path, respond, |_, _| false)
+}
+pub(super) fn serve_with_streams(
+    path: &str,
+    respond: impl Fn(&str, &str, &[String], &[u8]) -> (String, String, Vec<u8>) + Send + 'static,
+    stream: impl Fn(&str, &mut std::net::TcpStream) -> bool + Send + 'static,
+) -> (String, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}{}", listener.local_addr().unwrap(), path);
     listener.set_nonblocking(true).unwrap();
@@ -60,6 +67,9 @@ pub(super) fn serve_raw(
             assert!(len <= 4_000_000);
             let mut bytes = vec![0; len];
             reader.read_exact(&mut bytes).unwrap();
+            if stream(path, &mut conn) {
+                continue;
+            }
             let (status, mime, body) = respond(path, method, &headers, &bytes);
             write!(conn,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
             if method != "HEAD" {

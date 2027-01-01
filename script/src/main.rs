@@ -134,6 +134,14 @@ impl Realm {
         let cx = &mut self.cx;
         modules::init(data, cx);
         fetch::receive(data, cx)?;
+        if data["fetchResult"].is_object() {
+            // Body consumers may queue tasks while another response is
+            // pending. Service ready work between chunks, not just at EOF.
+            modules::checkpoint(cx)?;
+            if timers::next_delay(cx) == Some(0) {
+                timers::pump(cx, 0)?;
+            }
+        }
         if data["parse"].is_object() {
             events::dom::resume(&data["parse"], &mut self.nodes, &self.doc, cx)?;
         }

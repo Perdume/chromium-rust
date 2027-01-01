@@ -5,6 +5,7 @@ mod bytes;
 mod codec;
 mod deferred;
 mod iteration;
+pub(crate) mod network;
 mod pipe;
 mod reader;
 mod strategy;
@@ -140,6 +141,8 @@ struct State {
     request: Option<JsObject>,
     #[unsafe_ignore_trace]
     blob: Option<Input>,
+    download: Option<network::Attachment>,
+    aborted: Option<JsValue>,
 }
 impl State {
     fn readable(&self) -> bool {
@@ -447,6 +450,7 @@ fn fail(s: &Shared, error: JsValue, cx: &mut Context) -> JsResult<()> {
         st.request = None;
         (st.reader.clone(), std::mem::take(&mut st.pending))
     };
+    network::release(s, cx);
     if let Some(slot) = reader {
         let f = slot.borrow().settle.reject.clone();
         f.call(&undefined(), std::slice::from_ref(&error), cx)?;
@@ -498,6 +502,7 @@ fn close(s: &Shared, cancelled: bool, cx: &mut Context) -> JsResult<()> {
         };
         (st.reader.clone(), pending)
     };
+    network::release(s, cx);
     if let Some(slot) = reader {
         let f = slot.borrow().settle.resolve.clone();
         f.call(&undefined(), &[], cx)?;

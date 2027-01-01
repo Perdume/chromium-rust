@@ -225,7 +225,7 @@ pub fn next_delay(cx: &Context) -> Option<u64> {
 pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
     let clock = Coordinator::get(cx).clock.clone();
     let end = if clock.is_some() {
-        u64::from(budget_ms) * 1000
+        (u64::from(budget_ms) * 1000).max(elapsed(cx))
     } else {
         elapsed(cx) + 4000
     };

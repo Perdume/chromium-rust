@@ -99,12 +99,19 @@ pub(super) struct Received {
     pub bytes: Option<Vec<u8>>,
 }
 impl Received {
-    pub fn build(self, cx: &mut Context) -> JsResult<JsValue> {
+    pub fn build(
+        self,
+        stream: Option<JsValue>,
+        signal: &JsObject,
+        cx: &mut Context,
+    ) -> JsResult<JsValue> {
         let body = match self.bytes {
             Some(bytes) if !null_status(self.status) && self.status != 0 => {
-                body::from_bytes(bytes, cx)?
+                let body = body::from_bytes(bytes, cx)?;
+                crate::blob::streams::network::attach_buffered(&body, signal, cx)?;
+                body
             }
-            _ => JsValue::null(),
+            _ => stream.unwrap_or_else(JsValue::null),
         };
         let headers = Headers::from_data(Headers::received(self.fields)?, cx)?;
         let kind = if self.status == 0 {

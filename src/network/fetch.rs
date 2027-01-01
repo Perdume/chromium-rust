@@ -4,6 +4,7 @@
 use crate::blink::integrity;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
+use std::{io::Read, sync::mpsc::SyncSender};
 use ureq::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use url::Url;
 
@@ -150,6 +151,7 @@ impl Fetch {
         mut self,
         client: &super::Client,
         owner: &std::sync::Weak<()>,
+        sender: &SyncSender<Option<Value>>,
     ) -> Option<Value> {
         // URLRequest::kMaxRedirects
         for hop in 0..=20 {
@@ -235,12 +237,16 @@ impl Fetch {
                     )
                 })
                 .collect();
-            let body = if self.method == "HEAD" || matches!(code.as_u16(), 204 | 205 | 304) {
+            let mut headers = json!({"url":self.url.as_str(),"redirected":hop!=0,"status":code.as_u16(),"statusText":code.canonical_reason().unwrap_or(""),"headers":fields,"body":null});
+            if self.method == "HEAD" || matches!(code.as_u16(), 204 | 205 | 304) {
                 if !self.integrity.is_empty() {
                     return None;
                 }
-                None
-            } else {
+                return Some(headers);
+            }
+            // FetchManager holds integrity-protected responses back until
+            // the complete decoded representation has passed verification.
+            if !self.integrity.is_empty() {
                 let bytes = response
                     .body_mut()
                     .with_config()
@@ -250,11 +256,26 @@ impl Fetch {
                 if !integrity::verify(&self.integrity, &bytes) {
                     return None;
                 }
-                Some(BASE64_STANDARD.encode(bytes))
-            };
-            return Some(
-                json!({"url":self.url.as_str(),"redirected":hop!=0,"status":code.as_u16(),"statusText":code.canonical_reason().unwrap_or(""),"headers":fields,"body":body}),
-            );
+                headers["body"] = Value::String(BASE64_STANDARD.encode(bytes));
+                return Some(headers);
+            }
+            // Hand off headers first. A failure after this point errors the
+            // ReadableStream, not the already fulfilled fetch promise.
+            headers["stream"] = json!(true);
+            sender.send(Some(headers)).ok()?;
+            let mut reader = response.body_mut().as_reader();
+            let mut buffer = vec![0; 65536];
+            let mut remaining = 4_000_000usize;
+            while owner.strong_count() != 0 {
+                let n = reader.read(&mut buffer).ok()?;
+                if n == 0 {
+                    return Some(json!({"done":true}));
+                }
+                remaining = remaining.checked_sub(n)?;
+                let chunk = BASE64_STANDARD.encode(&buffer[..n]);
+                sender.send(Some(json!({"chunk":chunk}))).ok()?;
+            }
+            return None;
         }
         None
     }

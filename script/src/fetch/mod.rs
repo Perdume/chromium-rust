@@ -1,7 +1,7 @@
 mod headers;
 mod policy;
 mod request;
-pub(crate) use request::loader::{active, needs_dispatch, outgoing, receive};
+pub(crate) use request::loader::{active, forget, needs_dispatch, outgoing, receive};
 mod response;
 use boa_engine::{JsObject, js_string};
 

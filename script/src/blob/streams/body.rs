@@ -200,6 +200,8 @@ fn finish(load: &Gc<Load>, ok: bool, cx: &mut Context) -> JsResult<()> {
         let bytes = std::mem::take(&mut *load.bytes.borrow_mut());
         let result = if ok {
             convert(load.method, &load.mime, bytes, cx)
+        } else if let Some(reason) = load.source.borrow().aborted.clone() {
+            Err(JsError::from_opaque(reason))
         } else {
             Err(JsNativeError::typ().with_message("Failed to fetch").into())
         };
@@ -260,7 +262,11 @@ pub(crate) fn consume(
         let value = convert(method, &mime, vec![], cx)?;
         return Ok(JsPromise::resolve(value, cx)?.into());
     }
-    let source = available(body)?;
+    let source = stream(body)?;
+    if let Some(reason) = source.borrow().aborted.clone() {
+        return Err(JsError::from_opaque(reason));
+    }
+    available(body)?;
     let _reader = Reader::<false>::create(body, cx)?;
     let (promise, functions) = JsPromise::new_pending(cx);
     let load = Gc::new(Load {

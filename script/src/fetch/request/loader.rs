@@ -1,7 +1,7 @@
 // Blink GlobalFetch and FetchManager. Only the host owns HTTP sockets.
 // Abort and completion race to remove a single entry in this realm.
 use super::*;
-use crate::fetch::response::Received;
+use crate::{blob::streams::network, fetch::response::Received};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use boa_engine::builtins::promise::ResolvingFunctions;
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ struct Registry {
     network: bool,
     serial: u64,
     pending: HashMap<u64, Pending>,
+    transfers: HashMap<u64, JsValue>,
     outgoing: Vec<(usize, Value)>,
 }
 
@@ -45,7 +46,7 @@ fn fetch(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
 
 fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
     let state = registry(cx);
-    if state.pending.len() >= 32 {
+    if state.pending.len() + state.transfers.len() >= 32 {
         return Err(failed());
     }
     state.serial += 1;
@@ -142,7 +143,7 @@ fn complete(id: u64, result: JsResult<Received>, cx: &mut Context) -> JsResult<(
         return Ok(());
     };
     abort::remove_algorithm(&p.signal, &p.hook);
-    let (func, value) = match result.and_then(|r| r.build(cx)) {
+    let (func, value) = match result.and_then(|r| r.build(None, &p.signal, cx)) {
         Ok(value) => (p.functions.resolve, value),
         Err(e) => (p.functions.reject, e.into_opaque(cx)?),
     };
@@ -170,21 +171,83 @@ fn decode(frame: &Value) -> Option<Received> {
         },
     })
 }
+pub(crate) fn forget(id: u64, cx: &mut Context) {
+    registry(cx).transfers.remove(&id);
+}
+
+fn headers(id: u64, frame: &Value, cx: &mut Context) -> JsResult<()> {
+    let Some(p) = registry(cx).pending.remove(&id) else {
+        return Ok(());
+    };
+    abort::remove_algorithm(&p.signal, &p.hook);
+    let build = |cx: &mut Context| -> JsResult<(JsValue, JsValue)> {
+        let info = decode(frame).ok_or_else(failed)?;
+        let stream = network::create(id, &p.signal, cx)?;
+        let value = info.build(Some(stream.clone()), &p.signal, cx)?;
+        Ok((value, stream))
+    };
+    match build(cx) {
+        Ok((response, stream)) => {
+            // Register first: resolving a promise can synchronously invoke
+            // an inherited then getter, which can cancel this very request.
+            registry(cx).transfers.insert(id, stream);
+            p.functions
+                .resolve
+                .call(&JsValue::undefined(), &[response], cx)?;
+        }
+        Err(e) => {
+            let reason = e.into_opaque(cx)?;
+            p.functions
+                .reject
+                .call(&JsValue::undefined(), &[reason], cx)?;
+        }
+    }
+    Ok(())
+}
 pub(crate) fn receive(data: &Value, cx: &mut Context) -> JsResult<()> {
     if let Some(enabled) = data["networkEnabled"].as_bool() {
         registry(cx).network = enabled;
     }
     let frame = &data["fetchResult"];
-    if let Some(id) = frame["id"].as_u64()
-        && registry(cx).pending.contains_key(&id)
-    {
-        complete(id, decode(frame).ok_or_else(failed), cx)?;
+    let Some(id) = frame["id"].as_u64() else {
+        return Ok(());
+    };
+    if let Some(stream) = registry(cx).transfers.get(&id).cloned() {
+        let result = if let Some(chunk) = frame["chunk"].as_str() {
+            match BASE64_STANDARD.decode(chunk) {
+                Ok(bytes) => network::push(&stream, &bytes, cx),
+                Err(_) => Err(failed()),
+            }
+        } else {
+            forget(id, cx);
+            if frame["done"] == true {
+                network::finish(&stream, cx)
+            } else {
+                Err(failed())
+            }
+        };
+        if let Err(e) = result {
+            forget(id, cx);
+            network::error(&stream, e.into_opaque(cx)?, cx)?;
+        }
+    } else if registry(cx).pending.contains_key(&id) {
+        if frame["stream"] == true {
+            headers(id, frame, cx)?
+        } else {
+            complete(id, decode(frame).ok_or_else(failed), cx)?
+        }
     }
     Ok(())
 }
 
 pub(crate) fn active(cx: &mut Context) -> Vec<u64> {
-    registry(cx).pending.keys().copied().collect()
+    let state = registry(cx);
+    state
+        .pending
+        .keys()
+        .chain(state.transfers.keys())
+        .copied()
+        .collect()
 }
 
 pub(crate) fn needs_dispatch(cx: &Context) -> bool {

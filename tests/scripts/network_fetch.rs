@@ -1,13 +1,13 @@
 // Real HTTP and the distributed JS worker, using original WPT assertions.
 // The local server implements only the response shapes used by these files.
-// trickle.py is served as one buffered response, without inter-chunk delays.
+// The stream cases use separate socket writes with the original WPT delays.
 use super::{
     events::{HARNESS, REPORT},
     file_api::passing,
-    modules::serve_raw,
+    modules::{serve_raw, serve_with_streams},
 };
 use serde_json::json;
-use std::fs;
+use std::{fs, io::Write, net::TcpStream, thread, time::Duration};
 type Reply = (String, String, Vec<u8>);
 
 fn reply(mime: &str, body: impl Into<Vec<u8>>) -> Reply {
@@ -33,10 +33,6 @@ fn resource(path: &str, method: &str, headers: &[String], body: &[u8]) -> Reply 
         "/fetch/api/resources/top.txt" | "/fetch/api/request/hello.txt" => {
             reply("text/plain", "hello")
         }
-        "/fetch/api/resources/trickle.py" => reply(
-            "text/plain",
-            "TEST_TRICKLE\n".repeat(if query.contains("count=100") { 100 } else { 2 }),
-        ),
         "/fetch/api/resources/inspect-headers.py" => {
             let params = url::form_urlencoded::parse(query.as_bytes())
                 .collect::<std::collections::HashMap<_, _>>();
@@ -109,6 +105,52 @@ fn resource(path: &str, method: &str, headers: &[String], body: &[u8]) -> Reply 
     }
 }
 
+fn stream_resource(path: &str, conn: &mut TcpStream) -> bool {
+    let (file, query) = path.split_once('?').unwrap_or((path, ""));
+    let malformed = match file {
+        "/fetch/api/resources/trickle.py" => false,
+        "/fetch/api/resources/bad-chunk-encoding.py" => true,
+        _ => return false,
+    };
+    let params =
+        url::form_urlencoded::parse(query.as_bytes()).collect::<std::collections::HashMap<_, _>>();
+    let count = params
+        .get("count")
+        .map_or(50, |s| s.parse::<usize>().unwrap());
+    let delay = Duration::from_millis(
+        params
+            .get("ms")
+            .map_or(if malformed { 1000 } else { 500 }, |s| s.parse().unwrap()),
+    );
+    let header = if malformed {
+        "Transfer-Encoding: chunked\r\n"
+    } else if params.contains_key("notype") {
+        ""
+    } else {
+        "Content-Type: text/plain\r\n"
+    };
+    thread::sleep(delay);
+    if write!(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\n{header}\r\n").is_err() {
+        return true;
+    }
+    thread::sleep(delay);
+    let chunk = if malformed {
+        "a\r\nTEST_CHUNK\r\n"
+    } else {
+        "TEST_TRICKLE\n"
+    };
+    for _ in 0..count {
+        if conn.write_all(chunk.as_bytes()).is_err() {
+            return true;
+        }
+        thread::sleep(delay);
+    }
+    if malformed {
+        let _ = conn.write_all(b"garbage");
+    }
+    true
+}
+
 fn fixture(path: &str, count: usize) {
     let file = std::path::Path::new("script/tests/upstream/fetch/api").join(path);
     let source = fs::read_to_string(&file).unwrap();
@@ -128,7 +170,7 @@ fn fixture(path: &str, count: usize) {
         page += &format!("<script>{js}</script>");
     }
     page += &format!("<script>{source}</script>");
-    let (title, requests) = serve_raw(
+    let (title, requests) = serve_with_streams(
         &format!("/fetch/api/{path}.html"),
         move |url, method, headers, body| {
             if url.ends_with(".html") {
@@ -137,6 +179,7 @@ fn fixture(path: &str, count: usize) {
                 resource(url, method, headers, body)
             }
         },
+        stream_resource,
     );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&title)
@@ -144,6 +187,22 @@ fn fixture(path: &str, count: usize) {
         json!({"status":0,"count":count,"failures":[]}),
         "{path} {requests:?}"
     );
+}
+#[test]
+fn upstream_stream_response() {
+    fixture("basic/stream-response.any.js", 2);
+}
+#[test]
+fn upstream_error_after_headers() {
+    fixture("basic/error-after-response.any.js", 2);
+}
+#[test]
+fn upstream_stream_creation() {
+    fixture("basic/stream-safe-creation.any.js", 63);
+}
+#[test]
+fn upstream_abort_request() {
+    fixture("abort/request.any.js", 18);
 }
 #[test]
 fn upstream_upload() {
@@ -355,7 +414,9 @@ fn upload_quota_abort_and_stream_refusal() {
             if(await aborted.catch(e=>e)!=="cancelled") throw new Error("abort");
             const first=send("/exact",new Uint8Array(65536));
             await reject(send("/over","a"));
-            await first;
+            const response=await first;
+            await reject(send("/during-body","a"));
+            if(await response.text()!=="ok") throw new Error("incomplete response");
             await reject(send("/oversized",new Uint8Array(65537)));
             await reject(send("/stream",new ReadableStream({start(c){c.close()}}),{duplex:"half",keepalive:false}));
             const result=await send("/reuse","한글");
@@ -377,4 +438,167 @@ fn upload_quota_abort_and_stream_refusal() {
     });
     assert_eq!(title, "released", "{paths:?}");
     assert_eq!(paths, ["/", "/exact", "/reuse"]);
+}
+
+// The server cannot send the next bytes until it receives an acknowledgement
+// from the page. This checks actual incremental delivery without timing races.
+#[test]
+fn incremental_headers_and_byob_drive_the_server() {
+    use std::sync::Mutex;
+    let held = Mutex::new(None::<TcpStream>);
+    let (title, paths) = serve_with_streams(
+        "/",
+        |path, method, _, _| {
+            if path == "/" {
+                return reply(
+                    "text/html",
+                    r#"<!doctype html><body><script>
+            async function run(){
+                const r=await fetch("/parts");
+                if(r.headers.get("x-stage")!=="ready")throw new Error("headers");
+                const clone=r.clone();
+                const reader=r.body.getReader({mode:"byob"});
+                await fetch("/headers-ok",{method:"HEAD"});
+                const first=await reader.read(new Uint8Array(8));
+                if(first.done||first.value.join()!=="65,226")throw new Error("first");
+                await fetch("/read-ok",{method:"HEAD"});
+                const second=await reader.read(new Uint8Array(8),{min:3});
+                if(second.done||second.value.join()!=="130,172,66")throw new Error("second");
+                const end=await reader.read(new Uint8Array(1));
+                await reader.closed;
+                if(!end.done||end.value.length!==0)throw new Error("EOF");
+                return clone.text();
+            }
+            run().then(v=>document.title=v,e=>document.title=String(e));
+            </script>"#,
+                );
+            }
+            assert_eq!(method, "HEAD");
+            reply("text/plain", "")
+        },
+        move |path, conn| {
+            let mut slot = held.lock().unwrap();
+            match path {
+                "/parts" => {
+                    write!(conn,"HTTP/1.1 200 OK\r\nX-Stage: ready\r\nContent-Length: 5\r\nConnection: close\r\n\r\n").unwrap();
+                    *slot = Some(conn.try_clone().unwrap());
+                    true
+                }
+                "/headers-ok" => {
+                    slot.as_mut().unwrap().write_all(&[65, 226]).unwrap();
+                    false
+                }
+                "/read-ok" => {
+                    slot.take().unwrap().write_all(&[130, 172, 66]).unwrap();
+                    false
+                }
+                "/" => false,
+                _ => panic!("unexpected request {path}"),
+            }
+        },
+    );
+    assert_eq!(title, "A€B", "{paths:?}");
+    assert_eq!(paths, ["/", "/parts", "/headers-ok", "/read-ok"]);
+}
+
+#[test]
+fn cancel_and_abort_after_headers() {
+    use std::sync::Mutex;
+    let held = Mutex::new(Vec::new());
+    let (title, paths) = serve_with_streams(
+        "/",
+        |path, _, _, _| {
+            assert_eq!(path, "/");
+            reply(
+                "text/html",
+                r#"<!doctype html><body><script>
+        async function run(){
+            const c=new AbortController(), token={};
+            const r=await fetch("/wait",{signal:c.signal});
+            const copy=r.clone();
+            const rd=r.body.getReader();
+            const first=await rd.read();
+            if(first.value[0]!==65)throw new Error("wrong byte");
+            const pending=rd.read();
+            const text=copy.text();
+            c.abort(token);
+            for(const p of [pending,rd.closed,text]){
+                if(await p.catch(e=>e)!==token) throw new Error("lost reason");
+            }
+            const d=new AbortController();
+            const response=await fetch("/unread",{signal:d.signal});
+            d.abort();
+            for(let i=0;i<2;i++){
+                const e=await response.json().catch(err=>err);
+                if(e.name!=="AbortError")throw new Error("abort "+e);
+            }
+            const last=await fetch("/cancel");
+            await last.body.cancel();
+            return last.bodyUsed?"cancelled":"not disturbed";
+        }
+        run().then(v=>document.title=v,e=>document.title=String(e));
+        </script>"#,
+            )
+        },
+        move |path, conn| {
+            if path == "/" {
+                return false;
+            }
+            write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\nA"
+            )
+            .unwrap();
+            // No EOF. The document must finish on cancellation alone.
+            held.lock().unwrap().push(conn.try_clone().unwrap());
+            true
+        },
+    );
+    assert_eq!(title, "cancelled", "{paths:?}");
+    assert_eq!(paths, ["/", "/wait", "/unread", "/cancel"]);
+}
+
+#[test]
+fn decoded_body_limit_and_truncated_download() {
+    let (title, paths) = serve_with_streams(
+        "/",
+        |path, _, _, _| match path {
+            "/" => reply(
+                "text/html",
+                r#"<!doctype html><script>
+        async function run(){
+            const results=[];
+            for(const url of ["/short","/exact","/over"]){
+                try {
+                    const response=await fetch(url);
+                    results.push(response.status);
+                    const bytes=await response.bytes();
+                    results.push(bytes.length,bytes.at(-1));
+                } catch (err){results.push(err.name)}
+            }
+            document.title=results.join(",");
+        }
+        run();
+        </script>"#,
+            ),
+            "/exact" => reply("application/octet-stream", vec![120; 4_000_000]),
+            "/over" => reply("application/octet-stream", vec![120; 4_000_001]),
+            _ => panic!("unexpected request {path}"),
+        },
+        |path, conn| {
+            if path != "/short" {
+                return false;
+            }
+            write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort"
+            )
+            .unwrap();
+            true
+        },
+    );
+    assert_eq!(
+        title, "200,TypeError,200,4000000,120,200,TypeError",
+        "{paths:?}"
+    );
 }
