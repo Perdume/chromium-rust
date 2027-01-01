@@ -1,11 +1,12 @@
 [package]
 name = "chromium-rust"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Open web pages in an isolated Chromium session"
+description = "Chromium desktop sessions with a local start page and independent profiles"
 
 [dependencies]
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
 ctrlc = { version = "3", features = ["termination"] }
 tempfile = { version = "3", default-features = false }
+tiny_http = "0.12"
 url = "2"

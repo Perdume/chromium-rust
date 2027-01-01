@@ -15,7 +15,12 @@ fn help_does_not_require_chromium() {
 #[test]
 fn rejects_invalid_inputs_before_starting_the_browser() {
     for args in [
-        vec![],
+        vec!["--headless"],
+        vec!["--profile", "../escape"],
+        vec!["--profile", "/tmp"],
+        vec!["--temporary", "--profile", "save"],
+        vec!["--headless", "--profile", "save", "https://example.org"],
+        vec!["--home", "https://example.org"],
         vec!["example.org"],
         vec!["https://"],
         vec!["file:///etc/passwd"],
@@ -71,8 +76,63 @@ exit "${TEST_EXIT:-0}"
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let mut command = launcher();
-        command.env("TMPDIR", dir).arg("--browser").arg(executable);
         command
+            .env_remove("TEST_EXIT")
+            .env("XDG_DATA_HOME", dir)
+            .env("TMPDIR", dir)
+            .arg("--browser")
+            .arg(executable);
+        command
+    }
+
+    #[test]
+    fn opens_a_gui_without_urls_and_preserves_user_preferences() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let profile = dir.join("chromium-rust/profiles/default");
+        let first = fake_browser(dir).output().unwrap();
+        assert!(first.status.success());
+        let port = fs::read_to_string(profile.join("start.port")).unwrap();
+        let home = format!("http://127.0.0.1:{}/", port.trim());
+        assert!(String::from_utf8(first.stdout).unwrap().contains(&home));
+        let prefs = profile.join("Default/Preferences");
+        assert!(fs::read_to_string(&prefs).unwrap().contains(&home));
+        fs::write(&prefs, "{}").unwrap();
+        fs::create_dir(profile.join("Default/Sessions")).unwrap();
+        let restore = fake_browser(dir).output().unwrap();
+        assert!(restore.status.success());
+        assert!(
+            String::from_utf8(restore.stdout)
+                .unwrap()
+                .contains("--restore-last-session")
+        );
+        let forced = fake_browser(dir).arg("--home").output().unwrap();
+        assert!(String::from_utf8(forced.stdout).unwrap().contains(&home));
+        assert_eq!(fs::read_to_string(prefs).unwrap(), "{}");
+    }
+
+    #[test]
+    fn named_and_temporary_profiles_are_separate() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let saved = fake_browser(dir)
+            .args(["--profile", "개발", "--new-window"])
+            .output()
+            .unwrap();
+        assert!(saved.status.success());
+        assert!(
+            String::from_utf8(saved.stdout)
+                .unwrap()
+                .contains("--new-window")
+        );
+        let isolated = fake_browser(dir).arg("--temporary").output().unwrap();
+        assert!(isolated.status.success());
+        assert_cleaned(&String::from_utf8(isolated.stdout).unwrap(), dir);
+        assert!(
+            dir.join("chromium-rust/profiles/개발/Default/Preferences")
+                .is_file()
+        );
+        assert!(!dir.join("chromium-rust/profiles/default").exists());
     }
 
     fn assert_cleaned(args: &str, dir: &Path) {

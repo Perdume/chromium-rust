@@ -1,3 +1,7 @@
+mod home;
+mod landscape;
+mod profile;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus};
@@ -7,9 +11,9 @@ use std::time::Duration;
 use clap::{CommandFactory, Parser, error::ErrorKind};
 use url::Url;
 
-/// 웹 주소를 Chromium의 새 임시 프로필에서 엽니다.
+/// Chromium 데스크톱을 시작합니다. 주소를 생략하면 기본 프로필의 세션을 엽니다.
 #[derive(Parser)]
-#[command(version, arg_required_else_help = true)]
+#[command(version)]
 struct Options {
     /// Chromium 실행 파일 이름 또는 경로
     #[arg(long, default_value = "chromium", value_name = "PATH")]
@@ -19,8 +23,24 @@ struct Options {
     #[arg(long)]
     headless: bool,
 
-    /// 탭으로 열 HTTP 또는 HTTPS 주소
-    #[arg(required = true, value_name = "URL", value_parser = web_url)]
+    /// 이름별로 프로필과 세션을 저장합니다
+    #[arg(long, value_name="NAME", value_parser=profile::parse_name, conflicts_with_all=["temporary","headless"])]
+    profile: Option<String>,
+
+    /// 종료할 때 프로필을 삭제합니다
+    #[arg(long)]
+    temporary: bool,
+
+    /// 시작 화면을 명시적으로 요청합니다
+    #[arg(long, conflicts_with_all=["urls","headless"])]
+    home: bool,
+
+    /// 새 창으로 엽니다
+    #[arg(long, conflicts_with = "headless")]
+    new_window: bool,
+
+    /// 탭으로 열 HTTP 또는 HTTPS 주소. 주소만 지정하면 임시 프로필을 사용합니다.
+    #[arg(value_name = "URL", value_parser = web_url)]
     urls: Vec<Url>,
 }
 
@@ -53,7 +73,7 @@ fn wait_for_browser(mut child: Child, interrupt: Receiver<()>) -> std::io::Resul
     }
 }
 
-fn browser_command(options: &Options, profile: &Path) -> Command {
+fn browser_command(options: &Options, profile: &Path, home: Option<&home::Home>) -> Command {
     let mut profile_arg = OsString::from("--user-data-dir=");
     profile_arg.push(profile);
 
@@ -62,6 +82,24 @@ fn browser_command(options: &Options, profile: &Path) -> Command {
     command.arg(profile_arg);
     if options.headless {
         command.arg("--headless");
+    } else if let Some(home) = home {
+        command
+            .env("LANGUAGE", "ko")
+            .args(["--lang=ko", "--class=Chromium-rust"]);
+        let previous_session = profile.join("Default/Sessions").is_dir();
+        if !previous_session {
+            command.arg("--start-maximized");
+        }
+        if options.new_window {
+            command.arg("--new-window");
+        }
+        if options.urls.is_empty() {
+            if home.is_primary() && !options.home && previous_session {
+                command.arg("--restore-last-session");
+            } else {
+                command.arg(&home.url);
+            }
+        }
     }
     command.args(options.urls.iter().map(Url::as_str));
     command
@@ -74,12 +112,27 @@ fn run(options: Options) -> Result<ExitCode, String> {
     })
     .map_err(|e| format!("종료 신호를 처리할 수 없습니다. {e}"))?;
 
-    let profile = tempfile::Builder::new()
-        .prefix("chromium-rust-")
-        .tempdir()
-        .map_err(|e| format!("임시 프로필을 만들 수 없습니다. {e}"))?;
-
-    let child = browser_command(&options, profile.path())
+    let name = if options.temporary || options.headless {
+        None
+    } else {
+        options
+            .profile
+            .as_deref()
+            .or_else(|| options.urls.is_empty().then_some("default"))
+    };
+    let profile =
+        profile::Profile::open(name).map_err(|e| format!("프로필을 열 수 없습니다. {e}"))?;
+    let home = if options.headless {
+        None
+    } else {
+        let page = home::Home::start(profile.path())
+            .map_err(|e| format!("시작 화면을 열 수 없습니다. {e}"))?;
+        profile
+            .initialize(&page.url)
+            .map_err(|e| format!("홈 버튼 설정 실패. {e}"))?;
+        Some(page)
+    };
+    let child = browser_command(&options, profile.path(), home.as_ref())
         .spawn()
         .map_err(|e| {
             format!(
@@ -90,6 +143,7 @@ fn run(options: Options) -> Result<ExitCode, String> {
 
     let status =
         wait_for_browser(child, interrupt).map_err(|e| format!("Chromium 종료 대기 실패. {e}"))?;
+    drop(home);
     profile
         .close()
         .map_err(|e| format!("임시 프로필을 삭제할 수 없습니다. {e}"))?;
@@ -104,10 +158,10 @@ fn run(options: Options) -> Result<ExitCode, String> {
 
 fn main() -> ExitCode {
     let options = Options::parse();
-    if options.headless && options.urls.len() > 1 {
+    if options.headless && options.urls.len() != 1 {
         Options::command()
             .error(
-                ErrorKind::TooManyValues,
+                ErrorKind::WrongNumberOfValues,
                 "--headless 모드에서는 주소 하나만 지정하세요.",
             )
             .exit();
