@@ -20,6 +20,15 @@ use std::{
 type Response = (&'static str, &'static str, String);
 
 fn serve(path: &str, respond: impl Fn(&str) -> Response + Send + 'static) -> (String, Vec<String>) {
+    serve_raw(path, move |path, _, _| {
+        let (status, mime, body) = respond(path);
+        (status.to_owned(), mime.to_owned(), body.into_bytes())
+    })
+}
+pub(super) fn serve_raw(
+    path: &str,
+    respond: impl Fn(&str, &str, &[String]) -> (String, String, Vec<u8>) + Send + 'static,
+) -> (String, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}{}", listener.local_addr().unwrap(), path);
     listener.set_nonblocking(true).unwrap();
@@ -36,15 +45,17 @@ fn serve(path: &str, respond: impl Fn(&str) -> Response + Send + 'static) -> (St
             let mut input = BufReader::new(&conn).lines();
             let first = input.next().unwrap().unwrap();
             let path = first.split_whitespace().nth(1).unwrap();
-            for line in input {
-                if line.unwrap().is_empty() {
-                    break;
-                }
-            }
+            let method = first.split_whitespace().next().unwrap();
+            let headers = input
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>();
             requests.push(path.to_owned());
-            let (status, mime, body) = respond(path);
+            let (status, mime, body) = respond(path, method, &headers);
             write!(conn,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
-            let _ = conn.write_all(body.as_bytes());
+            if method != "HEAD" {
+                let _ = conn.write_all(&body);
+            }
         }
         requests
     });

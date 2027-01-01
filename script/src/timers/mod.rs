@@ -239,6 +239,11 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
         }
         let mut now = elapsed(cx);
         if let Some(clock) = &clock {
+            // Hand newly scheduled I/O to the browser before advancing the
+            // virtual clock to a future timeout in the same turn.
+            if due > now && crate::fetch::needs_dispatch(cx) {
+                return Ok(());
+            }
             clock.advance_to(due);
             now = elapsed(cx);
         } else if now > end {

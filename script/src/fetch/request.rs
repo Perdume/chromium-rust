@@ -1,5 +1,6 @@
 // Blink core/fetch/request.cc, RequestInit and FetchRequestData.
 // The loader is separate from these constructors. No URL is opened here.
+pub(crate) mod loader;
 use super::{
     headers::{Guard, Headers},
     *,

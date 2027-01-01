@@ -69,6 +69,9 @@ impl Init {
         body::check(&body)?;
         Ok(Response {
             status: self.status,
+            url: String::new(),
+            redirected: false,
+            kind: "default".into(),
             text: self.text,
             headers: Headers::from_data(headers, cx)?,
             body,
@@ -78,10 +81,52 @@ impl Init {
 
 #[derive(JsData, Trace, Finalize, Clone)]
 pub(super) struct Response {
+    url: String,
+    redirected: bool,
+    kind: String,
     status: u16,
     text: String,
     headers: JsObject,
     body: JsValue,
+}
+
+pub(super) struct Received {
+    pub url: String,
+    pub redirected: bool,
+    pub status: u16,
+    pub text: String,
+    pub fields: Vec<(String, String)>,
+    pub bytes: Option<Vec<u8>>,
+}
+impl Received {
+    pub fn build(self, cx: &mut Context) -> JsResult<JsValue> {
+        let body = match self.bytes {
+            Some(bytes) if !null_status(self.status) && self.status != 0 => {
+                body::from_bytes(bytes, cx)?
+            }
+            _ => JsValue::null(),
+        };
+        let headers = Headers::from_data(Headers::received(self.fields)?, cx)?;
+        let kind = if self.status == 0 {
+            "opaqueredirect"
+        } else {
+            "basic"
+        }
+        .into();
+        Ok(Response::from_data(
+            Response {
+                url: self.url,
+                redirected: self.redirected,
+                status: self.status,
+                text: self.text,
+                headers,
+                body,
+                kind,
+            },
+            cx,
+        )?
+        .into())
+    }
 }
 
 impl Response {
@@ -131,6 +176,9 @@ impl Response {
         Ok(Self::from_data(
             Self {
                 status,
+                url: String::new(),
+                redirected: false,
+                kind: if status == 0 { "error" } else { "default" }.into(),
                 headers,
                 text: String::new(),
                 body: JsValue::null(),
@@ -146,9 +194,9 @@ impl Response {
             "status" => data.status.into(),
             "statusText" => JsString::from(data.text.as_str()).into(),
             "ok" => (200..=299).contains(&data.status).into(),
-            "type" => JsString::from(if data.status == 0 { "error" } else { "default" }).into(),
-            "url" => js_string!("").into(),
-            "redirected" => false.into(),
+            "type" => JsString::from(data.kind.as_str()).into(),
+            "url" => JsString::from(data.url.as_str()).into(),
+            "redirected" => data.redirected.into(),
             "headers" => data.headers.clone().into(),
             "body" => data.body.clone(),
             "bodyUsed" => body::used(&data.body).into(),

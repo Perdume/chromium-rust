@@ -123,6 +123,7 @@ impl Realm {
         // dispatching callbacks so a zoom/resize preserves element identity.
         let cx = &mut self.cx;
         modules::init(data, cx);
+        fetch::receive(data, cx)?;
         if data["parse"].is_object() {
             events::dom::resume(&data["parse"], &mut self.nodes, &self.doc, cx)?;
         }
@@ -307,7 +308,7 @@ impl Realm {
         let global_click =
             events::listens(&self.doc, cx) || events::listens(&cx.global_object(), cx);
         Ok(
-            json!({"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx)}),
+            json!({"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx)}),
         )
     }
 }
@@ -427,9 +428,30 @@ mod tests {
         }
     }
     #[test]
+    fn fetch_reply_after_abort_is_ignored() {
+        let input = json!({"virtualTime":true,"networkEnabled":true,"documentUrl":"https://example.test/page","nodes":[],"selectors":{},"scripts":[r#"
+            const controller=new AbortController(), why={};
+            fetch('/resource',{signal:controller.signal}).then(
+                ()=>document.title="fulfilled",e=>document.title=e===why?"aborted":"wrong reason");
+        "#]});
+        let mut page = Realm::new(&input).unwrap();
+        page.execute(&input).unwrap();
+        let result = page.snapshot().unwrap();
+        assert_eq!(result["fetches"][0]["url"], "https://example.test/resource");
+        let id = &result["fetches"][0]["id"];
+        page.execute(&json!({"scripts":["controller.abort(why)"]}))
+            .unwrap();
+        let result = page.snapshot().unwrap();
+        assert_eq!(result["title"], "aborted");
+        assert_eq!(result["activeFetches"], json!([]));
+        page.execute(&json!({"fetchResult":{"id":id,"url":"https://example.test/resource","redirected":false,"status":200,"statusText":"OK","headers":[],"body":""}})).unwrap();
+        assert_eq!(page.snapshot().unwrap()["title"], "aborted");
+    }
+
+    #[test]
     fn no_host_process_or_filesystem_functions() {
         let result=evaluate(json!({"selectors":{}, "nodes":[],
-            "scripts":["document.title = [typeof require, typeof process, typeof fetch].join(',')"]})).unwrap();
-        assert_eq!(result["title"], "undefined,undefined,undefined");
+            "scripts":["document.title = [typeof require, typeof process, typeof fetch].join(',');fetch('file:///etc/hosts').catch(e=>document.title+=','+e.name)"]})).unwrap();
+        assert_eq!(result["title"], "undefined,undefined,function,TypeError");
     }
 }

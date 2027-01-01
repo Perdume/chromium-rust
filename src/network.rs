@@ -1,4 +1,7 @@
+mod fetch;
 use blitz_traits::net::{DataUriNetProvider, NetHandler, NetProvider, Request};
+pub use fetch::Fetch;
+use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -32,7 +35,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.30 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.31 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }
@@ -157,6 +160,10 @@ impl Client {
                     let (request, handler, tracker) = match job {
                         Err(_) => break,
                         Ok(Job::Render(req, handler, tracker)) => (req, handler, tracker),
+                        Ok(Job::Fetch(input, sender, owner)) => {
+                            let _ = sender.send(input.load(&agent, &owner));
+                            continue;
+                        }
                         Ok(Job::Script(url, kind, sender, tracker)) => {
                             let _ = sender.send(agent.read_script(&url, kind));
                             tracker.complete();
@@ -211,14 +218,30 @@ pub enum ScriptKind {
     },
 }
 enum Job {
+    Fetch(Box<Fetch>, mpsc::Sender<Option<Value>>, std::sync::Weak<()>),
     Render(Request, Box<dyn NetHandler>, Arc<Tracker>),
     Script(Url, ScriptKind, mpsc::Sender<Option<String>>, Arc<Tracker>),
 }
+// Dropping a document or aborting the fetch invalidates queued jobs and
+// prevents another redirect hop once an in-flight socket operation returns.
+pub struct FetchHandle {
+    pub rx: mpsc::Receiver<Option<Value>>,
+    _owner: Arc<()>,
+}
+
 pub struct Resources {
     tx: mpsc::SyncSender<Job>,
     pub tracker: Arc<Tracker>,
 }
 impl Resources {
+    pub fn window_fetch(&self, input: Fetch) -> FetchHandle {
+        let (tx, rx) = mpsc::channel();
+        let owner = Arc::new(());
+        let _ = self
+            .tx
+            .try_send(Job::Fetch(Box::new(input), tx, Arc::downgrade(&owner)));
+        FetchHandle { rx, _owner: owner }
+    }
     pub fn script(&self, url: Url, kind: ScriptKind) -> mpsc::Receiver<Option<String>> {
         let (tx, rx) = mpsc::channel();
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);

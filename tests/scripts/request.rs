@@ -42,27 +42,6 @@ fn request_chromium_baselines() {
 }
 
 #[test]
-fn request_network_gaps() {
-    for (path, missing) in [
-        ("fetch/api/headers/headers-no-cors.any.js", 1),
-        ("fetch/api/request/request-init-priority.any.js", 4),
-    ] {
-        let result = fixture(path, "");
-        assert_eq!(result["status"], 0);
-        assert_eq!(result["count"], 8);
-        let failures = result["failures"].as_array().unwrap();
-        assert_eq!(failures.len(), missing, "{result}");
-        for failure in failures {
-            assert_eq!(failure[1], "fetch is not defined");
-            assert!(
-                failure[0] == "Loading data…"
-                    || failure[0].as_str().unwrap().starts_with("fetch()")
-            );
-        }
-    }
-}
-
-#[test]
 fn request_construction() {
     let source = r#"
     test(()=>{
@@ -147,7 +126,7 @@ fn request_construction() {
 
 #[test]
 fn rejected_no_cors_values() {
-    // Exercise the upstream input file directly while fetch() is unavailable.
+    // Exercise the upstream input file directly independently of HTTP.
     let data = include_str!(
         "../../script/tests/upstream/fetch/api/cors/resources/not-cors-safelisted.json"
     );

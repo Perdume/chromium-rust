@@ -55,7 +55,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "blink-media"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "cssparser",
 ]
@@ -238,14 +238,14 @@ dependencies = [
 
 [[package]]
 name = "chromium-number"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "num-bigint",
 ]
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "base64",
  "blink-media",
@@ -255,6 +255,7 @@ dependencies = [
  "boa_interner",
  "boa_parser",
  "chromium-number",
+ "data-url",
  "encoding_rs",
  "getrandom",
  "html5ever",
@@ -337,6 +338,12 @@ dependencies = [
  "once_cell",
  "parking_lot_core",
 ]
+
+[[package]]
+name = "data-url"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deranged"

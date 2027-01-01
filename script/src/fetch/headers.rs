@@ -119,6 +119,11 @@ impl Headers {
     pub(super) fn snapshot(&self) -> Vec<(String, String)> {
         self.fields.clone()
     }
+    pub(super) fn received(fields: Vec<(String, String)>) -> JsResult<Self> {
+        let mut result = Self::fill(Guard::Response, fields)?;
+        result.guard = Guard::Immutable;
+        Ok(result)
+    }
     pub(super) fn immutable(location: Option<String>) -> Self {
         let mut h = Self {
             guard: Guard::Immutable,

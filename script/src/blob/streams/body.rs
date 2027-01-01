@@ -38,6 +38,10 @@ fn shared_view(obj: &JsObject, cx: &mut Context) -> JsResult<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+pub(crate) fn from_bytes(bytes: Vec<u8>, cx: &mut Context) -> JsResult<JsValue> {
+    from_blob(Data::owned(bytes, String::new()), false, cx)
+}
+
 pub(crate) fn extract(value: &JsValue, cx: &mut Context) -> JsResult<(JsValue, String)> {
     if value.is_null_or_undefined() {
         return Ok((JsValue::null(), String::new()));

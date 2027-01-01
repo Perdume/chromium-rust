@@ -1,6 +1,7 @@
 mod headers;
 mod policy;
 mod request;
+pub(crate) use request::loader::{active, needs_dispatch, outgoing, receive};
 mod response;
 use boa_engine::{JsObject, js_string};
 
@@ -30,7 +31,8 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
         .unwrap();
     cx.insert_data(JsonMethods { parse, stringify });
     cx.register_global_class::<response::Response>()?;
-    cx.register_global_class::<request::Request>()
+    cx.register_global_class::<request::Request>()?;
+    request::loader::install(cx)
 }
 
 // Keep the realm's original JSON operations even if scripts replace globalThis.JSON.

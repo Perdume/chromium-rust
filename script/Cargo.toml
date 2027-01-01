@@ -1,10 +1,11 @@
 [package]
 name="chromium-rust-js"
-version = "0.30.0"
+version = "0.31.0"
 edition="2024"
 
 [dependencies]
 url="2"
+data-url = "0.3.2"
 percent-encoding = "2"
 encoding_rs = "0.8"
 base64 = "0.23"

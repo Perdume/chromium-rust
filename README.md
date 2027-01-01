@@ -1,4 +1,4 @@
-# Chromium Rust 0.30.0
+# Chromium Rust 0.31.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -58,7 +58,19 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.29.0에서는 [색으로 읽는 응답](examples/response.html) 예제에서처럼 `Response.json()`으로 만든 응답을 복제해 JSON과 바이트로 각각 읽을 수 있습니다. `Response` 생성자에 문자열, 바이트 버퍼나 뷰, Blob, File, URLSearchParams, FormData, ReadableStream을 전달할 수 있습니다. 응답의 본문을 읽거나 취소하면 `bodyUsed`가 바뀝니다.
 
-0.30.0에서는 `Request`로 요청을 만들고 `clone()`으로 본문을 두 번 읽을 수 있습니다. 요청을 복제하면 헤더는 따로 수정할 수 있고 원래 요청의 취소 신호는 복제본에도 전달됩니다. `new Request(기존요청)`이 성공하면 기존 요청의 본문은 사용한 상태로 바뀝니다. `no-cors` 모드에서는 허용된 메서드와 헤더만 사용할 수 있습니다. 현재 스크립트에서 `fetch()`를 통해 네트워크로 요청을 전송하는 기능은 미구현입니다.
+0.30.0에서는 `Request`로 요청을 만들고 `clone()`으로 본문을 두 번 읽을 수 있습니다. 요청을 복제하면 헤더는 따로 수정할 수 있고 원래 요청의 취소 신호는 복제본에도 전달됩니다. `new Request(기존요청)`이 성공하면 기존 요청의 본문은 사용한 상태로 바뀝니다. `no-cors` 모드에서는 허용된 메서드와 헤더만 사용할 수 있습니다.
+
+0.31.0에서는 `fetch()`로 같은 출처의 HTTP(S) 주소와 `data:` URL을 읽을 수 있습니다. 예를 들어 로컬 파일에서도 다음 스크립트를 실행하면 문서 제목이 `42`로 바뀝니다.
+
+```html
+<script>
+  fetch("data:application/json,%7B%22answer%22%3A42%7D")
+    .then(response => response.json())
+    .then(data => { document.title = String(data.answer) })
+</script>
+```
+
+HTTP 요청은 문서당 64회까지 허용하고 같은 출처의 리디렉션을 6회까지 따라갑니다. 요청 본문이 없는 GET, HEAD, POST, OPTIONS를 지원합니다. 응답 본문은 최대 4,000,000바이트를 모두 받은 뒤 스트림으로 제공합니다. `AbortSignal`로 대기 중인 요청을 취소하면 이후 결과를 버립니다. 이미 시작한 소켓 작업은 끝날 때까지 계속될 수 있습니다. 쿠키 전송과 저장, 교차 출처 요청, 본문 업로드, HTTP 캐시 및 점진적 수신은 지원하지 않습니다. 임의의 사이트를 탐색하기에는 보안 기능이 부족합니다.
 
 ## 실행 패키지
 
@@ -148,7 +160,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 파서가 트리 변경을 전송할 때 새 속성, 텍스트 등에 4 MB 예산을 적용합니다. 동기화하는 요소는 분리된 요소까지 문서당 누적 16,384개, 트리 깊이는 512단계로 제한합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 태그·클래스·ID, 일부 속성 선택자와 하위 요소를 찾는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 다른 출처의 스크립트, import map, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 태그·클래스·ID, 일부 속성 선택자와 하위 요소를 찾는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 다른 출처의 스크립트, 외부 import map, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API 전체, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 
 `Event`, `CustomEvent`, `EventTarget`과 `dispatchEvent`를 지원합니다. 문서에 연결된 요소는 창, 문서와 상위 요소를 거쳐 이벤트를 전달합니다. `capture`, `once`, `passive`, `signal`을 처리하며 `AbortController.abort()`로 등록한 리스너를 취소할 수 있습니다. 사용자 클릭에서 `preventDefault()`를 호출하거나 인라인 `onclick`에서 `false`를 반환하면 링크 이동과 폼 제출을 취소합니다. 클릭은 기본 Event로 전달하므로 마우스 좌표나 포인터 속성은 제공하지 않습니다. 이벤트를 전달하는 도중 대상이 이동하면 현재 이벤트는 이전 경로를 끝까지 따라가고 다음 이벤트부터 새 경로를 사용합니다.
 
@@ -158,7 +170,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
 
-`document.currentScript`와 `document.scripts`를 지원합니다. 문서에 추가한 인라인 일반 스크립트는 동기적으로 실행하며, `innerHTML`로 추가한 스크립트는 실행하지 않습니다. 모듈 스크립트는 기본적으로 HTML 파싱 뒤에 실행합니다. 정적 import와 재수출, 동적 `import()`, `import.meta.url`, `import.meta.resolve()`와 JSON 가져오기의 `with { type: "json" }`을 지원합니다. 외부 모듈은 문서와 같은 HTTP(S) 출처로 제한하며 문서당 최대 32번 요청합니다. 응답은 파일당 최대 1 MB이며 MIME 유형을 확인하고 UTF-8로 디코딩합니다. 스크립트 실행 프로세스에 파일이나 네트워크 접근 API를 제공하지 않습니다.
+`document.currentScript`와 `document.scripts`를 지원합니다. 문서에 추가한 인라인 일반 스크립트는 동기적으로 실행하며, `innerHTML`로 추가한 스크립트는 실행하지 않습니다. 모듈 스크립트는 기본적으로 HTML 파싱 뒤에 실행합니다. 정적 import와 재수출, 동적 `import()`, `import.meta.url`, `import.meta.resolve()`와 JSON 가져오기의 `with { type: "json" }`을 지원합니다. 외부 모듈은 문서와 같은 HTTP(S) 출처로 제한하며 문서당 최대 32번 요청합니다. 응답은 파일당 최대 1 MB이며 MIME 유형을 확인하고 UTF-8로 디코딩합니다. 파일 접근과 소켓 연결은 스크립트 실행 프로세스에서 허용하지 않습니다. HTTP(S) 요청은 브라우저 프로세스가 문서 출처를 검사한 뒤 처리합니다.
 
 정적 및 동적 모듈 가져오기와 `import.meta.resolve()`에 같은 규칙을 사용합니다. `imports`에서 개별 이름과 경로 접두사를 매핑하고 `scopes`에서 참조하는 스크립트 URL에 따라 규칙을 지정할 수 있습니다. `URL` 생성자와 `URL.parse()`, `URL.canParse()`, 주소 구성 요소의 조회와 변경을 지원합니다. `URLSearchParams`는 중복 키, 값으로 한정한 검색과 삭제, 정렬, 반복 중 변경, 폼 인코딩을 지원합니다. `FormData`에 문자열과 `Blob`, `File`을 넣고 읽을 수 있습니다. HTML 폼에서 값을 가져오거나 서버에 파일을 올리는 기능은 아직 없습니다.
 

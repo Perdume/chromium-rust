@@ -29,6 +29,7 @@ pub struct Worker {
     previous: Value,
     pending: Option<std::sync::mpsc::Receiver<Option<String>>>,
     refresh: bool,
+    loads: Vec<(u64, Option<crate::network::FetchHandle>)>,
 }
 
 impl Drop for Worker {
@@ -125,6 +126,32 @@ pub fn resume_module(page: &mut Page) -> bool {
     true
 }
 
+pub fn fetching(page: &Page) -> bool {
+    page.worker.as_ref().is_some_and(|w| !w.loads.is_empty())
+}
+pub fn resume_fetch(page: &mut Page) -> Result<bool> {
+    use std::sync::mpsc::TryRecvError;
+    let Some(worker) = page.worker.as_mut() else {
+        return Ok(false);
+    };
+    let ready = worker.loads.iter().enumerate().find_map(|(i, (id, rx))| {
+        let result = match rx.as_ref().map(|r| r.rx.try_recv()) {
+            Some(Err(TryRecvError::Empty)) => return None,
+            Some(Ok(Some(v))) => v,
+            _ => Value::Null,
+        };
+        Some((i, *id, result))
+    });
+    let Some((i, id, mut result)) = ready else {
+        return Ok(false);
+    };
+    worker.loads.remove(i);
+    result["id"] = json!(id);
+    let mut worker = page.worker.take().unwrap();
+    worker.run(page, json!({"fetchResult":result}))?;
+    page.worker = Some(worker);
+    Ok(true)
+}
 pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
     let Some(mut worker) = page.worker.take() else {
         return Ok(false);
@@ -333,6 +360,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
+        input["networkEnabled"] = json!(true);
         input["documentUrl"] = json!(page.doc.base_url().as_str());
         input["virtualTime"] = json!(page.scripts == Mode::Virtual);
         input["scripts"] = Value::Array(scripts);
@@ -350,6 +378,7 @@ impl Worker {
                 previous,
                 pending: None,
                 refresh: false,
+                loads: Vec::new(),
             },
             input,
         ))
@@ -425,6 +454,20 @@ impl Worker {
             }
             request = json!({"moduleResult":null});
         };
+        // Fetch can overlap other script turns. Drop abandoned responses on
+        // abort or navigation without interrupting this document's event loop.
+        let active = data["activeFetches"]
+            .as_array()
+            .ok_or("missing fetch state")?;
+        self.loads
+            .retain(|(id, _)| active.iter().any(|v| v.as_u64() == Some(*id)));
+        for item in data["fetches"].as_array().ok_or("missing fetch list")? {
+            let id = item["id"].as_u64().ok_or("missing fetch id")?;
+            if self.loads.len() >= 32 {
+                return Err("fetch limit exceeded".into());
+            }
+            self.loads.push((id, page.queue.window_fetch(item)));
+        }
         let received = Instant::now();
         self.wake_at = data["nextWakeUs"]
             .as_u64()

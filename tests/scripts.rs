@@ -158,6 +158,8 @@ mod file_api;
 mod frames;
 #[path = "scripts/modules.rs"]
 mod modules;
+#[path = "scripts/network_fetch.rs"]
+mod network_fetch;
 #[path = "scripts/paint.rs"]
 mod paint;
 #[path = "scripts/parser.rs"]

@@ -1,0 +1,175 @@
+// Blink GlobalFetch and FetchManager. Only the host owns HTTP sockets.
+// Abort and completion race to remove a single entry in this realm.
+use super::*;
+use crate::fetch::response::Received;
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use boa_engine::builtins::promise::ResolvingFunctions;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+struct Pending {
+    functions: ResolvingFunctions,
+    signal: JsObject,
+    hook: JsObject,
+}
+
+#[derive(Default)]
+struct Registry {
+    network: bool,
+    serial: u64,
+    pending: HashMap<u64, Pending>,
+    outgoing: Vec<Value>,
+}
+
+fn registry(cx: &mut Context) -> &mut Registry {
+    cx.host_defined_mut().get_mut::<Registry>().unwrap()
+}
+
+pub(crate) fn install(cx: &mut Context) -> JsResult<()> {
+    cx.insert_data(Registry::default());
+    cx.register_global_builtin_callable(js_string!("fetch"), 1, NativeFunction::from_fn_ptr(fetch))
+}
+
+fn failed() -> boa_engine::JsError {
+    JsNativeError::typ().with_message("Failed to fetch").into()
+}
+
+fn fetch(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let result =
+        Request::data_constructor(&JsValue::undefined(), args, cx).and_then(|req| start(req, cx));
+    match result {
+        Ok(p) => Ok(p.into()),
+        Err(err) => Ok(JsPromise::reject(err, cx)?.into()),
+    }
+}
+
+fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
+    let state = registry(cx);
+    if state.pending.len() >= 32 {
+        return Err(failed());
+    }
+    state.serial += 1;
+    let id = state.serial;
+    let (promise, functions) = JsPromise::new_pending(cx);
+    let hook: JsObject = FunctionObjectBuilder::new(
+        cx.realm(),
+        NativeFunction::from_copy_closure(move |_, args, cx| {
+            let state = registry(cx);
+            if let Some(p) = state.pending.remove(&id) {
+                state.outgoing.retain(|r| r["id"] != id);
+                p.functions.reject.call(&JsValue::undefined(), args, cx)?;
+            }
+            Ok(JsValue::undefined())
+        }),
+    )
+    .build()
+    .into();
+    if let Some(reason) = abort::add_algorithm(&req.signal, hook.clone()) {
+        functions
+            .reject
+            .call(&JsValue::undefined(), &[reason], cx)?;
+        return Ok(promise);
+    }
+    registry(cx).pending.insert(
+        id,
+        Pending {
+            functions,
+            signal: req.signal.clone(),
+            hook,
+        },
+    );
+    let settings = req.settings.clone();
+    let url = settings.url.split('#').next().unwrap().to_owned();
+    let integrity = settings.integrity.to_std_string_lossy();
+    if url.starts_with("data:") && integrity.is_empty() && url.len() <= 5_000_000 {
+        crate::timers::queue_task(cx, move |cx| {
+            if registry(cx).pending.contains_key(&id) {
+                let result = data_response(&url, settings.method == "HEAD").ok_or_else(failed);
+                complete(id, result, cx)?;
+            }
+            Ok(JsValue::undefined())
+        });
+    } else if registry(cx).network
+        && (url.starts_with("https://") || url.starts_with("http://"))
+        && req.body.is_null()
+        && settings.cache != "only-if-cached"
+        && url.len() <= 65536
+    {
+        let fields = req.headers.downcast_ref::<Headers>().unwrap().snapshot();
+        let frame = json!({"id":id,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity});
+        if frame.to_string().len() <= 131072 {
+            registry(cx).outgoing.push(frame);
+        } else {
+            complete(id, Err(failed()), cx)?
+        }
+    } else {
+        complete(id, Err(failed()), cx)?;
+    }
+    Ok(promise)
+}
+
+fn data_response(url: &str, head: bool) -> Option<Received> {
+    let data = data_url::DataUrl::process(url).ok()?;
+    let mime = data.mime_type().to_string();
+    let (bytes, _) = data.decode_to_vec().ok()?;
+    Some(Received {
+        url: url.to_owned(),
+        redirected: false,
+        status: 200,
+        text: "OK".into(),
+        fields: vec![("content-type".into(), mime)],
+        bytes: (!head).then_some(bytes),
+    })
+}
+
+fn complete(id: u64, result: JsResult<Received>, cx: &mut Context) -> JsResult<()> {
+    let Some(p) = registry(cx).pending.remove(&id) else {
+        return Ok(());
+    };
+    abort::remove_algorithm(&p.signal, &p.hook);
+    let (func, value) = match result.and_then(|r| r.build(cx)) {
+        Ok(value) => (p.functions.resolve, value),
+        Err(e) => (p.functions.reject, e.into_opaque(cx)?),
+    };
+    func.call(&JsValue::undefined(), &[value], cx)?;
+    Ok(())
+}
+
+pub(crate) fn outgoing(cx: &mut Context) -> Vec<Value> {
+    std::mem::take(&mut registry(cx).outgoing)
+}
+
+fn decode(frame: &Value) -> Option<Received> {
+    Some(Received {
+        url: frame["url"].as_str()?.to_owned(),
+        redirected: frame["redirected"].as_bool()?,
+        status: u16::try_from(frame["status"].as_u64()?).ok()?,
+        text: frame["statusText"].as_str()?.into(),
+        fields: serde_json::from_value(frame["headers"].clone()).ok()?,
+        bytes: match frame["body"].as_str() {
+            Some(raw) => Some(BASE64_STANDARD.decode(raw).ok()?),
+            None => None,
+        },
+    })
+}
+pub(crate) fn receive(data: &Value, cx: &mut Context) -> JsResult<()> {
+    if let Some(enabled) = data["networkEnabled"].as_bool() {
+        registry(cx).network = enabled;
+    }
+    let frame = &data["fetchResult"];
+    if let Some(id) = frame["id"].as_u64()
+        && registry(cx).pending.contains_key(&id)
+    {
+        complete(id, decode(frame).ok_or_else(failed), cx)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn active(cx: &mut Context) -> Vec<u64> {
+    registry(cx).pending.keys().copied().collect()
+}
+
+pub(crate) fn needs_dispatch(cx: &Context) -> bool {
+    cx.get_data::<Registry>()
+        .is_some_and(|r| !r.outgoing.is_empty())
+}

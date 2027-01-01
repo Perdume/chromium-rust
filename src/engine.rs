@@ -164,6 +164,16 @@ impl Page {
                 return changed;
             }
         }
+        if crate::script::fetching(self) {
+            changed |= crate::script::resume_fetch(self).unwrap_or_else(|e| {
+                self.disable_scripts();
+                eprintln!("JavaScript: {e}");
+                false
+            });
+            if self.module_pending() {
+                return changed;
+            }
+        }
         loop {
             let had_title = self.doc.find_title_node().is_some();
             let mut order = std::collections::HashMap::new();

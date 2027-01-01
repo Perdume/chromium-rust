@@ -98,6 +98,7 @@ pub struct Queue {
     resources: Option<Arc<Resources>>,
     remaining: u8,
     modules_left: u8,
+    fetches_left: u8,
     script_urls: std::collections::HashMap<NodeId, Url>,
     inline_lines: std::collections::HashMap<NodeId, u64>,
 }
@@ -110,8 +111,14 @@ impl Queue {
             resources: Some(resources),
             remaining: 16,
             modules_left: 32,
+            fetches_left: 64,
             ..Self::default()
         }
+    }
+    pub fn window_fetch(&mut self, request: &Value) -> Option<crate::network::FetchHandle> {
+        self.fetches_left = self.fetches_left.checked_sub(1)?;
+        let input = crate::network::Fetch::parse(self.origin.as_ref()?, request)?;
+        Some(self.resources.as_ref()?.window_fetch(input))
     }
     // Check every worker request against the original page, never an
     // origin supplied by JS, a <base> element or a previous response.

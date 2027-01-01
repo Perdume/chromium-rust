@@ -117,39 +117,6 @@ fn response_chromium_baselines() {
 }
 
 #[test]
-fn response_network_gaps() {
-    // These files cover both constructed responses and actual network loads.
-    // Require every local subtest to pass, and track the missing fetch calls.
-    for (name, count, missing) in [
-        ("cancel-stream", 7, 4),
-        ("clone", 21, 2),
-        ("stream-disturbed-1", 12, 4),
-        ("stream-disturbed-2", 12, 4),
-        ("stream-disturbed-3", 12, 4),
-        ("stream-disturbed-4", 12, 4),
-        ("stream-disturbed-5", 12, 4),
-    ] {
-        let result = fixture(&format!("fetch/api/response/response-{name}.any.js"), "");
-        assert_eq!(result["status"], 0, "{name}");
-        assert_eq!(result["count"], count, "{name}");
-        let failures = result["failures"].as_array().unwrap();
-        assert_eq!(failures.len(), missing, "{result}");
-        for f in failures {
-            assert!(
-                f[1].as_str().unwrap().contains("fetch is not defined"),
-                "{f}"
-            );
-            if name.starts_with("stream-") {
-                assert!(
-                    f[0].as_str().unwrap().ends_with("(body source: fetch)"),
-                    "{f}"
-                )
-            }
-        }
-    }
-}
-
-#[test]
 fn response_data_boundaries() {
     let source = r#"
     promise_test(async()=>{
