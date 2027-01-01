@@ -5,6 +5,7 @@ use boa_engine::object::builtins::JsArray;
 type Tee = Gc<GcRefCell<Pair>>;
 #[derive(Trace, Finalize)]
 struct Pair {
+    clone_second: bool,
     source: Shared,
     branches: [Shared; 2],
     reasons: [Option<JsValue>; 2],
@@ -106,7 +107,21 @@ fn dispatch(pair: &Tee, value: JsValue, end: bool, cx: &mut Context) -> JsResult
         return settle(pair, cx);
     }
     let bytes = branches[0].borrow().bytes;
-    let other = if bytes && branches[1].borrow().open() {
+    let clone_second = pair.borrow().clone_second;
+    let other = if clone_second && !bytes && branches[1].borrow().open() {
+        match crate::events::messaging::copy_chunk(&value, cx) {
+            Ok(copy) => copy,
+            Err(e) => {
+                let reason = e.into_opaque(cx)?;
+                for branch in branches {
+                    fail(&branch, reason.clone(), cx)?;
+                }
+                let source = pair.borrow().source.clone();
+                let _ = cancel(&source, &reason, cx);
+                return settle(pair, cx);
+            }
+        }
+    } else if bytes && branches[1].borrow().open() {
         let src = View::parse(&value, cx)?;
         let guard = src.buf.data().ok_or_else(bad)?;
         JsUint8Array::from_array_buffer(
@@ -153,6 +168,13 @@ fn algorithm(pair: &Tee, i: usize, is_cancel: bool, cx: &Context) -> JsObject {
     .into()
 }
 pub(super) fn split(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    Ok(JsArray::from_iter(branches(this, false, cx)?, cx).into())
+}
+pub(super) fn branches(
+    this: &JsValue,
+    clone_second: bool,
+    cx: &mut Context,
+) -> JsResult<[JsValue; 2]> {
     let source = stream(this)?;
     let _reader = Reader::<false>::create(this, cx)?;
     let bytes = source.borrow().bytes;
@@ -162,6 +184,7 @@ pub(super) fn split(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult
         Gc::new(GcRefCell::new(State::default())),
     ];
     let pair = Gc::new(GcRefCell::new(Pair {
+        clone_second,
         source: source.clone(),
         branches: branches.clone(),
         reasons: [None, None],
@@ -169,7 +192,7 @@ pub(super) fn split(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult
         cancelled,
         settle,
     }));
-    let mut streams = Vec::new();
+    let mut streams = [undefined(), undefined()];
     for (i, branch) in branches.into_iter().enumerate() {
         {
             let mut st = branch.borrow_mut();
@@ -180,7 +203,7 @@ pub(super) fn split(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult
             st.cancel = Some(algorithm(&pair, i, true, cx));
         }
         watch(&branch, JsPromise::resolve(undefined(), cx)?, true, cx)?;
-        streams.push(JsValue::from(Stream::from_data(Stream(branch), cx)?));
+        streams[i] = Stream::from_data(Stream(branch), cx)?.into();
     }
     let closed = source
         .borrow()
@@ -191,5 +214,5 @@ pub(super) fn split(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult
         .closed
         .clone();
     closed.then(None, Some(error_handler(&pair, cx)), cx)?;
-    Ok(JsArray::from_iter(streams, cx).into())
+    Ok(streams)
 }

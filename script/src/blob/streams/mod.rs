@@ -1,5 +1,6 @@
 // Blink core/streams/readable_stream.cc and readable_stream_default_controller.cc.
 // Never keep a state borrow while calling author code or resolving a promise.
+pub(crate) mod body;
 mod bytes;
 mod codec;
 mod deferred;
@@ -115,6 +116,7 @@ struct Input {
 }
 #[derive(Trace, Finalize, Default)]
 struct State {
+    disturbed: bool,
     closed: bool,
     closing: bool,
     error: Option<JsValue>,
@@ -503,6 +505,7 @@ fn close(s: &Shared, cancelled: bool, cx: &mut Context) -> JsResult<()> {
     bytes::complete(pending, cancelled, cx)
 }
 fn cancel(s: &Shared, reason: &JsValue, cx: &mut Context) -> JsResult<JsPromise> {
+    s.borrow_mut().disturbed = true;
     let (func, this) = {
         let st = s.borrow();
         if let Some(e) = &st.error {

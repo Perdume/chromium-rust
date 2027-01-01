@@ -82,6 +82,7 @@ fn start(source: &JsValue, dest: Sink, opts: Options, cx: &mut Context) -> JsRes
     }
     let reader = Reader::<false>::create(source, cx)?;
     let writer = writable::acquire(&dest, cx)?;
+    input.borrow_mut().disturbed = true;
     let result = Deferred::new(cx);
     let promise = result.promise.clone();
     let signal = opts.signal.clone();
@@ -317,6 +318,16 @@ fn finalize(p: &Pipe, error: Option<JsValue>, cx: &mut Context) -> JsResult<()> 
     Reader::<false>::release(&reader, cx)?;
     result.settle(reason.as_ref(), cx)
 }
+pub(super) fn through(source: &JsValue, target: &JsValue, cx: &mut Context) -> JsResult<()> {
+    start(
+        source,
+        writable::sink(target)?,
+        Options::parse(&undefined(), cx)?,
+        cx,
+    )?;
+    Ok(())
+}
+
 pub(super) fn install(class: &mut ClassBuilder<'_>) {
     class.method(
         js_string!("pipeTo"),

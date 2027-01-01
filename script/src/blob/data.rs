@@ -76,6 +76,13 @@ impl Part {
 }
 
 impl Data {
+    pub(super) fn owned(bytes: Vec<u8>, kind: String) -> Self {
+        Self {
+            range: 0..bytes.len(),
+            bytes: Rc::new(bytes),
+            kind,
+        }
+    }
     pub(super) fn new(parts: Vec<Part>, kind: String, native: bool) -> JsResult<Self> {
         let mut out = Vec::new();
         for part in parts {

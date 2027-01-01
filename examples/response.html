@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>색으로 읽는 응답</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f6f0;color:#262926;font:16px sans-serif}
+main{margin:auto;max-width:920px;padding:4vw 6vw}
+header,nav,footer,section{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid #d1d2c9;padding-bottom:14px;font:14px monospace;color:#54584e}
+header b{letter-spacing:2px;color:#273629}
+h1{font-size:34px;margin:20px 0 8px;letter-spacing:-1px}
+p{margin:0;color:#535952;line-height:1.6}
+nav{margin:20px 0 14px;justify-content:flex-start;flex-wrap:wrap;gap:10px}
+button{display:flex;align-items:center;gap:9px;padding:10px 15px;background:#fffefa;color:#33392e;border:1px solid #d5d6cd;border-radius:22px;font:bold 15px sans-serif}
+button i{width:15px;height:15px;border-radius:12px}
+button.on{color:white;background:#242a24;border-color:#242a24}
+article{background:#fffefa;border-radius:16px;border:1px solid #d5d6cd;padding:18px}
+section{align-items:stretch;flex-wrap:wrap;gap:22px}
+#swatch{flex:1;min-width:185px;border-radius:10px;padding:20px;color:white;background:#245c50}
+small{font:14px monospace;letter-spacing:1px}
+h2{font-size:28px;margin:42px 0 4px}
+code{font:16px monospace}
+aside{flex:2;min-width:220px;padding:4px}
+aside small{color:#63675d}
+aside div{padding:8px 0 16px;font:15px monospace;line-height:1.5;overflow-wrap:anywhere}
+#bytes{padding-bottom:0}
+footer{margin-top:16px;border-top:1px solid #e3e3db;padding:14px 4px 0;flex-wrap:wrap;color:#535952;font:14px monospace}
+#state{color:#23634f;font-weight:bold}
+</style>
+<main>
+<header><b>COLOR POST</b><span>CHROMIUM RUST 0.29</span></header>
+<h1>색으로 읽는 응답</h1>
+<p>색을 고르면 응답을 복제해 원본은 JSON으로, 복제본은 바이트로 읽습니다.</p>
+<nav>
+<button id="forest"><i style="background:#28715f"></i>솔숲</button>
+<button id="sea"><i style="background:#3764bf"></i>바다</button>
+<button id="sun"><i style="background:#ac4832"></i>노을</button>
+</nav>
+<article>
+<section>
+<div id="swatch"><small id="number">01 / 03</small><h2 id="name"></h2><code id="hex"></code></div>
+<aside>
+<small>01 / JSON</small><div id="json"></div>
+<small>02 / UTF-8</small><div id="bytes"></div>
+</aside>
+</section>
+<footer><span id="type"></span><span id="state"></span></footer>
+</article>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const colors = [["forest","솔숲","#28715F"],["sea","바다","#3764BF"],["sun","노을","#AC4832"]];
+let sequence = 0;
+async function show(index) {
+    const request = ++sequence;
+    const [id,name,hex] = colors[index];
+    const response = Response.json({name,hex});
+    const copy = response.clone();
+    const color = await response.json();
+    const bytes = await copy.bytes();
+    if (request !== sequence) return;
+    colors.forEach(([key]) => el(key).className = key === id ? "on" : "");
+    el("swatch").style.backgroundColor = color.hex;
+    el("number").textContent = "0" + (index+1) + " / 03";
+    el("name").textContent = color.name;
+    el("hex").textContent = color.hex;
+    el("json").textContent = JSON.stringify(color);
+    el("bytes").textContent = Array.from(bytes,b=>b.toString(16).toUpperCase().padStart(2,"0")).join(" ");
+    el("type").textContent = response.status + " / " + response.headers.get("Content-Type");
+    el("state").textContent = bytes.length + " 바이트 · " + (response.bodyUsed && copy.bodyUsed ? "두 본문 읽기 완료" : "읽는 중");
+}
+colors.forEach(([key],i) => el(key).addEventListener("click",()=>show(i)));
+show(0);
+</script>
+</html>

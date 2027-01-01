@@ -1,4 +1,4 @@
-# Chromium Rust 0.28.0
+# Chromium Rust 0.29.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -54,7 +54,9 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.27.0에서는 `structuredClone()`과 `MessagePort.postMessage()`로 `Map`, `Set`, 정규식과 오류 객체도 복사할 수 있습니다. 같은 객체를 여러 번 참조하거나 자기 자신을 가리키는 구조도 보존합니다. 가변 버퍼와 뷰를 함께 복사하면 길이를 자동으로 추적하던 뷰는 복사본의 크기가 바뀌어도 그 길이를 따라갑니다.
 
-0.28.0에서는 스크립트에서 `Headers`로 HTTP 헤더를 만들고 읽거나 수정할 수 있습니다. 이름의 대소문자를 구분하지 않고, 중복 헤더를 합칩니다. `Set-Cookie`는 순회할 때와 `getSetCookie()`로 읽을 때 개별 값이 유지됩니다. 현재 문서의 스크립트에서 `Request`, `Response`와 `fetch()`는 사용할 수 없습니다.
+0.28.0에서는 스크립트에서 `Headers`로 HTTP 헤더를 만들고 읽거나 수정할 수 있습니다. 이름의 대소문자를 구분하지 않고, 중복 헤더를 합칩니다. `Set-Cookie`는 순회할 때와 `getSetCookie()`로 읽을 때 개별 값이 유지됩니다.
+
+0.29.0에서는 [색으로 읽는 응답](examples/response.html) 예제에서처럼 `Response.json()`으로 만든 응답을 복제해 JSON과 바이트로 각각 읽을 수 있습니다. `Response` 생성자에 문자열, 바이트 버퍼나 뷰, Blob, File, URLSearchParams, FormData, ReadableStream을 전달할 수 있습니다. 응답의 본문을 읽거나 취소하면 `bodyUsed`가 바뀝니다. 스크립트에서 네트워크 요청을 보내는 `fetch()`와 `Request`는 아직 지원하지 않습니다.
 
 ## 실행 패키지
 
@@ -77,6 +79,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 ```sh
 ./chromium-rust
 ./chromium-rust --temporary
+./chromium-rust --file examples/response.html
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/events.html

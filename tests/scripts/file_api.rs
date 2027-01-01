@@ -8,6 +8,10 @@ const ROOT: &str = "script/tests/upstream";
 // The Window has an HTML body and a virtual clock for queued file tasks.
 // WPT subset-tests.js reads location.search to choose its declared variant.
 pub(super) fn run(sources: Vec<String>) -> Value {
+    run_at(sources, "about:blank")
+}
+
+fn run_at(sources: Vec<String>, url: &str) -> Value {
     let mut scripts = vec![json!(HARNESS), json!(REPORT)];
     scripts.extend(sources.into_iter().map(Value::String));
     scripts.extend([
@@ -16,7 +20,7 @@ pub(super) fn run(sources: Vec<String>) -> Value {
         json!({"phase":"complete"}),
     ]);
     let result = run_window(
-        json!({"testGc":true,"virtualTime":true,"nodes":[{"tagName":"html","children":[1,2]},{"tagName":"head"},{"tagName":"body"}],"parents":[null,0,0],"selectors":{},"scripts":scripts,"pumpMs":5000}),
+        json!({"documentUrl":url,"testGc":true,"virtualTime":true,"nodes":[{"tagName":"html","children":[1,2]},{"tagName":"head"},{"tagName":"body"}],"parents":[null,0,0],"selectors":{},"scripts":scripts,"pumpMs":5000}),
     );
     serde_json::from_str(&result).unwrap_or_else(|_| panic!("Missing completion report: {result}"))
 }
@@ -47,7 +51,11 @@ pub(super) fn fixture(path: &str, query: &str) -> Value {
         scripts.push(fs::read_to_string(path).unwrap());
     }
     scripts.push(source);
-    run(scripts)
+    if path.starts_with("fetch/") {
+        run_at(scripts, &format!("https://example.test/{path}"))
+    } else {
+        run(scripts)
+    }
 }
 
 pub(super) fn passing(cases: &[(&str, usize)], expected: usize) {

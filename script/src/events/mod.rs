@@ -5,7 +5,7 @@ mod bindings;
 pub mod dom;
 mod event;
 mod exception;
-mod messaging;
+pub(crate) mod messaging;
 mod payload;
 mod reader;
 use bindings::handler;

@@ -2,7 +2,7 @@
 mod data;
 mod decoder;
 mod encoder;
-mod streams;
+pub(crate) mod streams;
 use boa_engine::{
     Context, JsArgs, JsData, JsNativeError, JsResult, JsString, JsSymbol, JsValue, NativeFunction,
     builtins::promise::ResolvingFunctions,
@@ -355,4 +355,25 @@ pub(crate) fn typed_constructor(kind: TypedArrayKind, cx: &Context) -> JsObject 
         BigUint64 => c.typed_biguint64_array(),
     }
     .constructor()
+}
+
+pub(crate) fn file_parts(obj: &JsObject) -> (String, Data) {
+    let f = obj.downcast_ref::<File>().expect("FormData stores Files");
+    (f.name.clone(), f.data.clone())
+}
+
+pub(crate) fn file_from_bytes(
+    name: String,
+    kind: String,
+    bytes: Vec<u8>,
+    cx: &mut Context,
+) -> JsResult<JsObject> {
+    File::from_data(
+        File {
+            name,
+            data: Data::owned(bytes, normalize_type(kind)),
+            modified: cx.clock().system_time_millis(),
+        },
+        cx,
+    )
 }

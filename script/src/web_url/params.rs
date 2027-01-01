@@ -1,3 +1,5 @@
+mod body;
+pub(crate) use body::{decode_form, encode_body};
 // Blink URLSearchParams and HTML FormData. Both
 // interfaces have a live ordered pair iterator but distinct receiver brands.
 use super::{form::Pairs, *};

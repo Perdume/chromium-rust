@@ -177,6 +177,10 @@ fn post(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue>
     Ok(JsValue::undefined())
 }
 
+pub(crate) fn copy_chunk(value: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    Ok(clone::serialize(value, vec![], None, cx)?.value.clone())
+}
+
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<Channel>()?;
     cx.register_global_class::<Port>()?;

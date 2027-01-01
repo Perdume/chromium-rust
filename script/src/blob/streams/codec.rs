@@ -138,6 +138,17 @@ impl<const ENCODE: bool> Class for CodecStream<ENCODE> {
     }
 }
 
+pub(super) fn utf8_decoder(cx: &mut Context) -> JsResult<transform::Transform> {
+    let state = Gc::new(GcRefCell::new(Codec::Decode(Box::new(
+        TextDecoder::data_constructor(&undefined(), &[], cx)?,
+    ))));
+    transform::native(
+        algorithm::<false>(&state, false),
+        algorithm::<false>(&state, true),
+        cx,
+    )
+}
+
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<CodecStream<true>>()?;
     cx.register_global_class::<CodecStream<false>>()

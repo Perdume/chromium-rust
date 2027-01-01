@@ -126,6 +126,7 @@ pub(super) fn read_from(
     } else {
         None
     };
+    s.borrow_mut().disturbed = true;
     if let Some(error) = error {
         return Err(JsError::from_opaque(error));
     }

@@ -53,3 +53,10 @@ growing. A failed transfer restores the input allocation.
 
 Run `cargo test --locked --test scripts clone::` for the Window WPT fixture
 and the local graph and reentrancy tests.
+
+## Response body snapshots
+
+`JsSharedArrayBuffer::copy_fixed_range` in
+`src/object/builtins/jssharedarraybuffer.rs` checks the internal backing
+length mode and copies the selected view with Boa's atomic byte loads.
+It exposes no mutable slice to the worker.

@@ -12,6 +12,7 @@ use url::{Url, quirks};
 mod form;
 mod init;
 mod params;
+pub(crate) use params::{decode_form, encode_body};
 
 #[derive(Trace, Finalize, JsData)]
 struct WebUrl {

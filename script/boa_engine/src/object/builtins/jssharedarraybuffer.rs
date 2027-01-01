@@ -112,6 +112,17 @@ impl JsSharedArrayBuffer {
         src.to_vec()
     }
 
+    /// Copies a view for bindings that accept shared, fixed-length backing.
+    /// Growable buffers and out-of-bounds ranges are rejected.
+    pub fn copy_fixed_range(&self, range: std::ops::Range<usize>) -> Option<Vec<u8>> {
+        let obj = self.borrow();
+        if !obj.data().is_fixed_len() {
+            return None;
+        }
+        let src = obj.data().bytes(Ordering::SeqCst).get(range)?;
+        Some(SliceRef::AtomicSlice(src).to_vec())
+    }
+
     /// Gets the raw buffer of this `JsSharedArrayBuffer`.
     #[inline]
     #[must_use]

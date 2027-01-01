@@ -34,14 +34,66 @@ fn normalize(value: &str) -> JsResult<&str> {
     Ok(value)
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Guard {
+    #[default]
+    None,
+    Response,
+    Immutable,
+}
+
 // Keep the sorted Fetch iteration view up to date. A Set-Cookie field
 // occupies its own slot even when get() combines all its values.
-#[derive(Default, JsData, Trace, Finalize)]
+#[derive(Clone, Default, JsData, Trace, Finalize)]
 pub(super) struct Headers {
+    #[unsafe_ignore_trace]
+    guard: Guard,
     fields: Vec<(String, String)>,
 }
 
 impl Headers {
+    fn permits(&self, name: &str) -> JsResult<bool> {
+        match self.guard {
+            Guard::Immutable => Err(JsNativeError::typ()
+                .with_message("Headers are immutable")
+                .into()),
+            Guard::Response => Ok(!matches!(name, "set-cookie" | "set-cookie2")),
+            Guard::None => Ok(true),
+        }
+    }
+    pub(super) fn response(fields: Vec<(String, String)>, mime: &str) -> JsResult<Self> {
+        let mut h = Self {
+            guard: Guard::Response,
+            fields: vec![],
+        };
+        for (key, value) in fields {
+            let name = field_name(key)?;
+            let value = normalize(&value)?;
+            if h.permits(&name)? {
+                h.append(name, value);
+            }
+        }
+        if !mime.is_empty() && h.range("content-type").is_empty() {
+            h.append("content-type".into(), mime);
+        }
+        Ok(h)
+    }
+    pub(super) fn immutable(location: Option<String>) -> Self {
+        let mut h = Self {
+            guard: Guard::Immutable,
+            fields: vec![],
+        };
+        if let Some(url) = location {
+            h.append("location".into(), &url);
+        }
+        h
+    }
+    pub(super) fn content_type(&self) -> String {
+        self.fields[self.range("content-type")]
+            .first()
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    }
     fn range(&self, name: &str) -> Range<usize> {
         let lo = self.fields.partition_point(|(key, _)| key.as_str() < name);
         let hi = self.fields.partition_point(|(key, _)| key.as_str() <= name);
@@ -88,6 +140,9 @@ impl Headers {
         let name = field_name(name)?;
         let value = normalize(&value)?;
         let mut list = obj.downcast_mut::<Self>().unwrap();
+        if (write || action == "delete") && !list.permits(&name)? {
+            return Ok(JsValue::undefined());
+        }
         let range = list.range(&name);
         match action {
             "has" => return Ok((!range.is_empty()).into()),
