@@ -391,6 +391,9 @@ impl Worker {
         input["networkEnabled"] = json!(true);
         input["cssQueries"] = json!(true);
         input["layoutFonts"] = json!(true);
+        // drain_ready may already have moved the load event into this batch.
+        input["awaitWindowLoad"] =
+            json!(page.queue.load_pending() || scripts.iter().any(|s| s["phase"] == "complete"));
         input["documentUrl"] = json!(page.doc.base_url().as_str());
         input["virtualTime"] = json!(page.scripts == Mode::Virtual);
         input["scripts"] = Value::Array(scripts);
@@ -471,6 +474,8 @@ impl Worker {
     // paint other tabs and the Rust network pool owns the actual request.
     fn exchange(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
         let mut rejected = 0;
+        let mut layout_changed = false;
+        let mut layout_queries = 0;
         let mut data = loop {
             let stdin = self.child.stdin.as_mut().unwrap();
             stdin.write_all(&serde_json::to_vec(&request)?)?;
@@ -488,7 +493,20 @@ impl Worker {
                 return Err("script execution stopped".into());
             }
 
-            let data: Value = serde_json::from_str(&line)?;
+            let mut data: Value = serde_json::from_str(&line)?;
+            if data["fontLayout"] == true {
+                layout_queries += 1;
+                if layout_queries > 128 {
+                    return Err("font layout query limit exceeded".into());
+                }
+                // The worker is waiting for a reply. Apply the same checked
+                // font and DOM updates as a full turn, without running JS.
+                layout_changed |= page.fonts.apply(&mut data, &mut self.reader)?;
+                layout_changed |= self.apply_nodes(page, data["nodes"].take())?;
+                page.resolve();
+                request = page.fonts.usage(&page.doc).unwrap_or_else(|| json!([]));
+                continue;
+            }
             if let Some(query) = data.get("cssSupports") {
                 request = json!(crate::blink::supports::query(query));
                 continue;
@@ -534,8 +552,8 @@ impl Worker {
         self.wake_at = data["nextWakeUs"]
             .as_u64()
             .and_then(|us| received.checked_add(Duration::from_micros(us)));
-        let mut changed = tree::apply(page, &mut self.ids, &self.previous, &data["nodes"])?;
-        changed |= fonts_changed;
+        let mut changed = self.apply_nodes(page, data["nodes"].take())?;
+        changed |= fonts_changed || layout_changed;
         self.global_click = data["globalClick"] == true;
         self.click_allowed = data["clickAllowed"] == true;
         self.clicks = data["clicks"]
@@ -549,8 +567,13 @@ impl Worker {
             changed |= new_title != page.title;
             page.title = new_title;
         }
+        Ok(changed)
+    }
+
+    fn apply_nodes(&mut self, page: &mut Page, nodes: Value) -> Result<bool> {
+        let mut changed = tree::apply(page, &mut self.ids, &self.previous, &nodes)?;
         for (i, id) in self.ids.iter().copied().enumerate() {
-            let result = &data["nodes"][i];
+            let result = &nodes[i];
             if result.is_null() || page.doc.get_node(id).is_none() {
                 continue;
             }
@@ -575,7 +598,7 @@ impl Worker {
                 }
             }
         }
-        self.previous = data["nodes"].take();
+        self.previous = nodes;
         Ok(changed)
     }
 }

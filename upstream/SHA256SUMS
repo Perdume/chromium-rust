@@ -1566,6 +1566,7 @@ f0cbee8a056b81acd328b4c231af9e44ecb49ae4e361069dbf3a8688d03e78ef  third_party/bl
 71a39597c918468c2b3f728fb4fd4651f45e452f3bf5b161753b022d22a2ff5b  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fill.maxWidth.zero.html
 526ffacff9ea242226cd30e8fc32af81207076ccdf7a9275b7b0f4798b98b6ac  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fill.unaffected.html
 102b3d21212312fdf600701a817b0b0dae3949b7e521bb53739b536cf93aa1be  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fontface.html
+e03739d5cddeef339a6bd133b5d4269b807620a7d958ca4300411fbd5aa9a84e  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fontface.notinpage-expected.txt
 565ceacd283e531fa0ad725be5bfc433ef269ff223a2c1d94c77749841c18a4d  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fontface.notinpage.html
 3049659dd089c914a9569397159e6d9f63772e54e31270be49d93032a8f97f63  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fontface.repeat.html
 a12a7be7c398bd933aed271106f8f76a8783a761ae55792a507fbd9c3afb8967  third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.space.basic.html

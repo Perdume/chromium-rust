@@ -2,16 +2,103 @@
 // through the same FontFaceSet selection and fetch code used by Canvas.
 use super::*;
 use serde_json::{Value, json};
+use std::{
+    cell::RefCell,
+    io::{self, Write},
+};
+
+#[derive(Clone)]
+pub(crate) struct Host {
+    pub nodes: Rc<RefCell<Vec<JsObject>>>,
+    pub fonts: Rc<RefCell<Layout>>,
+}
+
+// FontFaceSetDocument::ready and FireDoneEventIfPossible both force a
+// style/layout update. Send only DOM state and new fonts, never dequeue
+// outstanding fetches, transfer Canvas frames, or pump the JS event loop.
+pub(super) fn flush(cx: &mut Context) -> JsResult<()> {
+    let Some(host) = cx.get_data::<Host>().cloned() else {
+        return Ok(());
+    };
+    let (Ok(mut slots), Ok(mut layout)) =
+        (host.nodes.try_borrow_mut(), host.fonts.try_borrow_mut())
+    else {
+        // A snapshot or parser update is already in progress.
+        return Ok(());
+    };
+    let set = set::refresh(cx)?;
+    if set.downcast_ref::<Set>().unwrap().items.is_empty()
+        && layout.faces.is_empty()
+        && layout.candidates.is_empty()
+    {
+        return Ok(());
+    }
+    let doc = registry(cx).doc.clone();
+    let nodes = super::super::bridge::snapshot(&doc, &mut slots, cx, true)?;
+    let mut output = json!({"fontLayout":true,"nodes":nodes});
+    let files = layout.snapshot(&mut output, cx)?;
+    let frame = serde_json::to_vec(&output).map_err(|_| invalid("Invalid font layout frame"))?;
+    if frame.len() > 8_000_000 {
+        return Err(invalid("Font layout frame too large"));
+    }
+    if layout.last_query.as_ref() == Some(&frame) {
+        return Ok(());
+    }
+    {
+        let mut out = io::stdout().lock();
+        write_frame(&mut out, &frame, &files).map_err(|_| invalid("Font layout write failed"))?;
+    }
+    let mut line = String::new();
+    io::stdin()
+        .read_line(&mut line)
+        .map_err(|_| invalid("Font layout read failed"))?;
+    let usage: Vec<Value> =
+        serde_json::from_str(&line).map_err(|_| invalid("Invalid font layout reply"))?;
+    layout.last_query = Some(frame);
+    drop(slots);
+    drop(layout);
+    load_used(&set, &usage, cx)
+}
+
+pub(crate) fn write_frame(
+    out: &mut impl Write,
+    frame: &[u8],
+    files: &[Rc<File>],
+) -> io::Result<()> {
+    out.write_all(frame)?;
+    out.write_all(b"\n")?;
+    for file in files {
+        out.write_all(&file.bytes)?;
+    }
+    out.flush()
+}
+
+fn load_used(set: &JsObject, usage: &[Value], cx: &mut Context) -> JsResult<()> {
+    for item in usage {
+        let query = Request {
+            names: vec![item[0].as_str().unwrap_or_default().into()],
+            width: item[1].as_i64().unwrap_or(400) as i16,
+            slope: item[2].as_i64().unwrap_or(0) as i16,
+            weight: item[3].as_i64().unwrap_or(1600) as i16,
+        };
+        for face in matches(set, &query, item[4].as_str().unwrap_or_default()) {
+            start(&face, cx)?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub(crate) struct Layout {
     enabled: bool,
+    last_query: Option<Vec<u8>>,
     faces: Vec<Value>,
     candidates: Vec<Value>,
 }
 
 impl Layout {
     pub(crate) fn request(&mut self, input: &Value, cx: &mut Context) -> JsResult<()> {
+        self.last_query = None;
         self.enabled |= input["layoutFonts"] == true;
         if self.enabled
             && let Some(sheets) = input.get("fontSheets")
@@ -22,17 +109,7 @@ impl Layout {
             && let Some(usage) = input["fontUsage"].as_array()
         {
             let set = set::refresh(cx)?;
-            for item in usage {
-                let query = Request {
-                    names: vec![item[0].as_str().unwrap_or_default().into()],
-                    width: item[1].as_i64().unwrap_or(400) as i16,
-                    slope: item[2].as_i64().unwrap_or(0) as i16,
-                    weight: item[3].as_i64().unwrap_or(1600) as i16,
-                };
-                for face in matches(&set, &query, item[4].as_str().unwrap_or_default()) {
-                    start(&face, cx)?;
-                }
-            }
+            load_used(&set, usage, cx)?;
         }
         Ok(())
     }

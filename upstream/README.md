@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,825개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,826개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -116,7 +116,7 @@
 | Blink core/css/properties/css_parsing_utils.cc의 IsSupportedKeywordTech 및 IsSupportedKeywordFormat, parser/at_rule_descriptor_parser.cc의 IsSupportedFontFormat과 ConsumeFontFaceSrcURI | font-support/src/lib.rs, src/blink/supports.rs, script/src/events/dom/fonts/css.rs, vendor/stylo | 글꼴 조건을 공유하고 `format()` 다음의 `tech()` 목록과 잘못된 후보 건너뛰기를 처리. Rust에서 사용할 수 있는 형식과 기술만 허용 |
 | Blink AtRuleDescriptorParser의 ConsumeFontFaceSrc, CSSFontFaceSrcValue::IsSupportedFormat | script/src/events/dom/fonts/css.rs | format() 힌트, 잘못된 후보 건너뛰기, 형식 힌트 없는 .eot 제외 |
 | Blink FontFace, CSSFontFace, BinaryDataFontFaceSource, RemoteFontFaceSource | script/src/events/dom/fonts/{mod,css}.rs, script/src/fetch/request/loader.rs | 글꼴 설명자, 바이너리 복사, 여러 URL 순차 시도, 로딩 상태와 실패 원인 |
-| Blink FontFaceSet, FontFaceSetDocument, FontFaceSetLoadEvent | script/src/events/dom/fonts/set.rs, script/src/events/payload.rs | CSS 규칙과 스크립트가 등록한 글꼴, 집합 순회, 로딩 주기별 ready와 이벤트 |
+| Blink FontFaceSet, FontFaceSetDocument, FontFaceSetLoadEvent | script/src/events/dom/fonts/{set,layout}.rs, script/src/events/{dom/bridge,payload}.rs, src/script.rs | CSS 규칙과 스크립트가 등록한 글꼴, 집합 순회, 레이아웃 갱신 전후의 ready 판정과 이벤트 |
 | Blink FontSelectionValue, FontSelectionAlgorithm, FontFace::GetFontSelectionCapabilities, FontFaceCache::FontSelectionQueryResult::GetOrCreate | script/src/events/dom/fonts/{selection,mod,css,layout}.rs, script/src/events/dom/canvas/text/style.rs, src/script/fonts.rs | 너비, 기울기, 굵기의 범위와 우선순위, 문자별 후보 선택과 문서의 계산된 스타일 전달 |
 | Blink CSSSegmentedFontFace, OpenTypeBaselineMetrics | script/src/events/dom/fonts/mod.rs, script/src/events/dom/canvas/text/layout.rs | 문자 범위, 가로쓰기 BASE 테이블, 글꼴별 크기와 높이 조정 |
 | Blink BaseRenderingContext2D::font, DrawTextInternal, CanvasRenderingContext2DState | script/src/events/dom/canvas/text/{mod,style}.rs | 글꼴 문자열 해석 및 직렬화, 자간·어간, 정렬과 너비 제한, 상태 저장 및 복원 |
@@ -239,6 +239,7 @@ done
 ./upstream/compare-path.sh ../reference
 ./upstream/compare-text.sh ../reference
 ./upstream/compare-fonts.sh ../reference
+./upstream/compare-font-ready.sh ../reference
 ./upstream/compare-font-tech.sh ../reference
 ./upstream/compare-font-invalidation.sh ../reference
 ./upstream/compare-stylesheets.sh ../reference
@@ -369,8 +370,12 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - 글꼴별 범위의 두 끝값을 정렬한 뒤 0.25 단위로 비교합니다. 일치하는 서로 다른 범위가 동점일 때는 마지막으로 등록된 범위를 선택합니다. 원본 해시 맵의 순회 순서와 다를 수 있습니다. 같은 범위의 글꼴은 문자 범위로 구분합니다. 문서에는 단일 값으로 등록하므로 여러 파일을 불러온 후의 레이아웃과 가변 글꼴의 실제 축 적용은 원본과 다를 수 있습니다.
 - `tests/scripts/bitmap.rs`에서 실제 HTTP로 네 후보 중 너비 78%, 기울기 −8도, 굵기 425.5에 맞는 한 파일만 한 번 요청하는지 확인합니다. 별도 검사에서 `fontStretch`의 변경과 복원, 각도 단위 변환, 소수 굵기와 잘못된 값의 거부를 검사합니다. `tests/scripts/paint.rs`는 스크립트를 끄고 1배와 2배 배율에서 TrueType 글꼴의 줄바꿈을 확인합니다.
 - CSS Font Loading의 원본 HTML 17개 문서에서 64개 검사를 실행합니다. 테스트 서버가 `.sub.html`의 호스트 변수를 로컬 주소로 치환합니다. Canvas에서 실제 글꼴을 사용하는 원본 문서 78개도 검사합니다. 일반 Canvas와 OffscreenCanvas 각각 39개입니다. 원본 TTF 다섯 개와 OTF 한 개의 해시 및 라이선스는 `SHA256SUMS`, `NOTICES`에 기록했습니다.
+- 위 78개 중 77개는 WPT 기대값과 일치합니다. 나머지 `2d.text.draw.fontface.notinpage.html`은 문서에서 쓰지 않은 글꼴을 `document.fonts.ready` 뒤에 처음 그립니다. 그 시점에는 아직 글꼴을 받지 못해 (5, 5)의 빨간색 값이 255입니다. 원본 HTML을 그대로 실행하고 Chromium 156의 [공식 결과](https://github.com/chromium/chromium/blob/cabfd9f86d24cac5d80b14fe5922086df8517f4d/third_party/blink/web_tests/external/wpt/html/canvas/element/text/2d.text.draw.fontface.notinpage-expected.txt)와 실패 문구 전체를 비교합니다. 별도 대조 실험에서 `document.fonts.load('67px CanvasTest', 'AA')`를 기다리면 같은 네 좌표의 색상 검사를 모두 통과합니다. 두 경우 모두 글꼴 파일은 한 번만 요청합니다.
 - 별도 검사에서는 배열 뷰의 오프셋과 복사, 글꼴별 크기·높이 조정, 문자 범위, 로딩 중 등록 해제, 성공과 실패가 섞인 이벤트의 순서 및 읽기 전용 배열, 스타일 요소 수정, URI 기준 주소, HTTP 상태와 대체 URL을 확인합니다. 다른 출처로 가는 리디렉션은 두 번째 서버로 요청을 보내기 전에 차단합니다.
-- 스크립트가 등록한 글꼴과 문서에 연결된 `@font-face` 규칙을 Canvas와 문서 레이아웃에 연결합니다. 글꼴 집합이나 Canvas에서 조회할 때와 DOM 변경을 전달할 때 스타일을 갱신합니다. `check()`는 다운로드를 시작하지 않습니다. 작업 프로세스에는 전체 CSS 레이아웃 정보가 없어 `ready`를 읽으면 연결된 CSS 글꼴 전체를 기다립니다. 실제 문서에서 사용한 글꼴만 기다리는 동작 및 렌더링 완료 시점과의 일치는 남아 있습니다. `load()`와 그리기에서는 요청한 이름, 너비, 기울기, 굵기, 문자 범위를 확인합니다.
+- 스크립트가 등록한 글꼴과 문서에 연결된 `@font-face` 규칙을 Canvas와 문서 레이아웃에 연결합니다. 글꼴 집합이나 Canvas에서 조회할 때와 DOM 변경을 전달할 때 스타일을 갱신합니다. `check()`는 다운로드를 시작하지 않습니다. `load()`와 그리기에서는 요청한 이름, 너비, 기울기, 굵기, 문자 범위를 확인합니다.
+- Blink의 `FontFaceSetDocument::DidLayout`과 `ready`에 따라 초기 대기는 창의 load 이벤트가 끝난 뒤 해제합니다. 이미 이행한 Promise를 다시 읽을 때는 브라우저가 변경된 DOM과 스타일을 적용하고 텍스트에 해당하는 글꼴을 작업 프로세스에 알려 줍니다. `FireDoneEventIfPossible`도 완료 직전에 레이아웃을 갱신합니다. `FontFaceSet::FireDoneEvent`에서처럼 loadingdone과 loadingerror 처리기가 끝난 뒤 Promise를 이행합니다.
+- `compare-font-ready.sh`는 고정한 C++ 소스에서 `ShouldSignalReady`와 `FireDoneEventIfPossible`을 추출합니다. 문서 뷰가 있을 때 갱신 전후의 로딩 상태, Promise 대기 여부, 미완료 글꼴 유무와 갱신 후 loading 이벤트 대기 여부를 조합한 128가지 조건에서 레이아웃과 완료 처리 호출 여부를 비교합니다. 이 비교에서는 레이아웃을 모의합니다. 별도로 `tests/scripts/bitmap.rs`의 `webfont_ready_` 검사 4개가 실제 HTTP 요청, 문자 범위, 글자 폭, DOM 수정, 이벤트 처리 중 추가 요청과 Promise 순서를 확인합니다.
+- 동기 조회에서는 스크립트의 접근자 호출을 피하기 위해 style 객체에 직접 저장된 열거 가능한 문자열 값만 읽습니다. 한 번의 스크립트 실행 요청에서 레이아웃 조회는 최대 128회이며 각 JSON 메시지는 최대 8,000,000바이트입니다. 글꼴 사용량을 조사할 때 텍스트는 최대 65,536바이트, 글꼴 속성 조합은 최대 128개입니다. CSS 생성 콘텐츠, 실제 글리프별 대체 글꼴 선택, 모든 스타일 변경 경로와 화면 표시 시점의 일치는 검증하지 못했습니다.
 - 바이너리는 Skrifa와 HarfRust에서 읽을 수 있는지, 기본 메트릭·문자 매핑·윤곽 테이블이 있는지 확인합니다. Chromium의 개별 OpenType 테이블 검증, 교차 출처 스타일시트의 글꼴 전달, 컬렉션에서 URL 조각으로 글꼴 선택, `local()` 검색, CORS 글꼴, 가변 축 적용, Worker와의 동기화는 지원하지 않습니다. 다른 출처의 읽기 권한을 부여하지 않으며 HTTP(S) 글꼴 다운로드는 이미지와 같은 크기·연결 제한을 사용합니다.
 - `compare-text.sh`는 고정한 Blink의 `TextMetrics::GetFontBaseline`과 `Update`의 정렬 분기를 추출합니다. OpenType BASE 테이블의 별도 지정값이 없는 경우를 대상으로 여섯 기준선, 다섯 정렬, 두 방향을 조합한 60,000건의 x·y 오프셋을 비교합니다. 실제 글꼴 해석과 픽셀은 이 비교에서 다루지 않습니다.
 - `tests/scripts/bitmap.rs`에서 2D 텍스트 Window WPT 원본 86개를 HTTP로 실행합니다. HTML Canvas 44개와 OffscreenCanvas 42개입니다. 정렬, 글꼴 구문과 저장된 속성, 커닝, 간격, 방향별 측정, 최대 너비 및 경로 보존을 검사합니다. 자체 검사는 한글 실측 경계와 픽셀, 아랍어 연결과 오른쪽 정렬, 클리핑·그라디언트·윤곽선, 변환 중 재진입, 상태 초기화와 엽서의 색상 전환을 다룹니다.

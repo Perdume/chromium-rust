@@ -32,8 +32,11 @@ pub(in crate::events) struct Set {
     success: Vec<JsObject>,
     failed: Vec<JsObject>,
     queued: bool,
+    loading: bool,
+    loading_event: bool,
+    wait_for_load: bool,
 }
-pub(crate) fn install(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
+pub(crate) fn install(doc: &JsObject, cx: &mut Context, wait_for_load: bool) -> JsResult<()> {
     cx.register_global_class::<Face>()?;
     crate::pair_iterable::register::<Set>(cx)?;
     let class = cx.get_global_class::<Set>().unwrap();
@@ -56,6 +59,9 @@ pub(crate) fn install(doc: &JsObject, cx: &mut Context) -> JsResult<()> {
             success: vec![],
             failed: vec![],
             queued: false,
+            loading: false,
+            loading_event: false,
+            wait_for_load,
         },
         cx,
     )?;
@@ -212,6 +218,22 @@ fn fire(set: &JsObject, name: &str, faces: &[JsObject], cx: &mut Context) -> JsR
     dispatch(set, set, &event, true, cx)?;
     Ok(())
 }
+// A pending initial ready promise is independent of the loading status.
+// It can resolve after window.load without any loading events.
+fn ensure_pending(s: &mut Set, cx: &mut Context) {
+    if s.callbacks.is_none() {
+        let (p, callbacks) = JsPromise::new_pending(cx);
+        s.ready = p;
+        s.callbacks = Some(callbacks);
+    }
+}
+
+pub(crate) fn window_loaded(cx: &mut Context) {
+    let set = registry(cx).set.clone();
+    set.downcast_mut::<Set>().unwrap().wait_for_load = false;
+    done(&set, cx);
+}
+
 pub(super) fn observe(face: &JsObject, cx: &mut Context) -> JsResult<()> {
     let set = registry(cx).set.clone();
     let mut s = set.downcast_mut::<Set>().unwrap();
@@ -222,42 +244,69 @@ pub(super) fn observe(face: &JsObject, cx: &mut Context) -> JsResult<()> {
         return Ok(());
     }
     s.pending.push(face.clone());
-    if s.callbacks.is_none() {
-        let (p, callbacks) = JsPromise::new_pending(cx);
-        s.ready = p;
-        s.callbacks = Some(callbacks);
+    if !s.loading {
+        s.loading = true;
+        s.loading_event = true;
+        ensure_pending(&mut s, cx);
         drop(s);
         crate::timers::queue_task(cx, move |cx| {
+            set.downcast_mut::<Set>().unwrap().loading_event = false;
             fire(&set, "loading", &[], cx)?;
+            done(&set, cx);
             Ok(JsValue::undefined())
         });
     }
     Ok(())
 }
+impl Set {
+    fn should_signal_ready(&self) -> bool {
+        self.pending.is_empty() && (self.loading || self.callbacks.is_some())
+    }
+}
+fn ready_after_layout(
+    set: &JsObject,
+    cx: &mut Context,
+    update: impl FnOnce(&mut Context) -> JsResult<()>,
+) -> JsResult<bool> {
+    if !set.downcast_ref::<Set>().unwrap().should_signal_ready() {
+        return Ok(false);
+    }
+    update(cx)?;
+    let s = set.downcast_ref::<Set>().unwrap();
+    Ok(!s.loading_event && s.should_signal_ready())
+}
 fn done(set: &JsObject, cx: &mut Context) {
     let mut s = set.downcast_mut::<Set>().unwrap();
-    if !s.pending.is_empty() || s.callbacks.is_none() || s.queued {
+    if s.wait_for_load || !s.should_signal_ready() || s.queued {
         return;
     }
     s.queued = true;
     let set = set.clone();
     crate::timers::queue_task(cx, move |cx| {
-        let (ok, errors, callbacks) = {
+        // A style change since the task was queued may start another
+        // load. Recheck the pending list after updating layout.
+        let ready = ready_after_layout(&set, cx, layout::flush);
+        let (loading, ok, errors) = {
             let mut s = set.downcast_mut::<Set>().unwrap();
             s.queued = false;
-            if !s.pending.is_empty() {
+            if !ready? {
                 return Ok(JsValue::undefined());
             }
             (
+                std::mem::take(&mut s.loading),
                 std::mem::take(&mut s.success),
                 std::mem::take(&mut s.failed),
-                s.callbacks.take(),
             )
         };
-        fire(&set, "loadingdone", &ok, cx)?;
+        if loading {
+            fire(&set, "loadingdone", &ok, cx)?;
+        }
         if !errors.is_empty() {
             fire(&set, "loadingerror", &errors, cx)?;
         }
+        // Blink resolves the pending promise after both events. A load
+        // started inside either handler still sees the same promise.
+        let callbacks = set.downcast_mut::<Set>().unwrap().callbacks.take();
         if let Some(cb) = callbacks {
             cb.resolve
                 .call(&JsValue::undefined(), &[set.clone().into()], cx)?;
@@ -384,28 +433,20 @@ impl Class for Set {
                 NativeFunction::from_copy_closure(move |this, _, cx| {
                     let set = object(this)?;
                     refresh(cx)?;
-                    // Canvas and load() start only matching faces. The worker
-                    // has no layout tree, so ready waits for all inline faces.
-                    // has(), check(), iteration and size never start a load.
                     if k == "ready" {
-                        let linked = {
-                            let s = set.downcast_ref::<Set>().unwrap();
-                            s.items[..s.linked].to_vec()
-                        };
-                        for face in linked {
-                            start(&face, cx)?;
+                        let mut s = set.downcast_mut::<Set>().unwrap();
+                        if s.wait_for_load {
+                            ensure_pending(&mut s, cx);
+                        } else if s.callbacks.is_none() {
+                            drop(s);
+                            layout::flush(cx)?;
                         }
                     }
                     let s = set.downcast_ref::<Set>().unwrap();
                     Ok(match k {
                         "ready" => s.ready.clone().into(),
                         "size" => s.items.len().into(),
-                        _ => JsString::from(if s.callbacks.is_some() {
-                            "loading"
-                        } else {
-                            "loaded"
-                        })
-                        .into(),
+                        _ => JsString::from(if s.loading { "loading" } else { "loaded" }).into(),
                     })
                 }),
             )
@@ -434,5 +475,39 @@ impl Class for Set {
             );
         }
         Ok(())
+    }
+}
+
+#[test]
+#[ignore = "requires upstream/compare-font-ready.sh"]
+fn blink_ready() {
+    let mut realm = crate::Realm::new(&serde_json::json!({"nodes":[],"virtualTime":true})).unwrap();
+    let cx = &mut realm.cx;
+    let set = registry(cx).set.clone();
+    let configure = |bits: usize, cx: &mut Context| {
+        let mut s = set.downcast_mut::<Set>().unwrap();
+        s.loading = bits & 1 != 0;
+        s.callbacks = None;
+        if bits & 2 != 0 {
+            ensure_pending(&mut s, cx);
+        }
+        s.pending.clear();
+        if bits & 4 != 0 {
+            s.pending.push(registry(cx).doc.clone());
+        }
+        s.loading_event = bits & 8 != 0;
+    };
+    let vectors = std::fs::read(std::env::var_os("BLINK_FONT_READY_VECTORS").unwrap()).unwrap();
+    assert_eq!(vectors.len(), 128);
+    for (n, expected) in vectors.into_iter().enumerate() {
+        configure(n, cx);
+        let mut result = 0;
+        let fire = ready_after_layout(&set, cx, |cx| {
+            result |= 1;
+            configure(n >> 3, cx);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(result | (u8::from(fire) * 2), expected, "mask {n}");
     }
 }

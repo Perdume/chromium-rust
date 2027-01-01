@@ -9,14 +9,20 @@ use serde_json::{Value, json};
 use std::fs;
 
 const ROOT: &str = "script/tests/upstream";
+const UNUSED_FACE: &str = "/html/canvas/element/text/2d.text.draw.fontface.notinpage.html";
+
 fn upstream(path: &str, count: usize) {
+    canvas_document(path, count, false);
+}
+
+fn canvas_document(path: &str, count: usize, load_before_drawing: bool) {
     const BASE64_HTML: &str = concat!(
         "<!doctype html><title>base64</title>",
         r#"<script src="/resources/testharness.js"></script>"#,
         r#"<script src="/resources/testharnessreport.js"></script>"#,
         r#"<script src="base64.any.js"></script>"#
     );
-    let (title, requests) = serve_raw(path, |path, _, _, _| {
+    let (title, requests) = serve_raw(path, move |path, _, _, _| {
         // The pinned CSS references a missing checkerboard background.
         if path.ends_with("/images/background.png")
             || matches!(
@@ -55,6 +61,15 @@ fn upstream(path: &str, count: usize) {
             return ("200 OK".into(), "image/png".into(), body);
         }
         let (mime, body) = match path {
+            UNUSED_FACE if load_before_drawing => (
+                "text/html",
+                fs::read_to_string(format!("{ROOT}{path}"))
+                    .unwrap()
+                    .replace(
+                        "await document.fonts.ready;",
+                        "await document.fonts.load('67px CanvasTest', 'AA');",
+                    ),
+            ),
             "/resources/testharness.js" => ("text/javascript", HARNESS.to_owned()),
             "/resources/testharnessreport.js" => ("text/javascript", REPORT.to_owned()),
             "/html/canvas/resources/canvas-tests.css" => (
@@ -88,6 +103,27 @@ fn upstream(path: &str, count: usize) {
     });
     let result = serde_json::from_str::<Value>(&title)
         .unwrap_or_else(|_| panic!("{path} {title} {requests:?}"));
+    if path == UNUSED_FACE {
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|url| *url == "/fonts/CanvasTest.ttf")
+                .count(),
+            1
+        );
+        if !load_before_drawing {
+            // The original WPT draws before the previously unused face arrives.
+            // Require the pinned Chromium failure, including the exact pixel.
+            super::events::check_result_baseline(
+                &result,
+                count,
+                include_str!(
+                    "../../script/tests/upstream/html/canvas/element/text/2d.text.draw.fontface.notinpage-expected.txt"
+                ),
+            );
+            return;
+        }
+    }
     assert_eq!(
         result,
         json!({"status":0,"count":count,"failures":[]}),
@@ -1412,6 +1448,12 @@ fn whale_palette() {
     );
 }
 #[test]
+fn webfont_canvas_explicit_load_before_drawing() {
+    // A separate control run must pass every original pixel assertion.
+    canvas_document(UNUSED_FACE, 1, true);
+}
+
+#[test]
 fn text_element() {
     generated("text", "2d.text.", 83);
 }
@@ -1970,6 +2012,194 @@ fn webfont_axes_computed_style_request() {
     });
     assert_eq!(title, "unloaded,unloaded,unloaded,loaded", "{requests:?}");
     assert_eq!(requests, ["/index.html", "/selected"]);
+}
+
+#[test]
+fn webfont_ready_waits_for_load_and_only_used_faces() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+        <title>pending</title>
+        <link rel=stylesheet href="/style.css">
+        <script>
+        const set=document.fonts, log=[], ready=set.ready;
+        const initial=[ready===set.ready,set.status];
+        addEventListener("load",()=>log.push("load"));
+        set.onloadingdone=e=>log.push("done"+e.fontfaces.length);
+        ready.then(value=>{
+            const c=new OffscreenCanvas(128,64).getContext("2d");
+            c.font="32px Pick";
+            document.title=[...initial,...log,value===set,ready===set.ready,
+                set.status,c.measureText("AA").width,...Array.from(set,f=>f.status)].join(" ");
+        });
+        </script>
+        <body><div>AA</div><aside>BB</aside>"#
+                .to_vec(),
+        ),
+        "/style.css" => (
+            "200 OK".into(),
+            "text/css".into(),
+            br#"
+        @font-face{font-family:Pick;src:url(used.woff2);unicode-range:U+0041}
+        @font-face{font-family:Pick;src:url(ignored.woff2);unicode-range:U+0042}
+        @font-face{font-family:Other;src:url(other.ttf)}
+        body{font:32px Pick}aside{display:none}"#
+                .to_vec(),
+        ),
+        "/used.woff2" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(
+        title, "true loaded load done1 true true loaded 64 loaded unloaded unloaded",
+        "{requests:?}"
+    );
+    assert_eq!(requests, ["/index.html", "/style.css", "/used.woff2"]);
+}
+
+#[test]
+fn webfont_ready_after_dom_edits_starts_a_new_cycle() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+        <title>pending</title><style>
+        @font-face{font-family:Dynamic;src:url(active.ttf)}
+        @font-face{font-family:Unused;src:url(inactive.ttf)}
+        .show {font:20px Dynamic}</style>
+        <body><div id=box>AA</div><script>
+        const set=document.fonts, log=[];
+        set.onloading=()=>log.push("start");
+        set.onloadingdone=e=>log.push("done"+e.fontfaces.length);
+        addEventListener("load",()=>log.push("load"));
+        (async()=>{
+            const a=set.ready;
+            await a;
+            log.push(set.status,a===set.ready);
+            const el=document.createElement("span");
+            el.textContent="A";
+            el.className="show";
+            document.querySelector('#box').appendChild(el);
+            let reads=0;
+            Object.defineProperty(el.style,"color",{enumerable:true,configurable:true,
+                get(){reads++;return "red"}});
+            const b=set.ready;
+            log.push(b!==a,b===set.ready,set.status,reads);
+            delete el.style.color;
+            const v=await b;
+            log.push(v===set,el===document.querySelector(".show"),set.status);
+            el.remove();
+            log.push(b===set.ready);
+            document.title=log.join(" ");
+        })();
+        </script>"#
+                .to_vec(),
+        ),
+        "/active.ttf" => (
+            "200 OK".into(),
+            "font/ttf".into(),
+            include_bytes!("../../script/tests/upstream/fonts/Ahem.ttf").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(
+        title, "load loaded true true true loading 0 start done1 true true loaded true",
+        "{requests:?}"
+    );
+    assert_eq!(requests, ["/index.html", "/active.ttf"]);
+}
+
+#[test]
+fn webfont_ready_rechecks_layout_before_loadingdone() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+        <title>pending</title>
+        <style>@font-face{font-family:First;src:url(first.woff2)}
+        @font-face{font-family:Next;src:url(next.woff2)}
+        @font-face{font-family:Never;src:url(skip.woff2)}</style>
+        <body><div>AA</div><script>
+        const log=[],set=document.fonts;
+        set.onloading=()=>log.push("start");
+        set.onloadingdone=e=>log.push(e.fontfaces.map(f=>f.family).join("+"));
+        (async()=>{
+            await set.ready;
+            const [first]=set;
+            const pending=first.load();
+            const cycle=set.ready;
+            await pending;
+            document.querySelector("div").style.fontFamily="Next";
+            await cycle;
+            document.title=[...log,set.status,...Array.from(set,f=>f.status)].join(" ");
+        })();
+        </script>"#
+                .to_vec(),
+        ),
+        "/first.woff2" | "/next.woff2" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(
+        title, "start First+Next loaded loaded loaded unloaded",
+        "{requests:?}"
+    );
+    assert_eq!(requests, ["/index.html", "/first.woff2", "/next.woff2"]);
+}
+
+#[test]
+fn webfont_ready_load_from_done_handler() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+        <title>pending</title>
+        <style>@font-face{font-family:First;src:url(first.woff2)}
+        @font-face{font-family:Second;src:url(second.woff2)}</style>
+        <body><script>
+        const log=[],set=document.fonts,[first,second]=set;
+        let cycle;
+        set.onloading=()=>log.push("start");
+        set.onloadingdone=e=>{
+            log.push(e.fontfaces[0].family);
+            if(e.fontfaces[0]===first){
+                second.load();
+                log.push(set.ready===cycle,set.status);
+            } else document.title=log.join(" ");
+        };
+        (async()=>{
+            await set.ready;
+            first.load();
+            cycle=set.ready;
+            await cycle;
+            log.push("ready");
+        })();
+        </script>"#
+                .to_vec(),
+        ),
+        "/first.woff2" | "/second.woff2" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            include_bytes!("../../script/tests/woff2/Ahem-metrics.woff2").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(
+        title, "start First true loading ready start Second",
+        "{requests:?}"
+    );
+    assert_eq!(requests, ["/index.html", "/first.woff2", "/second.woff2"]);
 }
 
 #[test]

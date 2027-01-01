@@ -207,11 +207,40 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
     lists::window_names(doc, cx)
 }
 
+// A synchronous style update from a JS getter must not invoke script.
+// Read only plain own string properties, without getters or proxy traps.
+fn layout_style(node: &JsObject) -> Value {
+    use boa_engine::property::PropertyKey;
+    let mut values = serde_json::Map::new();
+    let style = node
+        .borrow()
+        .properties()
+        .get(&js_string!("style").into())
+        .and_then(|d| d.value()?.as_object());
+    if let Some(style) = style {
+        let object = style.borrow();
+        for key in object.shape().keys() {
+            if let PropertyKey::String(name) = &key
+                && let Some(d) = object.properties().get(&key)
+                && d.enumerable() == Some(true)
+                && let Some(value) = d.value().and_then(JsValue::as_string)
+            {
+                values.insert(
+                    name.to_std_string_lossy(),
+                    Value::String(value.to_std_string_lossy()),
+                );
+            }
+        }
+    }
+    Value::Object(values)
+}
+
 #[allow(clippy::mutable_key_type)]
 pub fn snapshot(
     doc: &JsObject,
     nodes: &mut Vec<JsObject>,
     cx: &mut Context,
+    layout_only: bool,
 ) -> JsResult<Vec<Value>> {
     // Read JS properties before traversal. A style getter can run arbitrary
     // script, including a mutation of an already visited sibling.
@@ -245,6 +274,10 @@ pub fn snapshot(
             break;
         }
         for item in &nodes[styles.len()..] {
+            if layout_only {
+                styles.push(layout_style(item));
+                continue;
+            }
             styles.push(
                 item.get(js_string!("style"), cx)?
                     .to_json(cx)?
@@ -271,7 +304,11 @@ pub fn snapshot(
             }));
         }
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
-        if (tag == "CANVAS" || tag == "IMG") && get(o, Node::html) && root(o) == *doc {
+        if !layout_only
+            && (tag == "CANVAS" || tag == "IMG")
+            && get(o, Node::html)
+            && root(o) == *doc
+        {
             let frame = if tag == "CANVAS" {
                 canvas::frame(o, &mut canvas_bytes)?
             } else {

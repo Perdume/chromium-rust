@@ -19,13 +19,14 @@ use boa_engine::{
     property::{Attribute, PropertyDescriptor},
 };
 use serde_json::{Value, json};
-use std::io;
+use std::{cell::RefCell, io, rc::Rc};
 
 // Keep lexical bindings, element identity and callbacks alive for this document only.
 struct Realm {
     cx: Context,
     doc: JsObject,
-    nodes: Vec<JsObject>,
+    nodes: Rc<RefCell<Vec<JsObject>>>,
+    fonts: Rc<RefCell<events::dom::fonts::Layout>>,
     inline: std::collections::HashMap<u64, modules::Inline>,
 }
 
@@ -110,7 +111,15 @@ impl Realm {
             .property(js_string!("title"), title, Attribute::all())
             .build();
         events::connect(data, &elements, &doc, &mut cx)?;
-        events::dom::fonts::install(&doc, &mut cx)?;
+        let nodes = Rc::new(RefCell::new(elements));
+        let fonts = Rc::new(RefCell::new(events::dom::fonts::Layout::default()));
+        events::dom::fonts::install(&doc, &mut cx, data["awaitWindowLoad"] == true)?;
+        if data["layoutFonts"] == true {
+            cx.insert_data(events::dom::fonts::Host {
+                nodes: nodes.clone(),
+                fonts: fonts.clone(),
+            });
+        }
         doc.define_property_or_throw(
             js_string!("readyState"),
             PropertyDescriptor::builder()
@@ -130,7 +139,8 @@ impl Realm {
         Ok(Self {
             cx,
             doc,
-            nodes: elements,
+            nodes,
+            fonts,
             inline: Default::default(),
         })
     }
@@ -149,7 +159,7 @@ impl Realm {
             }
         }
         if data["parse"].is_object() {
-            events::dom::resume(&data["parse"], &mut self.nodes, &self.doc, cx)?;
+            events::dom::resume(&data["parse"], &mut self.nodes.borrow_mut(), &self.doc, cx)?;
         }
         if let Some(visible) = data["visible"].as_bool()
             && timers::frames::set_visible(cx, visible)
@@ -200,11 +210,11 @@ impl Realm {
         }
         for pair in data["images"].as_array().into_iter().flatten() {
             if let Some(index) = pair[0].as_u64()
-                && let Some(node) = self.nodes.get(index as usize)
+                && let Some(node) = self.nodes.borrow().get(index as usize).cloned()
                 && let Some(src) = pair[1].as_str()
             {
                 events::dom::pictures::selected(
-                    node,
+                    &node,
                     src,
                     pair[2].as_str(),
                     pair[5] == true,
@@ -242,12 +252,16 @@ impl Realm {
                         if phase == "complete" {
                             modules::checkpoint(cx)?;
                             dispatch(&self.doc, &window, "load", cx)?;
+                            events::dom::fonts::window_loaded(cx);
                         }
                     }
                     _ => {}
                 }
             } else {
-                let script = item["at"].as_u64().and_then(|i| self.nodes.get(i as usize));
+                let script = item["at"]
+                    .as_u64()
+                    .and_then(|i| self.nodes.borrow().get(i as usize).cloned());
+                let script = script.as_ref();
                 let base = modules::base(&self.cx);
                 let line = item["line"].as_u64().unwrap_or(1) as u32;
                 let url = item["base"].as_str().unwrap_or(&base);
@@ -318,8 +332,9 @@ impl Realm {
         Ok(())
     }
     fn click(&mut self, i: usize) -> JsResult<bool> {
-        match self.nodes.get(i) {
-            Some(node) => events::click(node, true, &mut self.cx),
+        let target = self.nodes.borrow().get(i).cloned();
+        match target {
+            Some(node) => events::click(&node, true, &mut self.cx),
             None => Ok(true),
         }
     }
@@ -331,9 +346,9 @@ impl Realm {
             .get(js_string!("title"), cx)?
             .to_string(cx)?
             .to_std_string_escaped();
-        let nodes = events::dom::snapshot(&self.doc, &mut self.nodes, cx)?;
+        let nodes = events::dom::snapshot(&self.doc, &mut self.nodes.borrow_mut(), cx, false)?;
         let mut clicks = Vec::new();
-        for (idx, node) in self.nodes.iter().enumerate() {
+        for (idx, node) in self.nodes.borrow().iter().enumerate() {
             if events::listens(node, cx) {
                 clicks.push(idx);
             }
@@ -364,9 +379,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
     }
-    use io::Write;
     let mut realm: Option<Realm> = None;
-    let mut fonts = events::dom::fonts::Layout::default();
     loop {
         let mut line = String::new();
         if io::stdin().read_line(&mut line)? == 0 {
@@ -377,7 +390,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             realm = Some(Realm::new(&data).map_err(|e| e.to_string())?);
         }
         let page = realm.as_mut().unwrap();
-        fonts
+        page.fonts
+            .borrow_mut()
             .request(&data, &mut page.cx)
             .map_err(|e| e.to_string())?;
         page.execute(&data).map_err(|e| e.to_string())?;
@@ -389,7 +403,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timers::pump(&mut page.cx, budget.try_into()?).map_err(|e| e.to_string())?;
         }
         let mut output = page.snapshot().map_err(|e| e.to_string())?;
-        let files = fonts
+        let files = page
+            .fonts
+            .borrow_mut()
             .snapshot(&mut output, &mut page.cx)
             .map_err(|e| e.to_string())?;
         output["clickAllowed"] = json!(allowed);
@@ -397,13 +413,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if serialized.len() > 8_000_000 {
             return Err("output too large".into());
         }
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(&serialized)?;
-        stdout.write_all(b"\n")?;
-        for file in files {
-            stdout.write_all(&file.bytes)?;
-        }
-        stdout.flush()?;
+        events::dom::fonts::write_frame(&mut io::stdout().lock(), &serialized, &files)?;
     }
     Ok(())
 }

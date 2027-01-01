@@ -206,6 +206,10 @@ impl Queue {
     pub(crate) fn sheets(&self) -> Option<&crate::network::Sheets> {
         self.resources.as_ref()?.sheets.as_deref()
     }
+    pub(crate) fn load_pending(&self) -> bool {
+        self.loading
+    }
+
     pub fn can_advance(&self) -> bool {
         self.parser.is_some() && self.ordered.is_empty()
     }

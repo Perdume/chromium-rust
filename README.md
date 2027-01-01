@@ -1,4 +1,4 @@
-# Chromium Rust 0.61.0
+# Chromium Rust 0.62.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -177,6 +177,8 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 0.60.0부터 TTC와 WOFF2 컬렉션을 읽습니다. 예를 들어 `@font-face { font-family: Square; src: url("square.ttc") format(collection); }`을 쓰면 문서와 Canvas가 파일 안의 첫 번째 글꼴을 사용합니다. 다른 글꼴의 테이블 위치가 잘못된 경우에도 파일 전체를 거부하고 다음 URL을 시도합니다. `CSS.supports("font-format(collection)")`과 `@supports font-format(collection)`에서도 이 형식을 인식합니다.
 
 0.61.0은 문서에서 사용할 웹 글꼴을 요청할 때 같은 이름의 후보를 너비, 기울기 각도, 굵기 순으로 비교합니다. Canvas와 `document.fonts.load()`도 이 순서를 따릅니다. 예를 들어 `font-stretch: 70% 80%`인 글꼴은 `condensed`에 해당하는 75%를 포함합니다. `oblique -10deg -5deg`처럼 음수 각도 범위도 쓸 수 있습니다. 스크립트 실행이 허용된 문서에서는 스타일시트를 읽자마자 모든 TrueType 후보를 다운로드하는 동작을 제거했습니다.
+
+0.62.0에서는 페이지가 처음 열릴 때 `document.fonts.ready`가 창의 `load` 이벤트와 문서에서 쓰는 글꼴을 기다립니다. 예를 들어 숫자와 한글에 서로 다른 파일을 지정하고 숫자만 표시하면 숫자용 파일만 요청합니다. 이후 한글을 추가하고 `ready`를 다시 읽으면 변경된 레이아웃을 확인하고 새 글꼴이 준비될 때까지 기다립니다.
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 

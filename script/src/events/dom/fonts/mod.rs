@@ -3,7 +3,7 @@
 mod collection;
 mod css;
 mod layout;
-pub(crate) use layout::Layout;
+pub(crate) use layout::{Host, Layout, write_frame};
 mod selection;
 pub(super) use css::{STRETCH, angle, keyword_width};
 pub(super) use selection::{ITALIC, fixed};
@@ -15,8 +15,8 @@ use super::*;
 use boa_engine::{JsSymbol, builtins::promise::ResolvingFunctions, object::builtins::JsPromise};
 use css::Descriptors;
 pub(in crate::events) use set::Set;
-pub(crate) use set::install;
 use set::{completed, observe, registry};
+pub(crate) use set::{install, window_loaded};
 use std::rc::Rc;
 const MAX_BYTES: usize = 4_000_000;
 
