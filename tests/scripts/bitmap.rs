@@ -1749,3 +1749,79 @@ fn webfont_woff_source_order() {
     assert_eq!(title, "loaded 147.125", "{requests:?}");
     assert_eq!(requests, ["/index.html", "/broken.woff", "/pass.woff"]);
 }
+
+#[test]
+fn webfont_woff2_http_and_metrics() {
+    let page = r#"<!doctype html>
+<style>@font-face{font-family:Square;src:url(bad.woff2) format(woff2),url(metrics.woff2) format("woff2"),url(last.woff2)}</style>
+<title>pending</title><canvas width="96" height="48"></canvas>
+<script>
+(async()=>{
+    const [face]=await document.fonts.load("32px Square","AA");
+    const c=document.querySelector("canvas").getContext("2d");
+    c.font="32px Square";c.textBaseline="top";c.fillText("AA",0,0);
+    const m=c.measureText("AA");
+    document.title=[face.status,m.width,c.getImageData(8,10,1,1).data[3],c.getImageData(72,10,1,1).data[3]].join(" ");
+})();
+</script>"#;
+    let (title, requests) = serve_raw("/index.html", move |path, _, _, _| {
+        let mut font = fs::read("script/tests/woff2/Ahem-metrics.woff2").unwrap();
+        match path {
+            "/index.html" => {
+                return (
+                    "200 OK".into(),
+                    "text/html".into(),
+                    page.as_bytes().to_vec(),
+                );
+            }
+            "/bad.woff2" => font[20..24].fill(0),
+            "/metrics.woff2" => (),
+            _ => panic!("unexpected request {path}"),
+        }
+        ("200 OK".into(), "font/woff2".into(), font)
+    });
+    assert_eq!(title, "loaded 64 255 0", "{requests:?}");
+    assert_eq!(requests, ["/index.html", "/bad.woff2", "/metrics.woff2"]);
+}
+
+#[test]
+fn webfont_woff2_binary_equivalence() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let encode =
+        |path: &str| BASE64_STANDARD.encode(fs::read(format!("script/tests/{path}")).unwrap());
+    let source=r#"
+    const fontBytes=s=>Uint8Array.from(atob(s),ch=>ch.charCodeAt(0));
+    const compare=(raw,packed,sample)=>{
+        const ctx=new OffscreenCanvas(120,48).getContext("2d");
+        const render=(family,bytes)=>{
+            const face=new FontFace(family,bytes);
+            assert_equals(face.status,"loaded");
+            document.fonts.add(face);
+            ctx.clearRect(0,0,120,48);ctx.font="32px "+family;
+            ctx.fillText(sample,4,32);
+            const pixels=ctx.getImageData(0,0,120,48).data;
+            const width=ctx.measureText(sample).width;
+            document.fonts.delete(face);
+            assert_true(pixels.some(x=>x>0));
+            return [width,pixels.join(",")];
+        };
+        assert_array_equals(render("Original",fontBytes(raw)),render("Compressed",fontBytes(packed).buffer));
+    };
+    test(()=>compare("__TTF__","__GLYF__","AB"),"Transformed TrueType outlines");
+    test(()=>compare("__TTF__","__RAW__","AB"),"Untransformed TrueType tables");
+    test(()=>compare("__OTF__","__CFF__","Cafe"),"OpenType CFF outlines");
+    promise_test(async t=>{
+        const data=fontBytes("__GLYF__");
+        new DataView(data.buffer).setUint32(16,4000001);
+        const f=new FontFace("Oversize",data);
+        assert_equals(f.status,"error");
+        await promise_rejects_dom(t,"SyntaxError",f.load());
+    },"FontFace rejects a WOFF2 header exceeding the size limit");
+    "#.replace("__TTF__",&encode("upstream/fonts/CanvasTest.ttf"))
+    .replace("__GLYF__",&encode("woff2/CanvasTest.woff2"))
+    .replace("__RAW__",&encode("woff2/CanvasTest-raw.woff2"))
+    .replace("__OTF__",&encode("upstream/css/css-font-loading/resources/Rochester.otf"))
+    .replace("__CFF__",&encode("woff2/Rochester.woff2"));
+    let result = run(vec![source]);
+    assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
+}

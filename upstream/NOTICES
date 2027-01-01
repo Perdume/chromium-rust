@@ -1,6 +1,6 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.53.0.
+Rust translations and modifications for chromium-rust 0.54.0.
 The Blink portions originally licensed under GNU Library GPL v2 or later
 are redistributed under LGPL v2.1 or later. See LGPL-2.1.
 The modified boa_engine and boa_string crates use the MIT license in BOA-LICENSE-MIT.
@@ -9968,3 +9968,18 @@ third_party/blink/renderer/platform/fonts/web_font_decoder.h
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
+
+WOFF2 single-font reconstruction in script/src/events/dom/fonts/woff2 and sfnt.rs
+Ported from Chromium third_party/woff2/src including woff2_dec.cc,
+variable_length.cc, table_tags.cc and woff2_common.cc.
+Copyright 2014 Google Inc. All Rights Reserved.
+Copyright (c) 2013-2017 by the WOFF2 Authors. See WOFF2-LICENSE (MIT).
+The Rust libraries brotli-decompressor, alloc-no-stdlib and alloc-stdlib
+use the Dropbox BSD terms in BROTLI-DECOMPRESSOR-LICENSE.
+
+Test fonts in script/tests/woff2 were converted to WOFF2 using FontTools.
+CanvasTest.woff2 and CanvasTest-raw.woff2 derive from CanvasTest.ttf
+by Philip Taylor (2010), see CANVASTEST-LICENSE.
+Ahem-metrics.woff2 derives from the public domain Ahem.ttf described above.
+Rochester.woff2 was converted from Rochester.otf, Copyright (c) 2010
+by Font Diner, Inc DBA Sideshow. See ROCHESTER-LICENSE (Apache 2.0).

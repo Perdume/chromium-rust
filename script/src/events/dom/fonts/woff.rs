@@ -1,7 +1,7 @@
 // WOFF 1 container checks translated from Chromium's OTS ProcessWOFF
 // and ProcessGeneric. See upstream/OTS-LICENSE. This does not sanitize
 // individual OpenType tables. The resulting sfnt goes through File::parse.
-use super::MAX_BYTES;
+use super::{MAX_BYTES, sfnt};
 use flate2::{Decompress, FlushDecompress, Status};
 
 fn word(bytes: &[u8], pos: usize) -> usize {
@@ -12,14 +12,6 @@ struct Table<'a> {
     tag: [u8; 4],
     data: &'a [u8],
     size: usize,
-}
-
-fn checksum(padded: &[u8]) -> u32 {
-    padded
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .fold(0u32, |sum, b| sum.wrapping_add(u32::from_be_bytes(*b)))
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -37,10 +29,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
         _ => return None,
     };
     let count = u16::from_be_bytes([header[12], header[13]]);
-    // sfnt searchRange and rangeShift must fit in 16 bits.
-    if !(1..4096).contains(&count) {
-        return None;
-    }
+    let mut out = sfnt::Sfnt::new(flavor, count)?;
     let size = word(header, 16);
     if size > MAX_BYTES {
         return None;
@@ -77,74 +66,30 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let mut end = intervals.last()?.1;
-    if end > bytes.len() {
-        return None;
-    }
-    // Metadata and private blocks follow the last table, in that order.
-    // Neither block is passed on to the shaper.
-    for pos in [24, 36] {
-        let offset = word(header, pos);
-        if offset != 0 {
-            let length = word(header, pos + 4);
-            if offset != end || offset >= bytes.len() || length > bytes.len() - offset {
-                return None;
-            }
-            end = (offset + length).next_multiple_of(4);
-        }
-    }
-    if end != bytes.len().next_multiple_of(4) {
-        return None;
-    }
+    sfnt::check_tail(
+        bytes,
+        intervals.last()?.1,
+        [24, 36].map(|p| (word(header, p), word(header, p + 4))),
+    )?;
     tables.sort_unstable_by_key(|t| t.tag);
-    if tables.windows(2).any(|w| w[0].tag == w[1].tag) {
-        return None;
-    }
-
-    let mut out = Vec::with_capacity(size + 1);
-    out.extend_from_slice(flavor);
-    let exponent = count.ilog2() as u16;
-    let range = 16u16 << exponent;
-    for n in [count, range, exponent, 16 * count - range] {
-        out.extend_from_slice(&n.to_be_bytes());
-    }
-    out.resize(12 + 16 * usize::from(count), 0);
-    let mut adjustment = None;
-    for (i, table) in tables.into_iter().enumerate() {
-        let offset = out.len();
-        let end = offset + table.size;
+    let mut inflated = Vec::new();
+    for table in tables {
         if table.data.len() == table.size {
-            out.extend_from_slice(table.data);
+            out.push(&table.tag, table.data)?;
         } else {
-            // One extra output byte distinguishes a longer stream without
-            // allocating based on any length inside the compressed data.
-            out.resize(end + 1, 0);
+            // One extra byte distinguishes a stream longer than declared.
+            inflated.resize(table.size + 1, 0);
             let mut z = Decompress::new(true);
             let status = z
-                .decompress(table.data, &mut out[offset..], FlushDecompress::Finish)
+                .decompress(table.data, &mut inflated, FlushDecompress::Finish)
                 .ok()?;
             if status != Status::StreamEnd || z.total_out() != table.size as u64 {
                 return None;
             }
-            out.truncate(end);
+            out.push(&table.tag, &inflated[..table.size])?;
         }
-        if &table.tag == b"head" {
-            out[offset..].get_mut(8..12)?.fill(0);
-            adjustment = Some(offset + 8);
-        }
-        out.resize(end.next_multiple_of(4), 0);
-        let sum = checksum(&out[offset..]);
-        let entry = 12 + 16 * i;
-        out[entry..entry + 4].copy_from_slice(&table.tag);
-        out[entry + 4..entry + 8].copy_from_slice(&sum.to_be_bytes());
-        out[entry + 8..entry + 12].copy_from_slice(&(offset as u32).to_be_bytes());
-        out[entry + 12..entry + 16].copy_from_slice(&(table.size as u32).to_be_bytes());
     }
-    if let Some(pos) = adjustment {
-        let value = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
-        out[pos..pos + 4].copy_from_slice(&value.to_be_bytes());
-    }
-    Some(out)
+    out.finish()
 }
 
 #[cfg(test)]
@@ -159,7 +104,7 @@ mod tests {
             include_bytes!("../../../../tests/upstream/fonts/fail.woff"),
         ] {
             let sfnt = decode(bytes).unwrap();
-            assert_eq!(checksum(&sfnt), 0xB1B0_AFBA);
+            assert_eq!(sfnt::checksum(&sfnt), 0xB1B0_AFBA);
             assert_eq!(&sfnt[4..12], &[0, 11, 0, 128, 0, 3, 0, 48]);
             for (record, original) in sfnt[12..]
                 .as_chunks::<16>()

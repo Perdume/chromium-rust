@@ -2,7 +2,9 @@
 // opens font files or sockets. URL responses go through the host Fetch IPC.
 mod css;
 mod set;
+mod sfnt;
 mod woff;
+mod woff2;
 use super::*;
 use boa_engine::{JsSymbol, builtins::promise::ResolvingFunctions, object::builtins::JsPromise};
 use css::Descriptors;
@@ -47,6 +49,8 @@ impl File {
         }
         let bytes = if bytes.starts_with(b"wOFF") {
             woff::decode(&bytes)?
+        } else if bytes.starts_with(b"wOF2") {
+            woff2::decode(&bytes)?
         } else {
             bytes
         };

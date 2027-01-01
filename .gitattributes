@@ -1,5 +1,6 @@
 # Upstream fixtures are compared byte for byte against the pinned commit.
 script/tests/upstream/** -text
+script/tests/woff2/*.woff2 binary
 script/tests/upstream/dom-events/AddEventListenerOptions-passive.any.js whitespace=-blank-at-eof
 script/tests/upstream/dom-nodes/MutationObserver-childList.html whitespace=-blank-at-eof
 script/tests/upstream/import-maps/multiple-import-maps/scope-ordering.html whitespace=-blank-at-eof
