@@ -30,6 +30,9 @@ struct Options {
     /// 문서 영역을 PNG 파일에 그린 뒤 종료합니다.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    /// 헤드리스 출력 전 가상 타이머를 진행할 밀리초 수 (기본값 0).
+    #[arg(long, value_name = "MS")]
+    virtual_time_budget: Option<u32>,
     /// 로컬 HTML 파일을 임시 프로필로 엽니다.
     #[arg(long)]
     file: Option<PathBuf>,
@@ -74,7 +77,7 @@ struct Engine {
     fonts: FontContext,
     client: Client,
     resources: Arc<Resources>,
-    scripts: bool,
+    scripts: script::Mode,
 }
 impl Engine {
     fn new(opts: &Options) -> Self {
@@ -84,7 +87,13 @@ impl Engine {
             fonts: engine::fonts(),
             client,
             resources,
-            scripts: !opts.no_script,
+            scripts: if opts.no_script {
+                script::Mode::Disabled
+            } else if opts.headless || opts.screenshot.is_some() {
+                script::Mode::Virtual
+            } else {
+                script::Mode::Live
+            },
             viewport: Viewport::new(
                 opts.width,
                 opts.height,
@@ -99,7 +108,7 @@ impl Engine {
             "about:blank",
             &self.fonts,
             None,
-            false,
+            script::Mode::Disabled,
             Viewport::new(1200, 720, 1., Default::default()),
         )
     }
@@ -118,6 +127,11 @@ impl Engine {
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let opts = Options::parse();
+    if opts.virtual_time_budget.is_some() && !opts.headless && opts.screenshot.is_none() {
+        return Err(
+            "--virtual-time-budget은 --headless 또는 --screenshot과 함께 사용하세요.".into(),
+        );
+    }
     let engine = Engine::new(&opts);
     if opts.headless || opts.screenshot.is_some() {
         headless(&engine, opts)
@@ -159,6 +173,7 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
             break;
         }
     }
+    script::pump(&mut page, opts.virtual_time_budget.unwrap_or(0))?;
     let rgba = page.render(opts.width, opts.height, 1.);
     println!("{}\n{}", page.title, page.text());
     if let Some(path) = opts.screenshot {

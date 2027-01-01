@@ -162,7 +162,8 @@ pub fn run(mut app: Browser, width: u32, height: u32) -> Result<(), Box<dyn std:
             }
             conn.flush()?;
         }
-        std::thread::sleep(Duration::from_millis(12));
+        let poll = Duration::from_millis(12);
+        std::thread::sleep(app.next_timer_delay().unwrap_or(poll).min(poll));
     }
     app.save()?;
     Ok(())

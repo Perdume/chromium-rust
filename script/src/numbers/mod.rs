@@ -27,7 +27,7 @@ fn input(units: impl Iterator<Item = u16>) -> (bool, Peekable<impl Iterator<Item
     (negative, text)
 }
 
-fn double_to_i32(x: f64) -> i32 {
+pub(crate) fn double_to_i32(x: f64) -> i32 {
     if (i32::MIN as f64..=i32::MAX as f64).contains(&x) {
         return x as i32;
     }

@@ -1,4 +1,5 @@
 mod numbers;
+mod timers;
 mod uri;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
@@ -106,7 +107,7 @@ struct Realm {
 
 impl Realm {
     fn new(data: &Value) -> JsResult<Self> {
-        let mut cx = Context::default();
+        let mut cx = timers::context(data["virtualTime"] == true)?;
         uri::install(&mut cx)?;
         numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
@@ -319,7 +320,9 @@ impl Realm {
             }
             nodes.push(item);
         }
-        Ok(json!({"title":title,"nodes":nodes,"clicks":clicks}))
+        Ok(
+            json!({"title":title,"nodes":nodes,"clicks":clicks,"nextTimerUs":timers::next_delay(cx)}),
+        )
     }
 }
 
@@ -355,6 +358,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && let Err(e) = page.click(index as usize, data["inline"].as_str().unwrap_or(""))
         {
             eprintln!("click: {e}");
+        }
+        if let Some(budget) = data["pumpMs"].as_u64() {
+            timers::pump(&mut page.cx, budget.try_into()?).map_err(|e| e.to_string())?;
         }
         let output = page.snapshot().map_err(|e| e.to_string())?;
         let serialized = serde_json::to_vec(&output)?;
@@ -394,6 +400,25 @@ mod tests {
         let result = page.snapshot().unwrap();
         assert_eq!(result["title"], "12");
         assert_eq!(result["nodes"][0]["textContent"], "13");
+    }
+    #[test]
+    fn click_can_restart_timer_after_an_initial_run() {
+        let input = json!({"virtualTime":true, "nodes":[{"id":"btn","textContent":"0","style":{}}],
+            "selectors":{"#btn":0},
+            "scripts":["let n = 0; const btn = document.getElementById('btn'); btn.onclick = () => setTimeout(() => btn.textContent = String(++n), 10)"]});
+        let mut page = Realm::new(&input).unwrap();
+        page.execute(&input).unwrap();
+        for i in 1..=2 {
+            page.click(0, "").unwrap();
+            let snapshot = page.snapshot().unwrap();
+            assert_eq!(snapshot["nextTimerUs"], 10_000);
+            assert_eq!(snapshot["nodes"][0]["textContent"], (i - 1).to_string());
+            timers::pump(&mut page.cx, i * 10).unwrap();
+            assert_eq!(
+                page.snapshot().unwrap()["nodes"][0]["textContent"],
+                i.to_string()
+            );
+        }
     }
     #[test]
     fn no_host_process_or_filesystem_functions() {

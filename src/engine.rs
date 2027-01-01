@@ -69,7 +69,7 @@ pub struct Page {
     pub images: Images,
     pub title: String,
     pub internal: bool,
-    pub scripts: bool,
+    pub scripts: crate::script::Mode,
     pub worker: Option<crate::script::Worker>,
     queue: crate::blink::loader::Queue,
 }
@@ -79,7 +79,7 @@ impl Page {
         url: &str,
         fonts: &FontContext,
         net: Option<Arc<Resources>>,
-        scripts: bool,
+        scripts: crate::script::Mode,
         viewport: Viewport,
     ) -> Self {
         let internal = net.is_none();
@@ -97,7 +97,7 @@ impl Page {
         if internal {
             blitz_html::DocumentHtmlParser::parse_into_mutator(&mut doc.mutate(), source);
         } else {
-            tree::parse(&mut doc, source, scripts);
+            tree::parse(&mut doc, source, scripts != crate::script::Mode::Disabled);
         }
         let mut images = Images::new(net.clone());
         images.update(&mut doc);
@@ -115,7 +115,9 @@ impl Page {
             worker: None,
             queue: Default::default(),
         };
-        if scripts && let Some(net) = net {
+        if scripts != crate::script::Mode::Disabled
+            && let Some(net) = net
+        {
             page.queue = crate::blink::loader::Queue::prepare(&page.doc, url, &net);
             page.poll_scripts();
         }
@@ -126,11 +128,23 @@ impl Page {
         let batch = self
             .queue
             .drain_ready(!self.images.pending() && !self.doc.has_pending_critical_resources());
-        if batch.is_empty() {
-            return false;
+        if !batch.is_empty() {
+            crate::script::evaluate(self, batch, None);
+            return true;
         }
-        crate::script::evaluate(self, batch, None);
-        true
+        if self.scripts == crate::script::Mode::Live
+            && self
+                .worker
+                .as_ref()
+                .and_then(|w| w.delay())
+                .is_some_and(|d| d.is_zero())
+        {
+            return crate::script::pump(self, 0).unwrap_or_else(|e| {
+                eprintln!("JavaScript: {e}");
+                false
+            });
+        }
+        false
     }
     pub fn resolve(&mut self) {
         self.images.resolve(&mut self.doc);
@@ -260,7 +274,7 @@ impl Page {
                     return Some(action.to_string());
                 }
                 let inline = el.attr(web_atoms::LocalName::from("onclick"));
-                if self.scripts
+                if self.scripts != crate::script::Mode::Disabled
                     && (inline.is_some() || self.worker.as_ref().is_some_and(|w| w.listens(id)))
                 {
                     let code = inline.unwrap_or_default().to_owned();
@@ -320,7 +334,7 @@ mod tests {
             "about:blank",
             &fonts(),
             Some(crate::network::Client::new().resources()),
-            false,
+            crate::script::Mode::Disabled,
             Viewport::new(480, 320, 1., Default::default()),
         );
         let id = page.doc.query_selector("img").unwrap().unwrap();
@@ -359,7 +373,7 @@ mod tests {
             &base,
             &fonts(),
             Some(crate::network::Client::new().resources()),
-            false,
+            crate::script::Mode::Disabled,
             Viewport::new(640, 320, 2., Default::default()),
         );
         let begin = Instant::now();

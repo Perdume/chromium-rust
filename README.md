@@ -1,4 +1,4 @@
-# Chromium Rust 0.7.0
+# Chromium Rust 0.8.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -11,6 +11,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.6.0에서는 Blink의 둥근 모서리, 종횡비, 이미지 배치 계산을 그리기 단계에 연결했습니다. PNG와 SVG에 `border-radius`를 적용하고 테두리와 안쪽 여백을 제외한 영역에 이미지를 그립니다. `object-fit`의 다섯 가지 값과 `object-position`을 처리할 때 페이지 배율과 이미지 후보의 픽셀 밀도를 반영합니다.
 
 0.7.0에서는 V8의 정수 파서와 십진수 변환 코드를 Rust로 옮겨 `parseInt`와 `parseFloat`에 연결했습니다. `Number.parseInt`와 `Number.parseFloat`도 각각 같은 함수를 사용합니다. `examples/numbers.html`에서 큰 정수와 작은 소수, 음의 0을 처리하는 예제를 볼 수 있습니다.
+
+0.8.0에서는 Blink 타이머의 등록, 취소, 중첩과 반복 처리를 Rust로 옮겼습니다. 창에서는 문서마다 타이머가 동작하고 페이지 이동이나 탭 닫기 때 해당 문서의 예약이 사라집니다. `examples/timers.html`은 250ms마다 카운터를 갱신한 뒤 마이크로태스크를 실행합니다.
 
 ## 실행 패키지
 
@@ -26,6 +28,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ./chromium-rust
 ./chromium-rust --temporary
 ./chromium-rust --file examples/numbers.html
+./chromium-rust --file examples/timers.html --screenshot timers.png --virtual-time-budget=1000
 ./chromium-rust --headless --file examples/sample.html
 ./chromium-rust --file examples/sample.html --screenshot page.png --width 1280 --height 800
 ./chromium-rust --no-script --headless --file examples/sample.html
@@ -35,6 +38,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 
 - 주소를 인수로 지정할 때는 `http://` 또는 `https://`를 포함하세요. 창에서는 여러 주소를 탭으로 열 수 있습니다.
 - `--headless`는 창 없이 문서 제목과 본문 텍스트를 출력합니다. `--screenshot`은 현재 문서 영역을 PNG로 저장합니다. 두 모드 모두 디스플레이 연결 없이 동작합니다.
+- `--virtual-time-budget`은 헤드리스 또는 스크린샷 모드에서 실행할 타이머의 마감 시점을 밀리초로 지정합니다. 리소스 로딩을 기다린 뒤 가상 시간 0부터 마감 시점까지의 콜백을 순서대로 실행합니다. 기본값 0에서는 지연 시간이 0인 타이머만 대상입니다. 한 번에 4,096개를 넘기면 오류로 종료합니다.
 - `--device-scale-factor`는 웹 페이지의 기본 픽셀 배율을 0.5부터 4까지 지정합니다. 기본값은 1입니다. 너비 960픽셀에 배율 2를 지정하면 문서의 CSS 너비는 480픽셀입니다. 창의 도구 모음은 별도로 그립니다.
 - `--file`은 지정한 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
 - 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
@@ -82,8 +86,10 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM, 이벤트 전파, 타이머, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM, 이벤트 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 
 스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
 
 문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 리디렉션과 비어 있지 않은 integrity 속성이 있는 외부 스크립트는 건너뜁니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
+
+타이머 API는 `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`을 지원합니다. `queueMicrotask`와 Promise 작업은 타이머 콜백이 끝날 때마다 실행합니다. `performance.now()`는 문서의 JS 실행 환경을 만든 뒤 경과한 시간을 밀리초로 돌려줍니다. 실제 창의 시간 간격은 화면을 그리는 비용과 프로세스 통신에 따라 달라질 수 있습니다. 백그라운드 탭의 타이머 제한과 문자열 콜백의 콘텐츠 보안 정책 검사는 구현하지 않았습니다.

@@ -215,6 +215,12 @@ impl Browser {
             }
         }
     }
+    pub fn next_timer_delay(&self) -> Option<std::time::Duration> {
+        self.tabs
+            .iter()
+            .filter_map(|tab| tab.page.as_ref()?.worker.as_ref()?.delay())
+            .min()
+    }
     pub fn poll(&mut self) {
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
             if let Some(page) = tab.page.as_mut()
@@ -576,6 +582,61 @@ mod tests {
         assert_eq!(url.query_pairs().next().unwrap().1, "한글 & Rust");
         assert!(destination("javascript:alert(1)", 0).is_none());
     }
+    #[test]
+    fn live_timers_end_on_navigation_and_tab_close() {
+        use std::time::{Duration, Instant};
+        let opts = <Options as clap::Parser>::parse_from(["app", "--temporary"]);
+        let mut app = Browser::new(Engine::new(&opts), opts).unwrap();
+        app.local = Some(
+            r#"<title>start</title><p id="p">before</p>
+            <script>setTimeout(() => {
+                document.title = 'ok';
+                document.querySelector('#p').textContent = 'after';
+            }, 5);
+            setInterval(() => { document.title = 'unexpected'; }, 60000);</script>"#
+                .into(),
+        );
+        let pid = |app: &Browser| {
+            app.current()
+                .page
+                .as_ref()
+                .unwrap()
+                .worker
+                .as_ref()
+                .unwrap()
+                .pid()
+        };
+        let running = |pid| std::path::Path::new(&format!("/proc/{pid}")).exists();
+        app.new_tab("rust:local".into());
+        let first = pid(&app);
+        app.new_tab("rust:local".into());
+        let second = pid(&app);
+        assert_ne!(first, second);
+        let start = Instant::now();
+        while app.tabs[1..].iter().any(|tab| tab.title() != "ok") {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            app.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            app.current()
+                .page
+                .as_ref()
+                .unwrap()
+                .text()
+                .contains("after")
+        );
+        assert!(app.next_timer_delay().is_some());
+        app.action("history");
+        assert!(!running(second));
+        assert!(running(first));
+        app.action("close");
+        assert_eq!(pid(&app), first);
+        app.action("close");
+        assert!(!running(first));
+        assert!(app.next_timer_delay().is_none());
+    }
+
     #[test]
     fn tabs_restore_and_address_input() {
         let options = <Options as clap::Parser>::parse_from(["app", "--temporary"]);

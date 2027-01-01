@@ -12,31 +12,16 @@ use std::{
     time::Duration,
 };
 
+mod support;
+
 fn binary() -> &'static PathBuf {
     static APP: OnceLock<PathBuf> = OnceLock::new();
     APP.get_or_init(|| {
         if let Some(exe) = std::env::var_os("CHROMIUM_RUST_TEST_BIN") {
             return std::fs::canonicalize(exe).unwrap();
         }
-        // The two packages have independent ICU4X dependency graphs.
-        let result = Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "--locked",
-                "--manifest-path",
-                "script/Cargo.toml",
-                "--target-dir",
-                "script/target",
-            ])
-            .status()
-            .unwrap();
-        assert!(result.success());
         let dest = PathBuf::from(env!("CARGO_BIN_EXE_chromium-rust"));
-        std::fs::copy(
-            "script/target/debug/chromium-rust-js",
-            dest.with_file_name("chromium-rust-js"),
-        )
-        .unwrap();
+        std::fs::copy(support::worker(), dest.with_file_name("chromium-rust-js")).unwrap();
         dest
     })
 }
@@ -191,4 +176,82 @@ fn page_uses_v8_numeric_conversions() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn virtual_timer_budget_applies_to_the_actual_frame() {
+    use std::fs;
+    let path = std::env::temp_dir().join(format!("rust-timers-{}.html", std::process::id()));
+    let image = path.with_extension("png");
+    fs::write(
+        &path,
+        r#"<!doctype html><title>start</title>
+        <style>body{margin:0}div{background:red;width:100px;height:100px}</style>
+        <div id="tile"></div><p id="state">pending</p>
+        <script>
+        window.addEventListener("load", () => {
+            setTimeout(() => document.title = 'zero');
+            const timer = setInterval(() => {
+                document.title += '/' + performance.now();
+                if (performance.now() === 20) {
+                    clearTimeout(timer);
+                    queueMicrotask(() => {
+                        document.getElementById("tile").style.backgroundColor = "blue";
+                        document.getElementById("state").textContent = "done";
+                    });
+                }
+            }, 10);
+        });
+        </script>"#,
+    )
+    .unwrap();
+    for (args, expected, rgb) in [
+        (&[][..], "zero\npending", [255, 0, 0]),
+        (
+            &["--virtual-time-budget=19"],
+            "zero/10\npending",
+            [255, 0, 0],
+        ),
+        (
+            &["--virtual-time-budget=20"],
+            "zero/10/20\ndone",
+            [0, 0, 255],
+        ),
+        (
+            &["--virtual-time-budget=60000"],
+            "zero/10/20\ndone",
+            [0, 0, 255],
+        ),
+        (
+            &["--virtual-time-budget=20", "--no-script"],
+            "start\npending",
+            [255, 0, 0],
+        ),
+    ] {
+        let out = Command::new(binary())
+            .args(args)
+            .arg("--file")
+            .arg(&path)
+            .args(["--width=320", "--height=240", "--screenshot"])
+            .arg(&image)
+            .env("PATH", "")
+            .env_remove("DISPLAY")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            expected,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut reader = png::Decoder::new(BufReader::new(fs::File::open(&image).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(pixels[..3], rgb, "{args:?}");
+    }
+    fs::remove_file(path).unwrap();
+    fs::remove_file(image).unwrap();
 }

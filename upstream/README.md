@@ -17,6 +17,9 @@
 | Blink document.cc | src/blink/mod.rs, script/src/main.rs | CanonicalizedTitle, SetReadyState와 FinishedParsing의 이벤트 일부 |
 | Blink script_loader.cc, mime_util.cc, allowed_by_nosniff.cc | src/blink/loader.rs, src/network.rs | 일반 스크립트의 type, language, nomodule, for/event 판정 및 응답 MIME 처리 |
 | Blink html_document_parser.cc, html_parser_script_runner.cc | src/blink/loader.rs | 파싱 완료 시점과 defer 실행, DOMContentLoaded 순서 일부 |
+| Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
+| Blink platform/timer.cc 및 .h | script/src/timers/mod.rs | TimerBase::RunInternal의 누락된 주기 건너뛰기와 AugmentRepeatInterval의 다음 실행 시점 보정 |
+| Blink frame/universal_global_scope.cc, timing/performance.cc | script/src/timers/mod.rs, src/script.rs, src/window.rs | queueMicrotask의 콜백 실행과 예외 처리, performance.now와 timeOrigin 일부, 창의 타이머 대기 시간 연동 |
 | Blink html_srcset_parser.cc | src/blink/srcset.rs | 후보 구분, w·h·x 유효성 검사, 밀도 정규화와 중복 제거, 일반 및 구형 선택 방식, 고밀도 후보 재사용 |
 | Blink sizes_attribute_parser.cc, sizes_math_function_parser.cc | src/blink/sizes.rs | 조건에 따른 길이 선택, 스칼라와 길이 구분, calc·min·max·clamp 계산 |
 | Blink html_image_element.cc | src/blink/images.rs, src/blink/tree.rs | FindBestFitImageFromPictureParent, SelectSourceURL, SetBestFitURLAndDPRFromImageCandidate 일부와 DOM 연결 |
@@ -43,7 +46,8 @@ cargo test --locked --manifest-path script/Cargo.toml
 ./upstream/fetch.sh ../reference
 python3 upstream/image-fixtures.py ../reference
 python3 upstream/number-powers.py ../reference
-git diff --exit-code -- tests/upstream script/src/numbers/powers.rs
+python3 upstream/timer-fixtures.py ../reference
+git diff --exit-code -- tests/upstream script/tests/upstream script/src/numbers/powers.rs
 cmp script/tests/upstream/parse-int-float.js ../reference/v8/test/mjsunit/parse-int-float.js
 cmp script/tests/upstream/hex-parsing.js ../reference/v8/test/mjsunit/hex-parsing.js
 cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
@@ -53,6 +57,8 @@ cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
 ```
 
 - 일반 테스트에는 로컬 HTTP 서버, 실제 Rust JS 프로세스, 외부 스크립트의 지연 응답과 순서, MIME 차단, JS 비활성화, 경로가 빈 환경의 실행이 포함됩니다.
+- Blink의 dom_timer_test.cc에서 JavaScript 문자열 4개를 추출해 원본의 6가지 시간 검사를 가상 시계에서 재현합니다. 0ms 예약, 반복 타이머의 기능 플래그 두 상태, 중첩 호출과 반복 호출 간격 `1, 1, 1, 1, 1, 1, 4, 4` 및 다음 예약의 초기화를 확인합니다. C++ 테스트 실행기와 가비지 컬렉션에 의존하는 Dispose 검사는 포함하지 않습니다.
+- 실제 문서 두 개를 열고 시간에 따른 DOM 변경, 탐색과 탭 닫기에 따른 프로세스 종료를 검사합니다. 별도 헤드리스 테스트는 19ms와 20ms에서 제목, 본문, PNG 픽셀이 예상대로 바뀌는지 확인합니다.
 - Blink의 C++ 테스트 파일 3개에서 원본 해시를 확인하고 입력과 기대값을 추출합니다. HTMLSrcsetParser 84건, SizesAttributeParser 106건, SizesMathFunctionParser 94건을 Rust 테스트 3개에서 비교합니다. JSON 데이터는 저장소에 포함되어 있어 일반 빌드와 테스트에는 Python이 필요 없습니다.
 - 네 가지 너비와 배율 조합에서 HTTP 요청 목록, 자바스크립트로 읽은 이미지 속성, 실제 PNG의 색상과 표시 영역 경계를 검사합니다. 같은 문서에서의 창 크기 조절, 확대와 축소, 고밀도 후보 재사용은 별도 테스트가 담당합니다. 이 검사는 원본 Chromium 브라우저와의 화면 전체 비교를 포함하지 않습니다.
 - V8의 원본 mjsunit/uri.js를 수정 없이 읽고 두 가지 검증 함수를 제공해 실행합니다. 별도 테스트는 잘못된 UTF-8, 홀로 남은 서로게이트와 모든 UTF-16 코드 단위의 escape 왕복을 확인합니다.
@@ -64,6 +70,10 @@ cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
 - 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
 
 ## 현재 차이
+
+창에서는 탭마다 별도 JS 프로세스가 타이머를 관리합니다. 브라우저가 다음 실행 시점에 해당 프로세스를 호출하고, 한 번에 콜백 64개 또는 약 4ms를 처리한 후 제어를 돌려받습니다. 콜백 하나를 실행하는 도중에는 중단하지 않습니다. 탭 가시성이나 절전 상태에 따른 스케줄링과 입력 우선순위, 전역 작업 큐는 Blink와 차이가 있습니다. performance.now는 JS 환경 생성 시각부터 100µs 단위로 계산하며 Chromium의 시간 정밀도 조정 전체를 구현하지 않았습니다. 문자열 타이머에는 CSP와 Trusted Types 정책을 적용하지 않습니다.
+
+헤드리스에서는 가상 시간에 맞춰 Date와 performance.now를 함께 진행합니다. 문서 로드 중에는 가상 시간을 멈추고, 로딩을 기다린 후 각 타이머의 만료 시점으로 이동합니다. Chromium의 가상 시간 제어와 네트워크 연동 전체를 재현하지 못합니다. 단일 출력의 타이머 실행 횟수를 4,096개로 제한하며 문서별 CPU와 메모리 제한도 적용합니다.
 
 자바스크립트 숫자 리터럴 파싱, 일반 Number 생성자와 암시적 형 변환에는 Boa가 관여합니다. V8의 parseFloat는 fast_float를 호출합니다. Rust 실행기는 유효한 접두사를 직접 읽은 뒤 이식한 Strtod를 사용합니다. 큰 수의 정수 연산에는 num-bigint를 사용합니다. QNaN 비트 패턴, JIT 최적화 및 GC 동작은 비교 대상에서 제외했습니다.
 

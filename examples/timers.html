@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>타이머 실행 순서</title>
+<style>
+body { margin:0; background:#f5f5ee; color:#153332; font:16px sans-serif }
+main { max-width:720px; margin:0 auto; padding:7vw 6vw }
+small { color:#176752; font:14px monospace; letter-spacing:2px }
+h1 { font-size:34px; margin:12px 0 }
+p { color:#4c6360; line-height:1.6; margin:0 0 28px }
+section { padding:18px 0; border-top:1px solid #becdc7; display:flex; align-items:center; justify-content:space-between }
+strong { font: bold 22px monospace; color:#116249 }
+code { font:16px monospace }
+footer { display:flex; align-items:center; gap:18px; margin-top:18px }
+button { font:16px sans-serif; color:white; background:#175748; border:0; border-radius:8px; padding:12px 20px }
+</style>
+<main>
+<small>CHROMIUM RUST / DOM TIMERS</small>
+<h1>타이머 실행 순서</h1>
+<p>250ms마다 타이머가 실행되고 콜백이 끝나면 마이크로태스크가 이어집니다.<br>네 번째 실행에서 반복을 중지합니다.</p>
+<section><code>setInterval</code><strong id="ticks">0 / 4</strong></section>
+<section><code>queueMicrotask</code><strong id="jobs">0 / 4</strong></section>
+<section><code>performance.now()</code><strong id="stamp">0 ms</strong></section>
+<footer><button id="again">다시 실행</button><span id="state">대기 중</span></footer>
+</main>
+<script>
+const node = id => document.getElementById(id);
+let timer;
+function start() {
+  clearInterval(timer);
+  let count = 0;
+  const origin = performance.now();
+  node('ticks').textContent = node('jobs').textContent = '0 / 4';
+  node('stamp').textContent = '0 ms';
+  node('state').textContent = '실행 중';
+  timer = setInterval(() => {
+    node('ticks').textContent = ++count + ' / 4';
+    node('stamp').textContent = Math.round(performance.now() - origin) + ' ms';
+    if (count === 4) clearInterval(timer);
+    queueMicrotask(() => {
+      node('jobs').textContent = count + ' / 4';
+      if (count === 4) node('state').textContent = '반복 완료';
+    });
+  }, 250);
+}
+node('again').addEventListener('click', start);
+start();
+</script>
+</html>

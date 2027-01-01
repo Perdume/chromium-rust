@@ -1,0 +1,281 @@
+// Rust translation of Blink DOMTimer, ScheduledAction, TimerBase::RunInternal
+// and UniversalGlobalScope::queueMicrotask. See upstream/NOTICES and LGPL-2.1.
+use boa_engine::{
+    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source,
+    context::time::{Clock, FixedClock, StdClock},
+    job::PromiseJob,
+    js_string,
+    object::{JsObject, ObjectInitializer},
+    property::Attribute,
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
+
+const MAX_NESTING: u32 = 6;
+const MIN_INTERVAL_US: u64 = 4_000;
+
+enum Action {
+    Function(JsObject, Vec<JsValue>),
+    Script(JsString),
+}
+
+impl Action {
+    fn execute(&self, cx: &mut Context) -> JsResult<JsValue> {
+        match self {
+            Self::Function(callback, args) => callback.call(&cx.global_object().into(), args, cx),
+            Self::Script(code) => cx.eval(Source::from_utf16(&code.iter().collect::<Vec<_>>())),
+        }
+    }
+}
+
+struct Timer {
+    id: i32,
+    level: u32,
+    period: Option<u64>,
+    action: Rc<Action>,
+}
+
+// A separate sequence keeps FIFO ordering even when IDs wrap or are reused.
+type Key = (u64, u64);
+#[derive(Default)]
+struct Coordinator {
+    clock: Option<Rc<FixedClock>>,
+    origin_us: u64,
+    last_id: i32,
+    sequence: u64,
+    level: u32,
+    clamp_zero_interval: bool,
+    tasks: BTreeMap<Key, Timer>,
+    ids: HashMap<i32, Key>,
+}
+
+impl Coordinator {
+    fn get(cx: &mut Context) -> &mut Self {
+        cx.host_defined_mut().get_mut::<Self>().unwrap()
+    }
+
+    fn enqueue(&mut self, due: u64, task: Timer) {
+        self.sequence += 1;
+        let key = (due, self.sequence);
+        self.ids.insert(task.id, key);
+        self.tasks.insert(key, task);
+    }
+
+    fn schedule(&mut self, now: u64, delay_ms: i32, repeat: bool, action: Action) -> i32 {
+        loop {
+            self.last_id = self.last_id.checked_add(1).unwrap_or(1);
+            if !self.ids.contains_key(&self.last_id) {
+                break;
+            }
+        }
+        let level = self.level.saturating_add(1);
+        let mut delay = delay_ms.max(0) as u64 * 1000;
+        if level > MAX_NESTING {
+            delay = delay.max(MIN_INTERVAL_US);
+        }
+        // Chromium enables kSetIntervalWithoutClamp by default.
+        if repeat && self.clamp_zero_interval {
+            delay = delay.max(1000);
+        }
+        self.enqueue(
+            now + delay,
+            Timer {
+                id: self.last_id,
+                level,
+                period: repeat.then_some(delay),
+                action: Rc::new(action),
+            },
+        );
+        self.last_id
+    }
+
+    fn deadline(&self) -> Option<u64> {
+        self.tasks.first_key_value().map(|(&(due, _), _)| due)
+    }
+
+    fn take_ready(&mut self, now: u64) -> Option<Rc<Action>> {
+        if self.deadline()? > now {
+            return None;
+        }
+        let ((due, _), mut timer) = self.tasks.pop_first()?;
+        self.ids.remove(&timer.id);
+        self.level = timer.level;
+        let Some(period) = timer.period else {
+            return Some(timer.action);
+        };
+        // Repeat tasks must already be cancellable during callback execution.
+        // Skip missed ticks, keeping the phase and at least 5% of one tick.
+        let mut next = if period == 0 {
+            now
+        } else {
+            due + (now - due + period / 20).div_ceil(period) * period
+        };
+        timer.level = timer.level.saturating_add(1);
+        if timer.level > MAX_NESTING && period < MIN_INTERVAL_US {
+            next += MIN_INTERVAL_US - period;
+            timer.period = Some(MIN_INTERVAL_US);
+        }
+        let callback = timer.action.clone();
+        self.enqueue(next, timer);
+        Some(callback)
+    }
+}
+
+fn schedule(args: &[JsValue], cx: &mut Context, repeat: bool) -> JsResult<JsValue> {
+    let Some(handler) = args.first() else {
+        return Err(JsNativeError::typ()
+            .with_message("Missing timer handler")
+            .into());
+    };
+    let action = if let Some(callback) = handler.as_callable() {
+        Action::Function(callback, args.get(2..).unwrap_or_default().to_vec())
+    } else {
+        Action::Script(handler.to_string(cx)?)
+    };
+    let delay = crate::numbers::double_to_i32(args.get_or_undefined(1).to_number(cx)?);
+    if matches!(&action, Action::Script(code) if code.is_empty()) {
+        return Ok(0.into());
+    }
+    let now = elapsed(cx);
+    Ok(Coordinator::get(cx)
+        .schedule(now, delay, repeat, action)
+        .into())
+}
+
+fn clear(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let id = crate::numbers::double_to_i32(args.get_or_undefined(0).to_number(cx)?);
+    let queue = Coordinator::get(cx);
+    if let Some(key) = queue.ids.remove(&id) {
+        queue.tasks.remove(&key);
+    }
+    Ok(JsValue::undefined())
+}
+
+fn microtask(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let callback = args
+        .first()
+        .and_then(JsValue::as_callable)
+        .ok_or_else(|| JsNativeError::typ().with_message("Expected a callable microtask"))?;
+    cx.enqueue_job(
+        PromiseJob::new(move |cx| {
+            if let Err(e) = callback.call(&JsValue::undefined(), &[], cx) {
+                eprintln!("queueMicrotask: {e}");
+            }
+            Ok(JsValue::undefined())
+        })
+        .into(),
+    );
+    Ok(JsValue::undefined())
+}
+
+fn elapsed(cx: &Context) -> u64 {
+    let now = (cx.clock().now().nanos_since_epoch() / 1000) as u64;
+    now - cx.get_data::<Coordinator>().unwrap().origin_us
+}
+
+pub fn next_delay(cx: &Context) -> Option<u64> {
+    let due = cx.get_data::<Coordinator>()?.deadline()?;
+    Some(due.saturating_sub(elapsed(cx)))
+}
+
+// Only a headless document receives a virtual deadline. The live event loop
+// yields to input and painting after a bounded slice, even with a busy queue.
+pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
+    let clock = Coordinator::get(cx).clock.clone();
+    let end = if clock.is_some() {
+        u64::from(budget_ms) * 1000
+    } else {
+        elapsed(cx) + 4000
+    };
+    let limit = if clock.is_some() { 4096 } else { 64 };
+    for _ in 0..limit {
+        let Some(due) = Coordinator::get(cx).deadline() else {
+            return Ok(());
+        };
+        if due > end {
+            return Ok(());
+        }
+        let mut now = elapsed(cx);
+        if let Some(clock) = &clock {
+            clock.forward(due.saturating_sub(now) / 1000);
+            now = elapsed(cx);
+        } else if now > end {
+            return Ok(());
+        }
+        let Some(action) = Coordinator::get(cx).take_ready(now) else {
+            return Ok(());
+        };
+        if let Err(e) = action.execute(cx) {
+            eprintln!("timer: {e}");
+        }
+        let jobs = cx.run_jobs();
+        Coordinator::get(cx).level = 0;
+        jobs?;
+    }
+    if clock.is_some()
+        && Coordinator::get(cx)
+            .deadline()
+            .is_some_and(|due| due <= end)
+    {
+        return Err(JsNativeError::range()
+            .with_message("Virtual timer task limit exceeded")
+            .into());
+    }
+    Ok(())
+}
+
+pub fn context(virtual_time: bool) -> JsResult<Context> {
+    let origin = StdClock::new().system_time_millis() as u64;
+    let clock = virtual_time.then(|| Rc::new(FixedClock::from_millis(origin)));
+    let mut cx = if let Some(clock) = &clock {
+        Context::builder().clock(clock.clone()).build()?
+    } else {
+        Context::default()
+    };
+    cx.insert_data(Coordinator {
+        clock,
+        origin_us: (cx.clock().now().nanos_since_epoch() / 1000) as u64,
+        ..Default::default()
+    });
+    let performance = ObjectInitializer::new(&mut cx)
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, cx| Ok(((elapsed(cx) / 100) as f64 / 10.).into())),
+            js_string!("now"),
+            0,
+        )
+        .property(
+            js_string!("timeOrigin"),
+            origin as f64,
+            Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
+        )
+        .build();
+    cx.register_global_property(
+        js_string!("performance"),
+        performance,
+        Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
+    )?;
+    cx.register_global_builtin_callable(
+        js_string!("setTimeout"),
+        1,
+        NativeFunction::from_fn_ptr(|_, a, c| schedule(a, c, false)),
+    )?;
+    cx.register_global_builtin_callable(
+        js_string!("setInterval"),
+        1,
+        NativeFunction::from_fn_ptr(|_, a, c| schedule(a, c, true)),
+    )?;
+    for key in [js_string!("clearInterval"), js_string!("clearTimeout")] {
+        cx.register_global_builtin_callable(key, 0, NativeFunction::from_fn_ptr(clear))?;
+    }
+    cx.register_global_builtin_callable(
+        js_string!("queueMicrotask"),
+        1,
+        NativeFunction::from_fn_ptr(microtask),
+    )?;
+    Ok(cx)
+}
+
+#[cfg(test)]
+mod tests;

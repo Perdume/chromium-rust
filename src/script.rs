@@ -3,12 +3,21 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, ChildStdout, Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use blitz_dom::NodeId;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Disabled,
+    Live,
+    Virtual,
+}
+
 pub struct Worker {
+    wake_at: Option<Instant>,
     child: Child,
     reader: BufReader<ChildStdout>,
     ids: Vec<NodeId>,
@@ -50,7 +59,33 @@ fn try_eval(page: &mut Page, scripts: Vec<Value>, click: Option<(NodeId, String)
     Ok(())
 }
 
+pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
+    let Some(mut worker) = page.worker.take() else {
+        return Ok(false);
+    };
+    let changed = if worker.wake_at.is_some() {
+        worker.run(page, json!({"pumpMs": budget_ms}))?
+    } else {
+        false
+    };
+    page.worker = Some(worker);
+    Ok(changed)
+}
+
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
+
 impl Worker {
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    pub fn delay(&self) -> Option<Duration> {
+        self.wake_at
+            .map(|time| time.saturating_duration_since(Instant::now()))
+    }
+
     pub fn listens(&self, id: NodeId) -> bool {
         self.clicks.contains(&id)
     }
@@ -108,6 +143,9 @@ impl Worker {
             elements.push(item);
             ids.push(id);
         }
+        #[cfg(test)]
+        let worker = support::worker();
+        #[cfg(not(test))]
         let worker = std::env::current_exe()?.with_file_name("chromium-rust-js");
         let mut child = Command::new(worker)
             .env_clear()
@@ -115,10 +153,10 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
-        let input =
-            json!({"scripts":scripts,"selectors":selectors,"nodes":elements,"title":page.title});
+        let input = json!({"virtualTime":page.scripts == Mode::Virtual,"scripts":scripts,"selectors":selectors,"nodes":elements,"title":page.title});
         Ok((
             Self {
+                wake_at: None,
                 child,
                 reader,
                 ids,
@@ -129,7 +167,7 @@ impl Worker {
         ))
     }
 
-    fn run(&mut self, page: &mut Page, mut request: Value) -> Result<()> {
+    fn run(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
         let viewport = page.doc.viewport();
         let (width, height) = viewport.logical_size();
         request["viewport"] = json!([width.round(), height.round(), viewport.scale()]);
@@ -154,7 +192,12 @@ impl Worker {
         if self.reader.read_line(&mut line)? == 0 {
             return Err("script execution stopped".into());
         }
+        let received = Instant::now();
         let mut data: Value = serde_json::from_str(&line)?;
+        self.wake_at = data["nextTimerUs"]
+            .as_u64()
+            .and_then(|us| received.checked_add(Duration::from_micros(us)));
+        let mut changed = false;
         self.clicks = data["clicks"]
             .as_array()
             .into_iter()
@@ -162,7 +205,9 @@ impl Worker {
             .filter_map(|idx| self.ids.get(idx.as_u64()? as usize).copied())
             .collect();
         if let Some(title) = data["title"].as_str() {
-            page.title = crate::blink::title(title).chars().take(512).collect();
+            let new_title: String = crate::blink::title(title).chars().take(512).collect();
+            changed = new_title != page.title;
+            page.title = new_title;
         }
         for (i, id) in self.ids.iter().copied().enumerate() {
             let result = &data["nodes"][i];
@@ -178,6 +223,7 @@ impl Worker {
                         Value::Null => String::new(),
                         _ => value.to_string(),
                     };
+                    changed = true;
                     page.replace_text(id, &text);
                     break;
                 }
@@ -197,12 +243,13 @@ impl Worker {
                         })
                         .collect::<String>();
                     if let Some(value) = value.as_str() {
+                        changed = true;
                         page.doc.set_style_property(id, &css, value);
                     }
                 }
             }
         }
         self.previous = data["nodes"].take();
-        Ok(())
+        Ok(changed)
     }
 }
