@@ -110,15 +110,14 @@ pub fn resume_module(page: &mut Page) -> bool {
         }
     };
     worker.pending = None;
-    let mut response = json!({"moduleResult":null});
-    if let Some(loaded) = reply {
-        if let Some(module) = loaded.module {
-            response["moduleId"] = json!(page.queue.modules.len());
-            response["moduleUrl"] = json!(module.url.as_str());
-            page.queue.modules.push(module);
+    let response = match reply {
+        Some(loaded) => {
+            let mut frame = loaded.frame(&mut page.queue.sources);
+            frame["moduleResult"] = frame["code"].take();
+            frame
         }
-        response["moduleResult"] = loaded.code.into();
-    }
+        None => json!({"moduleResult":null}),
+    };
     match worker.exchange(page, response) {
         Ok(_) => {
             let refresh = !worker.waiting() && std::mem::take(&mut worker.refresh);

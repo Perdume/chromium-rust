@@ -1,6 +1,6 @@
 // Parser-inserted classics and modules. Rust port of ScriptLoader's preparation
 // and scheduling decisions and AllowedByNosniff. See upstream/NOTICES.
-use crate::network::{LoadedScript, ModuleRequest, ModuleSource, Resources, ScriptKind};
+use crate::network::{LoadedScript, Resources, ScriptKind, ScriptRequest, ScriptSource};
 use blitz_dom::BaseDocument;
 use serde_json::{Value, json};
 use std::{
@@ -49,21 +49,16 @@ pub fn module_mime(mime: &str, json: bool) -> bool {
             .is_some_and(|(a, b)| token(a) && token(b) && b.ends_with("+json"))
 }
 
-// Classic scripts are limited to the document origin. Modules use ModuleRequest.
 fn resolve(origin: &Url, base: &Url, src: &str) -> Option<Url> {
     let src = src.trim_matches([' ', '\n', '\r', '\t', '\x0c']);
     if src.is_empty() {
         return None;
     }
-    let url = base.join(src).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.origin() != origin.origin()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+    if src.len() > 8192 {
         return None;
     }
-    Some(url)
+    let url = base.join(src).ok()?;
+    crate::network::resolve(origin, url.as_str(), true).filter(|u| u.as_str().len() <= 8192)
 }
 
 enum Script {
@@ -73,14 +68,16 @@ enum Script {
     Pending(NodeId, Receiver<Option<LoadedScript>>),
 }
 impl Script {
-    fn ready(&mut self) -> bool {
+    fn ready(&mut self, sources: &mut Vec<ScriptSource>) -> bool {
         if let Self::Pending(id, rx) = self {
-            let code = match rx.try_recv() {
-                Ok(code) => code.map(|loaded| loaded.code),
-                Err(TryRecvError::Disconnected) => None,
+            let mut entry = match rx.try_recv() {
+                Ok(Some(loaded)) => loaded.frame(sources),
+                Ok(None) | Err(TryRecvError::Disconnected) => json!({}),
                 Err(TryRecvError::Empty) => return false,
             };
-            *self = Self::Entry(json!({"at":id.as_u64(),"code":code,"external":true}));
+            entry["at"] = json!(id.as_u64());
+            entry["external"] = json!(true);
+            *self = Self::Entry(entry);
         }
         true
     }
@@ -98,7 +95,7 @@ pub struct Queue {
     resources: Option<Arc<Resources>>,
     remaining: u8,
     modules_left: u8,
-    pub(crate) modules: Vec<ModuleSource>,
+    pub(crate) sources: Vec<ScriptSource>,
     fetches_left: u8,
     script_urls: std::collections::HashMap<NodeId, Url>,
     inline_lines: std::collections::HashMap<NodeId, u64>,
@@ -148,20 +145,31 @@ impl Queue {
         let origin = self.origin.as_ref()?;
         let (url, kind) = match request["kind"].as_str()? {
             "classic" => {
-                let mut url = resolve(origin, origin, Url::parse(raw).ok()?.as_str())?;
-                url.set_fragment(None);
+                let url = resolve(origin, origin, Url::parse(raw).ok()?.as_str())?;
+                let cors = request["cors"]
+                    .as_bool()?
+                    .then_some(request["include"].as_bool()?);
+                let transport = ScriptRequest::classic(
+                    origin,
+                    &url,
+                    cors,
+                    request["policy"].as_str(),
+                    self.policy,
+                    &integrity,
+                )?;
                 self.remaining = self.remaining.checked_sub(1)?;
                 (
                     url,
                     ScriptKind::Classic {
-                        charset: None,
+                        request: Box::new(transport),
+                        charset: request["charset"].as_str().map(str::to_owned),
                         integrity,
                     },
                 )
             }
             kind @ ("js" | "json") => {
                 let (url, request) =
-                    ModuleRequest::new(origin, raw, request, self.policy, &self.modules)?;
+                    ScriptRequest::module(origin, raw, request, self.policy, &self.sources)?;
                 self.modules_left = self.modules_left.checked_sub(1)?;
                 (
                     url,
@@ -316,16 +324,30 @@ impl Queue {
             return;
         };
         let integrity = attr("integrity").unwrap_or_default();
-        if self.remaining == 0 || !crate::blink::integrity::supported(integrity) {
+        let prepare = || {
+            if self.remaining == 0
+                || integrity.len() > 8192
+                || !crate::blink::integrity::supported(integrity)
+            {
+                return None;
+            }
+            let origin = self.origin.as_ref()?;
+            let url = resolve(origin, &self.base(doc), src)?;
+            let cors = attr("crossorigin").map(|v| v.eq_ignore_ascii_case("use-credentials"));
+            let request = ScriptRequest::classic(
+                origin,
+                &url,
+                cors,
+                attr("referrerpolicy"),
+                self.policy,
+                integrity,
+            )?;
+            Some((url, request))
+        };
+        let Some((url, request)) = prepare() else {
             self.loading = true;
             self.ordered
                 .push_back(Script::Entry(json!({"at":id.as_u64(),"external":true})));
-            return;
-        }
-        let Some(origin) = self.origin.as_ref() else {
-            return;
-        };
-        let Some(url) = resolve(origin, &self.base(doc), src) else {
             return;
         };
         self.script_urls.insert(id, url.clone());
@@ -336,6 +358,7 @@ impl Queue {
             self.resources.as_ref().unwrap().script(
                 url,
                 ScriptKind::Classic {
+                    request: Box::new(request),
                     charset: attr("charset").map(str::to_owned),
                     integrity: integrity.to_owned(),
                 },
@@ -351,7 +374,11 @@ impl Queue {
     }
     pub fn drain_ready(&mut self, resources_ready: bool) -> Vec<Value> {
         let mut batch = Vec::new();
-        while self.ordered.front_mut().is_some_and(Script::ready) {
+        while self
+            .ordered
+            .front_mut()
+            .is_some_and(|s| s.ready(&mut self.sources))
+        {
             match self.ordered.pop_front() {
                 Some(Script::Ready(id, code)) if !code.is_empty() => {
                     batch.push(json!({"at":id.as_u64(),"code":code}))
@@ -362,7 +389,7 @@ impl Queue {
             }
         }
         self.asynchronous.retain_mut(|script| {
-            if !script.ready() {
+            if !script.ready(&mut self.sources) {
                 return true;
             }
             if let Script::Entry(entry) = script {
@@ -501,13 +528,18 @@ mod tests {
         assert_eq!(q.drain_ready(true), [json!({"at":1,"code":"async"})]);
         tx.send(Some(LoadedScript {
             code: "first".into(),
-            module: None,
+            source: ScriptSource {
+                url: Url::parse("https://a.test/s").unwrap(),
+                policy: Default::default(),
+                include: false,
+                muted: false,
+            },
         }))
         .unwrap();
         assert_eq!(
             q.drain_ready(true),
             [
-                json!({"at":1,"code":"first","external":true}),
+                json!({"at":1,"code":"first","external":true,"moduleId":0,"moduleUrl":"https://a.test/s","muted":false}),
                 json!({"at":1,"code":"second"})
             ]
         );

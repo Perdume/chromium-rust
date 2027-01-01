@@ -1,4 +1,4 @@
-# Chromium Rust 0.40.0
+# Chromium Rust 0.41.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -96,7 +96,7 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.38.0부터 `fetch()`의 HTTP 요청과 CORS 사전 요청에 `Referer`를 설정합니다. 기본값은 `strict-origin-when-cross-origin`입니다. 같은 출처에는 문서 경로와 쿼리를 포함하고 다른 출처에는 출처만 보냅니다. 사용자 이름, 비밀번호와 URL 조각은 제거합니다. 리디렉션을 따라갈 때 이미 제거한 정보는 복원하지 않습니다.
 
-문서 응답의 `Referrer-Policy`와 HTML 파서가 읽은 `<meta name="referrer">`를 적용합니다. 개별 호출에서 `referrerPolicy`와 `referrer`를 지정할 수 있습니다. 예를 들어 `fetch("/data", {referrer: ""})`는 이 헤더를 보내지 않습니다. 스크립트가 동적으로 바꾼 meta 요소, 페이지 이동과 이미지·일반 스크립트 로더에는 아직 이 동작을 연결하지 않았습니다.
+문서 응답의 `Referrer-Policy`와 HTML 파서가 읽은 `<meta name="referrer">`를 적용합니다. 개별 호출에서 `referrerPolicy`와 `referrer`를 지정할 수 있습니다. 예를 들어 `fetch("/data", {referrer: ""})`는 이 헤더를 보내지 않습니다. 스크립트가 동적으로 바꾼 meta 요소, 페이지 이동과 이미지 로더에는 아직 이 동작을 연결하지 않았습니다.
 
 0.39.0부터 JavaScript와 JSON 모듈을 다른 출처에서도 가져올 수 있습니다. 예를 들어 `http://localhost:8000` 문서에서 `http://localhost:8001/app.js`를 가져올 때 서버가 문서 출처를 CORS로 허용해야 합니다. 이 검사는 모듈의 정적·동적 import에도 적용합니다. 허용 범위는 같은 호스트의 다른 포트, HTTP에서 HTTPS로의 전환, 루프백 주소 사이의 요청입니다.
 
@@ -105,6 +105,10 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.40.0부터 JavaScript와 JSON 모듈 요청에서 HTTP 리디렉션을 최대 20회 따라갑니다. 각 단계에서 목적지와 응답의 CORS 허용 여부를 검사합니다. 최종 응답이 MIME 유형과 무결성 검사를 통과해야 모듈을 실행합니다.
 
 예를 들어 `/start.js`가 `/v2/app.js`로 연결되면 그 안의 `import "./data.js"`는 `/v2/data.js`를 가져옵니다. `import.meta.url`과 `import.meta.resolve()`도 최종 주소를 사용합니다. 같은 문서에서 `/start.js`를 다시 가져오면 기존 모듈을 재사용합니다. `/v2/app.js`를 직접 가져오면 별개의 모듈로 처리합니다.
+
+0.41.0부터 HTML 파서와 JavaScript가 추가한 일반 `<script src>`에도 위의 호스트 범위와 리디렉션 한도를 적용합니다. `crossorigin`이 있으면 CORS를 검사합니다. 속성이 없으면 교차 출처에서 받은 파일은 JavaScript MIME 유형을 명시해야 합니다. 이때 서버의 `Cross-Origin-Resource-Policy`를 검사하고, 스크립트 실행 중 발생한 예외는 페이지에 `Script error.`로 알립니다. 다른 출처를 거쳐 같은 출처로 돌아와도 예외 내용은 숨깁니다.
+
+예외 정보를 공개할 수 있는 외부 일반 스크립트에서 `import("./data.js")`를 호출하면 최종 응답 주소를 기준으로 경로를 계산합니다. 타이머 안에서 호출해도 같은 규칙이 적용됩니다. 오류를 숨기는 스크립트는 기준 주소가 `about:blank`여서 이 상대 경로를 사용할 수 없습니다. 교차 출처 쿠키 전송, iframe 간 캐시 공유, 비동기 콜백에서 발생한 모든 오류의 출처 판별은 아직 지원하지 않습니다.
 
 ## 실행 패키지
 
@@ -216,7 +220,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `DOMException`의 이름과 메시지, 기존 오류 코드 및 상수와 `Error.isError()`를 지원합니다. 쿼리를 지울 때 일부 주소의 끝 공백 처리와 예외 스택에서 웹 표준 테스트의 기대값과 다른 결과가 있습니다. [검증 결과](upstream/README.md#검증)에서 Chromium과의 차이를 확인할 수 있습니다.
 
-문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 동일한 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 일반 스크립트 요청은 리디렉션을 따라가지 않습니다. 외부 스크립트의 `integrity` 속성과 모듈의 import map에 지정한 SHA-256, SHA-384, SHA-512 해시를 디코딩 전에 확인합니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
+문서의 `readyState`, `readystatechange`, `DOMContentLoaded`, 창의 `load`를 일부 지원합니다. 외부 일반 스크립트는 허용된 HTTP(S) 출처에서 문서당 최대 16개, 각각 1 MB까지 가져옵니다. 외부 스크립트의 `integrity` 속성과 모듈의 import map에 지정한 SHA-256, SHA-384, SHA-512 해시를 디코딩 전에 확인합니다. `--no-script`는 스크립트 로드와 실행을 비활성화합니다. 완전한 CSP 또는 SRI 검증은 제공하지 않습니다.
 
 타이머 API는 `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`을 지원합니다. `queueMicrotask`와 Promise 작업은 타이머 콜백이 끝날 때마다 실행합니다. `performance.now()`는 문서의 JS 실행 환경을 만든 뒤 경과한 시간을 밀리초로 돌려줍니다. 실제 창의 시간 간격은 화면을 그리는 비용과 프로세스 통신에 따라 달라질 수 있습니다. 백그라운드 탭의 타이머 제한과 문자열 콜백의 콘텐츠 보안 정책 검사는 구현하지 않았습니다.
 

@@ -42,14 +42,52 @@ pub fn execute(
     line: u32,
     cx: &mut Context,
 ) {
+    run(doc, script, source, url, line, None, cx)
+}
+
+pub fn external(
+    doc: &JsObject,
+    script: Option<&JsObject>,
+    source: &str,
+    url: &str,
+    origin: crate::modules::ClassicOrigin,
+    cx: &mut Context,
+) {
+    // ClassicScript::CreateFromResource reports the original URL without
+    // a fragment. The import base lives on the script record separately.
+    let file = url.split('#').next().unwrap_or_default();
+    run(doc, script, source, file, 1, Some(origin), cx)
+}
+
+fn run(
+    doc: &JsObject,
+    script: Option<&JsObject>,
+    source: &str,
+    url: &str,
+    line: u32,
+    origin: Option<crate::modules::ClassicOrigin>,
+    cx: &mut Context,
+) {
     let prev = update(doc, |n| {
         std::mem::replace(&mut n.current_script, script.cloned())
     });
-    let result =
-        cx.eval(boa_engine::Source::from_bytes(source).with_path(std::path::Path::new(url)));
+    let src = boa_engine::Source::from_bytes(source).with_path(std::path::Path::new(url));
+    let muted = origin.as_ref().is_some_and(|o| o.muted);
+    let result = if let Some(origin) = origin {
+        let mut metadata: boa_engine::HostDefined = Default::default();
+        metadata.insert(origin);
+        boa_engine::Script::parse_with_host_defined(src, None, metadata, cx)
+            .and_then(|s| s.evaluate(cx))
+    } else {
+        cx.eval(src)
+    };
     update(doc, |n| n.current_script = prev);
     if let Err(e) = result {
-        crate::events::report_at(e, url, crate::events::source_line(source, line), cx);
+        if muted {
+            crate::events::report_muted(cx);
+        } else {
+            crate::events::report_at(e, url, crate::events::source_line(source, line), cx);
+        }
     }
 }
 
@@ -140,7 +178,7 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
         {
             continue;
         }
-        let options =
+        let mut options =
             crate::modules::Options::new(field("crossorigin").as_deref(), field("referrerpolicy"));
         if let Some(src) = field("src") {
             let url = url::Url::parse(&base)
@@ -153,7 +191,8 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
                 if module {
                     ScriptType::Module(field("integrity"), options)
                 } else {
-                    ScriptType::Classic(field("integrity"))
+                    options.charset = field("charset");
+                    ScriptType::Classic(field("integrity"), options)
                 },
                 url.map(String::from).unwrap_or_default(),
                 None,

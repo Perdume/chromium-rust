@@ -60,3 +60,12 @@ and the local graph and reentrancy tests.
 `src/object/builtins/jssharedarraybuffer.rs` checks the internal backing
 length mode and copies the selected view with Boa's atomic byte loads.
 It exposes no mutable slice to the worker.
+
+## Classic script fetch options
+
+In `src/script.rs`, `Script::parse_with_host_defined` accepts a host metadata
+table when constructing a script record. The existing `parse` entry point
+supplies the same empty table as before. The browser uses this field to
+associate a response base URL and a browser-issued identifier with each
+external classic script. An import in a callback can then use its declaring
+script's fetch options even after document.currentScript has changed.

@@ -293,7 +293,18 @@ impl Realm {
                     }
                 } else if item["external"] == true {
                     let event = if let Some(code) = item["code"].as_str() {
-                        events::dom::execute(&self.doc, script, code, url, line, &mut self.cx);
+                        if let Some(origin) = modules::ClassicOrigin::from_reply(item) {
+                            events::dom::external(
+                                &self.doc,
+                                script,
+                                code,
+                                url,
+                                origin,
+                                &mut self.cx,
+                            );
+                        } else {
+                            events::dom::execute(&self.doc, script, code, url, line, &mut self.cx);
+                        }
                         self.cx.run_jobs()?;
                         "load"
                     } else {

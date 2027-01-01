@@ -396,6 +396,14 @@ pub fn source_line(source: &str, first: u32) -> u32 {
 
 pub fn report_at(error: JsError, file: &str, line: u32, cx: &mut Context) {
     eprintln!("script: {error}");
+    report_error(Some(error), file, line, cx);
+}
+
+pub fn report_muted(cx: &mut Context) {
+    report_error(None, "", 0, cx);
+}
+
+fn report_error(error: Option<JsError>, file: &str, line: u32, cx: &mut Context) {
     let Some(state) = cx.host_defined_mut().get_mut::<State>() else {
         return;
     };
@@ -404,10 +412,16 @@ pub fn report_at(error: JsError, file: &str, line: u32, cx: &mut Context) {
     }
     state.reporting = true;
     let result = (|| -> JsResult<()> {
-        let error = error.into_opaque(cx)?;
-        let message = error
-            .to_string(cx)
-            .unwrap_or(js_string!("Uncaught exception"));
+        // Never invoke a value's toString when the script has muted errors.
+        let (error, message) = if let Some(e) = error {
+            let error = e.into_opaque(cx)?;
+            let message = error
+                .to_string(cx)
+                .unwrap_or(js_string!("Uncaught exception"));
+            (error, message)
+        } else {
+            (JsValue::null(), js_string!("Script error."))
+        };
         let window = cx.global_object();
         let mut e = Event::new(js_string!("error"), cx);
         e.cancelable = true;

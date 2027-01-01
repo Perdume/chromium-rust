@@ -84,8 +84,9 @@ fn run(no_script: bool) -> (String, Vec<String>) {
                     "/js/module.js"=>("text/javascript","document.title+=document.currentScript===null&&document.readyState==='interactive'?'M':'X'"),
                     "/js/async.js"=>("text/javascript","document.getElementById('text').style.color='red';"),
                     "/js/bad.js"=>("text/plain","log+='bad'"),
+                    "/js/final.js"=>("text/javascript","log+='R'"),
                     "/js/redirect.js"=>{
-                        write!(conn,"HTTP/1.1 302 Found\r\nLocation: /unexpected.js\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                        write!(conn,"HTTP/1.1 302 Found\r\nLocation: /js/final.js\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
                         return;
                     }
                     _=>("text/javascript","log+='unexpected'"),
@@ -127,12 +128,13 @@ fn worker_keeps_state_and_honors_script_order() {
             "/js/async.js",
             "/js/bad.js",
             "/js/end.js",
+            "/js/final.js",
             "/js/module.js",
             "/js/redirect.js",
             "/js/slow.js"
         ]
     );
-    assert_eq!(out.trim(), "ABCDEFMGHI\n한글");
+    assert_eq!(out.trim(), "ABCDREFMGHI\n한글");
 }
 #[test]
 fn disabled_scripts_skip_fetch() {
@@ -144,6 +146,8 @@ fn disabled_scripts_skip_fetch() {
 #[path = "scripts/images.rs"]
 mod images;
 
+#[path = "scripts/classic.rs"]
+mod classic;
 #[path = "scripts/clone.rs"]
 mod clone;
 #[path = "scripts/cors.rs"]

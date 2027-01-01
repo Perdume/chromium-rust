@@ -59,12 +59,16 @@ fn resolve(spec: &str, base: &str) -> JsResult<Url> {
 pub struct Options {
     parent: Option<u64>,
     include: bool,
+    cors: bool,
+    pub(crate) charset: Option<String>,
     policy: Option<String>,
 }
 impl Options {
     pub fn new(cross_origin: Option<&str>, policy: Option<String>) -> Self {
         Self {
             parent: None,
+            cors: cross_origin.is_some(),
+            charset: None,
             include: cross_origin.is_some_and(|s| s.eq_ignore_ascii_case("use-credentials")),
             policy,
         }
@@ -109,7 +113,23 @@ pub fn base(cx: &Context) -> String {
         .clone()
 }
 
+#[derive(Debug, boa_gc::Trace, boa_gc::Finalize, boa_engine::JsData)]
+pub struct ClassicOrigin {
+    pub id: u64,
+    pub base: String,
+    pub muted: bool,
+}
+impl ClassicOrigin {
+    pub fn from_reply(data: &Value) -> Option<Self> {
+        Some(Self {
+            id: data["moduleId"].as_u64()?,
+            base: data["moduleUrl"].as_str()?.to_owned(),
+            muted: data["muted"] == true,
+        })
+    }
+}
 struct Loaded {
+    muted: bool,
     text: String,
     id: Option<u64>,
     url: Option<String>,
@@ -118,7 +138,8 @@ struct Loaded {
 fn request(url: &Url, kind: &str, integrity: Option<&str>, options: &Options) -> JsResult<Loaded> {
     let message = json!({"fetchModule":{
         "url":url.as_str(),"kind":kind,"integrity":integrity,
-        "parent":options.parent,"include":options.include,"policy":options.policy
+        "parent":options.parent,"include":options.include,"policy":options.policy,
+        "cors":options.cors,"charset":options.charset
     }});
     let mut output = io::stdout().lock();
     writeln!(output, "{message}")
@@ -130,6 +151,7 @@ fn request(url: &Url, kind: &str, integrity: Option<&str>, options: &Options) ->
     let mut data: Value = serde_json::from_str(&reply).map_err(|_| failure())?;
     match data["moduleResult"].take() {
         Value::String(text) => Ok(Loaded {
+            muted: data["muted"] == true,
             text,
             id: data["moduleId"].as_u64(),
             url: data["moduleUrl"].as_str().map(str::to_owned),
@@ -143,15 +165,16 @@ impl Map {
         self.imports.borrow_mut().resolve(spec, base)
     }
 
-    fn check(&self, url: &Url, classic: bool) -> JsResult<()> {
+    fn check(&self, url: &Url) -> JsResult<()> {
         if url.as_str().len() > 8192
             || !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
             || url.password().is_some()
-            || !self.document.borrow().as_ref().is_some_and(|origin| {
-                matches!(origin.scheme(), "http" | "https")
-                    && (!classic || origin.origin() == url.origin())
-            })
+            || !self
+                .document
+                .borrow()
+                .as_ref()
+                .is_some_and(|origin| matches!(origin.scheme(), "http" | "https"))
         {
             return Err(failure());
         }
@@ -174,7 +197,7 @@ impl Map {
         options: &Options,
         cx: &mut Context,
     ) -> Result<Rc<Record>, Fault> {
-        self.check(&url, false).map_err(|_| Fault::Fetch)?;
+        self.check(&url).map_err(|_| Fault::Fetch)?;
         let key = (url, kind);
         if let Some((file, cached)) = self.entries.borrow().get(&key) {
             return cached.clone().map_err(|error| Fault::Script {
@@ -189,7 +212,7 @@ impl Map {
         // module record and are cached with its URL and expected type.
         let rules = self.imports.borrow();
         let integrity = integrity.or_else(|| rules.integrity(&key.0));
-        let Loaded { text, id, url } = request(
+        let Loaded { text, id, url, .. } = request(
             &key.0,
             if kind == Kind::Json { "json" } else { "js" },
             integrity,
@@ -254,7 +277,7 @@ pub fn prepare_inline(source: &str, url: &str, line: u32, cx: &mut Context) -> I
 }
 
 pub enum ScriptType {
-    Classic(Option<String>),
+    Classic(Option<String>, Options),
     Module(Option<String>, Options),
     ImportMapError,
 }
@@ -309,16 +332,30 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
             );
         } else if matches!(script.kind, ScriptType::ImportMapError) {
             crate::events::emit(target, target, "error", cx)?;
-        } else if let ScriptType::Classic(integrity) = script.kind {
+        } else if let ScriptType::Classic(integrity, options) = script.kind {
             let code = Url::parse(&script.url)
                 .map_err(|_| failure())
                 .and_then(|url| {
-                    map.check(&url, true)?;
-                    request(&url, "classic", integrity.as_deref(), &Options::default())
-                        .map(|r| r.text)
+                    map.check(&url)?;
+                    let loaded = request(&url, "classic", integrity.as_deref(), &options)?;
+                    Ok((
+                        loaded.text,
+                        ClassicOrigin {
+                            id: loaded.id.ok_or_else(failure)?,
+                            base: loaded.url.ok_or_else(failure)?,
+                            muted: loaded.muted,
+                        },
+                    ))
                 });
-            let event = if let Ok(text) = code {
-                crate::events::dom::execute(&script.doc, Some(target), &text, &script.url, 1, cx);
+            let event = if let Ok((text, origin)) = code {
+                crate::events::dom::external(
+                    &script.doc,
+                    Some(target),
+                    &text,
+                    &script.url,
+                    origin,
+                    cx,
+                );
                 cx.run_jobs()?;
                 "load"
             } else {
@@ -342,13 +379,23 @@ impl ModuleLoader for Map {
             _ => return Err(failure()),
         };
         let base = self.base.borrow();
-        let from = referrer.path().and_then(Path::to_str).unwrap_or(&base);
+        let classic = match &referrer {
+            Referrer::Script(script) => script.host_defined().get::<ClassicOrigin>(),
+            _ => None,
+        };
+        let from = classic
+            .map(|s| s.base.as_str())
+            .or_else(|| referrer.path().and_then(Path::to_str))
+            .unwrap_or(&base);
         let url = self.resolve(&request.specifier().to_std_string_lossy(), from)?;
         drop(base);
         let cx = &mut context.borrow_mut();
         let options = match &referrer {
             Referrer::Module(module) => self.options_for(module),
-            _ => Options::default(),
+            _ => Options {
+                parent: classic.map(|s| s.id),
+                ..Options::default()
+            },
         };
         self.fetch(url, kind, None, &options, cx)
             .and_then(|record| record.prepare(&self, cx))

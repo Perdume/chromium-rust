@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.40.0"
+version = "0.41.0"
 dependencies = [
  "base64",
  "blink-media",
@@ -255,6 +255,7 @@ dependencies = [
  "boa_interner",
  "boa_parser",
  "chromium-number",
+ "cssparser",
  "data-url",
  "encoding_rs",
  "getrandom",

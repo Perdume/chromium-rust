@@ -13,7 +13,7 @@ use super::*;
 use boa_engine::object::ConstructorBuilder;
 pub use bridge::{connect, elements, resume, snapshot};
 use mutations::Change;
-pub use scripts::execute;
+pub use scripts::{execute, external};
 
 #[derive(Trace, Finalize)]
 pub(in crate::events) struct Node {
@@ -638,6 +638,9 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             if name == "getElementsByTagName" {
                 return lists::tags(o, query, cx);
             }
+            if name != "getElementById" && !valid_selector_list(&query) {
+                return Err(event::exception("SyntaxError", cx)?);
+            }
             let mut results = descendants(o).filter(|item| {
                 if kind(item) != 1 {
                     return false;
@@ -656,6 +659,43 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         }
         _ => edit::mutate(name, o, args, cx),
     }
+}
+// SelectorQueryCache::Add rejects syntax errors before traversing the DOM.
+// Validate top-level list separators and pseudo names for our subset. CSS
+// tokenization keeps punctuation inside strings and nested blocks isolated.
+fn valid_selector_list(query: &str) -> bool {
+    use cssparser::{Parser, Token};
+    let mut parser = Parser::new(query);
+    let mut nonempty = false;
+    while let Ok(token) = parser.next() {
+        match token {
+            Token::Comma => {
+                if !nonempty {
+                    return false;
+                }
+                nonempty = false;
+                continue;
+            }
+            Token::Colon => {
+                let mut name = parser.next_including_whitespace();
+                if matches!(name, Ok(Token::Colon)) {
+                    name = parser.next_including_whitespace();
+                }
+                if !matches!(name, Ok(Token::Ident(_) | Token::Function(_))) {
+                    return false;
+                }
+            }
+            Token::Delim('.') => {
+                if !matches!(parser.next_including_whitespace(), Ok(Token::Ident(_))) {
+                    return false;
+                }
+            }
+            token if token.is_parse_error() => return false,
+            _ => {}
+        }
+        nonempty = true;
+    }
+    nonempty
 }
 fn matches_selector(item: &JsObject, q: &str) -> bool {
     let mut parts = q.split_ascii_whitespace().rev();

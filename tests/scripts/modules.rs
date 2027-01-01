@@ -133,6 +133,8 @@ pub(super) fn serve_listeners(
     // window error object identity, script events and order of delivery.
     let cors_exception = path.contains("/module/crossorigin-") && path.ends_with("-same.sub.html");
     let expected_exception = cors_exception
+        || path.ends_with("/muted-errors.sub.html")
+        || path == "/visible-errors"
         || path.starts_with("/module/") && path.contains("error-")
         || path == "/module/specifier-error.html"
         || path == "/import-maps/multiple-import-maps/with-errors.html"

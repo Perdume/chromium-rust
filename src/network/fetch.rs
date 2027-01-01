@@ -76,7 +76,7 @@ fn target(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
     Some(url)
 }
 
-pub(super) fn resolve(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
+pub(crate) fn resolve(origin: &Url, raw: &str, allow_cross_origin: bool) -> Option<Url> {
     if raw.len() > 65536 {
         return None;
     }

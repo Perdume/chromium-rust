@@ -1,12 +1,25 @@
 mod cors;
 mod fetch;
-mod module;
 mod redirect;
 mod referrer;
-pub use module::{ModuleRequest, ModuleSource};
+mod script;
+pub(crate) use fetch::resolve;
+pub use script::{ScriptRequest, ScriptSource};
 pub struct LoadedScript {
     pub code: String,
-    pub module: Option<ModuleSource>,
+    pub source: ScriptSource,
+}
+impl LoadedScript {
+    pub fn frame(self, sources: &mut Vec<ScriptSource>) -> Value {
+        let base = if self.source.muted {
+            "about:blank"
+        } else {
+            self.source.url.as_str()
+        };
+        let data = serde_json::json!({"code":self.code,"moduleId":sources.len(),"moduleUrl":base,"muted":self.source.muted});
+        sources.push(self.source);
+        data
+    }
 }
 use blitz_traits::net::{DataUriNetProvider, NetHandler, NetProvider, Request};
 pub use fetch::Fetch;
@@ -46,7 +59,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.40 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.41 (Linux; Blitz)")
             .build();
         Self {
             web: config.into(),
@@ -100,17 +113,17 @@ impl Client {
 
     fn read_script(&self, url: &Url, mut kind: ScriptKind) -> Option<LoadedScript> {
         let mut final_url = url.clone();
-        let mut response = match &mut kind {
-            ScriptKind::Module { request, .. } => request.load(&self.web, &mut final_url)?,
-            ScriptKind::Classic { .. } => self
-                .web
-                .get(url.as_str())
-                .config()
-                .max_redirects(0)
-                .build()
-                .call()
-                .ok()?,
+        let module = matches!(kind, ScriptKind::Module { .. });
+        let (request, integrity) = match &mut kind {
+            ScriptKind::Classic {
+                request, integrity, ..
+            }
+            | ScriptKind::Module {
+                request, integrity, ..
+            } => (request, integrity),
         };
+        let mut response = request.load(&self.web, &mut final_url, integrity)?;
+        let source = request.source(&final_url, module.then_some(response.headers()));
         if !response.status().is_success() {
             return None;
         }
@@ -123,7 +136,7 @@ impl Client {
         let mime = response.body().mime_type().unwrap_or("");
         let label = match &kind {
             ScriptKind::Classic { charset, .. } => {
-                if !crate::blink::loader::allowed_response(mime, nosniff) {
+                if !crate::blink::loader::allowed_response(mime, nosniff || source.muted) {
                     return None;
                 }
                 response
@@ -155,9 +168,9 @@ impl Client {
         if !crate::blink::integrity::verify(integrity, &bytes) {
             return None;
         }
-        if let ScriptKind::Module { request, .. } = kind {
+        if module {
             return Some(LoadedScript {
-                module: Some(request.source(&final_url, response.headers())),
+                source,
                 code: String::from_utf8_lossy(
                     bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
                 )
@@ -165,7 +178,7 @@ impl Client {
             });
         }
         Some(LoadedScript {
-            module: None,
+            source,
             code: crate::blink::decoder::decode(&bytes, "text/javascript", label.as_deref()),
         })
     }
@@ -246,11 +259,12 @@ impl Tracker {
 }
 pub enum ScriptKind {
     Classic {
+        request: Box<ScriptRequest>,
         charset: Option<String>,
         integrity: String,
     },
     Module {
-        request: Box<ModuleRequest>,
+        request: Box<ScriptRequest>,
         json: bool,
         integrity: String,
     },
