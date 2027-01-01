@@ -1,0 +1,11 @@
+[package]
+name = "chromium-rust"
+version = "0.1.0"
+edition = "2024"
+description = "Open web pages in an isolated Chromium session"
+
+[dependencies]
+clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
+ctrlc = { version = "3", features = ["termination"] }
+tempfile = { version = "3", default-features = false }
+url = "2"
