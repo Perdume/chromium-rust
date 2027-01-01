@@ -8,6 +8,10 @@
 
 전체 범위를 조사할 때는 `./upstream/source-archive.sh ../archive`로 [Debian 소스 패키지](https://deb.debian.org/debian/pool/main/c/chromium/chromium_156.0.8078.159-1.dsc)의 orig 아카이브를 받아 체크섬을 검증하고 C++ 및 관련 파일을 추출합니다. 673,388,456바이트의 압축 파일에서 .cc와 .cpp 파일 106,342개를 확인했습니다. 이 수에는 테스트와 외부 라이브러리가 포함됩니다. Debian이 일부 파일을 제외하므로 공식 저장소 전체의 파일 수나 이식 진척률로 해석할 수 없습니다.
 
+## JavaScript 실행기 수정
+
+0.22.1부터 [Boa 0.22.0의 Rust 소스와 수정 기록](../script/boa_engine/PATCH.md)을 포함합니다. 쓰기 크기를 계산하는 JavaScript 콜백이 다른 함수에서 예외를 받았을 때, Boa의 `handle_throw`가 호출 스택을 잘못 복원해 바깥 함수 호출이 실패하는 문제를 고쳤습니다. 회귀 검사는 콜백 오류 객체의 동일성과 호출 전후 인수를 모두 확인합니다. 이 수정은 V8 이식 범위에 포함하지 않습니다.
+
 ## 원본과의 대응
 
 | 원본 파일 및 함수 | Rust 구현 | 확인한 범위 |

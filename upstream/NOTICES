@@ -1,8 +1,9 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.22.0.
+Rust translations and modifications for chromium-rust 0.22.1.
 The Blink portions originally licensed under GNU Library GPL v2 or later
 are redistributed under LGPL v2.1 or later. See LGPL-2.1.
+The modified boa_engine and boa_string crates use the MIT license in BOA-LICENSE-MIT.
 Chromium, V8 and Skia BSD terms are included in the accompanying license files.
 
 third_party/blink/renderer/core/html/parser/html_parser_idioms.cc

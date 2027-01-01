@@ -55,7 +55,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "blink-media"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "cssparser",
 ]
@@ -79,8 +79,6 @@ dependencies = [
 [[package]]
 name = "boa_engine"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d6aaf7fdc4299df68adb67e1a5440a51d34630a1f5271b9698fd74bc97b60d9"
 dependencies = [
  "aligned-vec",
  "arrayvec",
@@ -240,14 +238,14 @@ dependencies = [
 
 [[package]]
 name = "chromium-number"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "num-bigint",
 ]
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "base64",
  "blink-media",

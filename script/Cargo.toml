@@ -1,6 +1,6 @@
 [package]
 name="chromium-rust-js"
-version = "0.22.0"
+version = "0.22.1"
 edition="2024"
 
 [dependencies]
@@ -28,8 +28,10 @@ debug=0
 opt-level=1
 
 [patch.crates-io]
+boa_engine = { path = "boa_engine" }
 boa_string = { path = "boa_string" }
 
 [workspace]
+exclude = ["boa_engine"]
 members = ["number", "boa_string"]
 resolver = "3"

@@ -357,6 +357,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     #[test]
+    fn nested_callback_throw_preserves_caller() {
+        let input = json!({"virtualTime":true,"nodes":[],"selectors":{},"scripts":[r#"
+            const expected = new Error("size failed");
+            function nested() { throw expected }
+            function compute() { return nested() }
+            const writer = new WritableStream({}, {size() { return compute() }}).getWriter();
+            function check(left, result, right) {
+                result.catch(e => { document.title = [left, e === expected, right].join("/") });
+            }
+            check("left", writer.write("x"), "right");
+        "#,{"phase":"complete"}],"pumpMs":10});
+        assert_eq!(evaluate(input).unwrap()["title"], "left/true/right");
+    }
+
+    #[test]
     fn reads_and_updates_an_element() {
         let result=evaluate(json!({
             "selectors":{"#answer":0}, "nodes":[{"id":"answer","textContent":"hello","style":{}}],
