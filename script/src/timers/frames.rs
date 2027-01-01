@@ -26,6 +26,7 @@ pub(super) struct Frames {
     last_id: i32,
     pub deadline: Option<u64>,
     hidden: bool,
+    update: bool,
     timestamp_ms: f64,
 }
 
@@ -35,7 +36,7 @@ impl Frames {
     }
 
     fn reschedule(&mut self, now: u64) {
-        if self.hidden || self.pending.is_empty() {
+        if self.hidden || (!self.update && self.pending.is_empty()) {
             self.deadline = None;
         } else if self.deadline.is_none() {
             self.deadline = Some((now / INTERVAL + 1) * INTERVAL);
@@ -61,7 +62,7 @@ impl Frames {
                 break;
             }
         }
-        if self.pending.is_empty() {
+        if !self.update && self.pending.is_empty() {
             self.deadline = None;
         }
     }
@@ -83,6 +84,13 @@ fn cancel(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> 
     let id = crate::numbers::double_to_i32(arg.to_number(cx)?);
     Frames::get(cx).cancel(id);
     Ok(JsValue::undefined())
+}
+
+pub fn request_update(cx: &mut Context) {
+    let now = elapsed(cx);
+    let frames = Frames::get(cx);
+    frames.update = true;
+    frames.reschedule(now);
 }
 
 pub fn set_visible(cx: &mut Context, visible: bool) -> bool {
@@ -109,6 +117,11 @@ fn execute_frame(cx: &mut Context, frame_us: u64) -> JsResult<()> {
     let legacy = state.wall_origin_ms as f64 + timestamp;
     let frames = &mut state.frames;
     frames.timestamp_ms = timestamp;
+    frames.deadline = None;
+    frames.update = false;
+    crate::media::notify(cx)?;
+    // Requests made by resize and media listeners join this frame.
+    let frames = Frames::get(cx);
     frames.deadline = None;
     debug_assert!(frames.running.is_empty());
     std::mem::swap(&mut frames.pending, &mut frames.running);

@@ -10,6 +10,11 @@ p {font-size:16px;line-height:1.5}
 small {font-size:13px;letter-spacing:1px;color:#346d65}
 img {display:block;width:100%;height:auto;border-radius:12px}
 #details {font-weight:bold;color:#346d65}
+@media (max-width:600px) {
+  body {background:#fff4e8;color:#48283a}
+  small, #details {color:#9d4339}
+  h1 {font-size:26px}
+}
 </style>
 <main>
 <small>CHROMIUM RUST  /  PICTURE</small>
@@ -24,11 +29,15 @@ src="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='900
 <p>창을 좁히거나 페이지를 확대하면 푸른 산이 노을로 바뀝니다.</p>
 </main>
 <script>
-window.onload = () => {
-  const image = document.getElementById('landscape');
+const narrow = matchMedia('(max-width: 600px)');
+function describe() {
+  const scene = narrow.matches ? '노을' : '푸른 산';
   document.getElementById('details').textContent =
-    '처음 열었을 때  ·  화면 ' + innerWidth + ' CSS px  ·  이미지 ' +
-    image.naturalWidth + ' × ' + image.naturalHeight;
-};
+    scene + '  ·  화면 너비 ' + innerWidth + ' CSS px  ·  배율 ' +
+    Math.round(devicePixelRatio * 100) + '%';
+}
+narrow.addEventListener('change', describe);
+window.addEventListener('resize', describe);
+describe();
 </script>
 </html>

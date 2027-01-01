@@ -1,4 +1,4 @@
-# Chromium Rust 0.9.0
+# Chromium Rust 0.10.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -15,6 +15,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.8.0에서는 Blink 타이머의 등록, 취소, 중첩과 반복 처리를 Rust로 옮겼습니다. 창에서는 문서마다 타이머가 동작하고 페이지 이동이나 탭 닫기 때 해당 문서의 예약이 사라집니다. `examples/timers.html`은 250ms마다 카운터를 갱신한 뒤 마이크로태스크를 실행합니다.
 
 0.9.0에서는 Blink의 애니메이션 프레임 콜백과 시간 정밀도 보정 코드를 옮겼습니다. `examples/frames.html`은 `requestAnimationFrame`으로 2초 동안 서로 다른 속도로 움직이는 막대 세 개를 그립니다. 탭을 전환하면 비활성 탭의 프레임 요청을 보류하고 다시 선택하면 실행합니다.
+
+0.10.0에서는 Blink의 미디어 쿼리 판정과 변경 알림을 이식했습니다. `matchMedia`와 반응형 이미지의 조건을 공용 Rust 모듈에서 계산합니다. `examples/responsive.html`에서 창 너비를 바꾸면 CSS가 배경색을 바꾸고, `<picture>`가 풍경을 고르고, JavaScript가 풍경 이름과 화면 정보를 갱신합니다.
 
 ## 실행 패키지
 
@@ -99,3 +101,5 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 타이머 API는 `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`을 지원합니다. `queueMicrotask`와 Promise 작업은 타이머 콜백이 끝날 때마다 실행합니다. `performance.now()`는 문서의 JS 실행 환경을 만든 뒤 경과한 시간을 밀리초로 돌려줍니다. 실제 창의 시간 간격은 화면을 그리는 비용과 프로세스 통신에 따라 달라질 수 있습니다. 백그라운드 탭의 타이머 제한과 문자열 콜백의 콘텐츠 보안 정책 검사는 구현하지 않았습니다.
 
 `requestAnimationFrame`과 `cancelAnimationFrame`은 같은 프레임 안에서의 취소와 다음 프레임 예약을 지원합니다. 프레임 간격은 Chromium의 기본값 16,666µs입니다. 실제 모니터의 수직 동기 신호는 사용하지 않습니다. `document.timeline.currentTime`은 마지막으로 실행한 프레임의 시각을 나타냅니다. `document.hidden`, `visibilityState`, `visibilitychange`는 탭 전환에 연동됩니다. `getElementsByTagName`은 JS에 전달된 노드에서 찾은 결과를 배열로 반환합니다. 동적인 HTMLCollection과 전체 Web Animations API는 지원하지 않습니다.
+
+`window.matchMedia`에서 `matches`, `media`, `onchange`, `addListener`와 `removeListener`, `change` 이벤트 등록과 해제를 지원합니다. 창의 크기 변경과 미디어 조건 변경은 다음 프레임에 순서대로 전달됩니다. 중첩 문서와 전체 DOM 이벤트 전파는 미지원입니다. CSS 스타일시트는 Stylo가 판정하며, 일부 쿼리와 기기 특성에서 JavaScript 결과와 차이가 있을 수 있습니다. 현재 화면 설정은 밝은 테마, 마우스 입력과 일반 색상 범위를 가정합니다.

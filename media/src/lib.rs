@@ -1,21 +1,29 @@
 // Rust port of SizesAttributeParser and SizesMathFunctionParser.
 // See upstream/NOTICES. cssparser supplies CSS tokens and block boundaries.
+mod query;
 use cssparser::{Delimiter, ParseError, Parser, Token};
 
 type Result<T> = std::result::Result<T, ParseError<()>>;
 
-#[derive(Clone, Copy)]
-pub(super) struct Media {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Media {
     pub width: f32,
     pub height: f32,
     pub dpr: f32,
 }
 
 // Keep lengths distinct from scalar factors through every nested operation.
+#[derive(Clone, Copy, PartialEq)]
+enum Dimension {
+    Scalar,
+    Length,
+    Resolution,
+}
+
 #[derive(Clone, Copy)]
 struct Value {
     number: f64,
-    length: bool,
+    kind: Dimension,
 }
 
 impl Media {
@@ -41,14 +49,24 @@ impl Media {
             return Err(ParseError::unexpected_token());
         }
         match p.next()?.clone() {
-            Token::Dimension { value, unit, .. } => Ok(Value {
-                number: f64::from(value)
-                    * self.unit(&unit).ok_or_else(ParseError::unexpected_token)?,
-                length: true,
-            }),
+            Token::Dimension { value, unit, .. } => {
+                let (kind, scale) = match unit.to_ascii_lowercase().as_str() {
+                    "dpi" => (Dimension::Resolution, 1. / 96.),
+                    "dpcm" => (Dimension::Resolution, 2.54 / 96.),
+                    "x" | "dppx" => (Dimension::Resolution, 1.),
+                    _ => (
+                        Dimension::Length,
+                        self.unit(&unit).ok_or_else(ParseError::unexpected_token)?,
+                    ),
+                };
+                Ok(Value {
+                    number: f64::from(value) * scale,
+                    kind,
+                })
+            }
             Token::Number { value, .. } => Ok(Value {
                 number: f64::from(value),
-                length: false,
+                kind: Dimension::Scalar,
             }),
             Token::ParenthesisBlock => p.parse_nested_block(|q| self.sum(q, depth + 1)),
             Token::Function(name) => p.parse_nested_block(|q| {
@@ -61,7 +79,7 @@ impl Media {
                 }
                 let args = q.parse_comma_separated(|inner| self.sum(inner, depth + 1))?;
                 let first = args[0];
-                if args.iter().any(|arg| arg.length != first.length) {
+                if args.iter().any(|arg| arg.kind != first.kind) {
                     return Err(ParseError::unexpected_token());
                 }
                 let number = match name.as_str() {
@@ -89,15 +107,17 @@ impl Media {
             };
             let factor = self.atom(p, depth)?;
             if divide {
-                if factor.length || factor.number == 0. {
+                if factor.kind != Dimension::Scalar || factor.number == 0. {
                     return Err(ParseError::unexpected_token());
                 }
                 result.number /= factor.number;
             } else {
-                if factor.length && result.length {
+                if factor.kind != Dimension::Scalar && result.kind != Dimension::Scalar {
                     return Err(ParseError::unexpected_token());
                 }
-                result.length |= factor.length;
+                if factor.kind != Dimension::Scalar {
+                    result.kind = factor.kind;
+                }
                 result.number *= factor.number;
             }
         }
@@ -114,7 +134,7 @@ impl Media {
                 break;
             };
             let term = self.product(p, depth)?;
-            if term.length != result.length {
+            if term.kind != result.kind {
                 return Err(ParseError::unexpected_token());
             }
             result.number += sign * term.number;
@@ -131,85 +151,13 @@ impl Media {
         };
         p.reset(&start);
         let value = self.atom(p, 0)?;
-        if !value.length || !value.number.is_finite() || (!math && value.number < 0.) {
+        if value.kind != Dimension::Length
+            || !value.number.is_finite()
+            || (!math && value.number < 0.)
+        {
             return Err(ParseError::unexpected_token());
         }
         Ok(value.number.clamp(0., f32::MAX as f64) as f32)
-    }
-    fn feature(self, p: &mut Parser<'_>) -> Result<bool> {
-        let name = p.expect_ident_cloned()?.to_ascii_lowercase();
-        p.expect_colon()?;
-        if name == "orientation" {
-            let orientation = if self.width > self.height {
-                "landscape"
-            } else {
-                "portrait"
-            };
-            return Ok(p.expect_ident()?.eq_ignore_ascii_case(orientation));
-        }
-        let (prefix, feature) = name
-            .split_once('-')
-            .filter(|(k, _)| matches!(*k, "min" | "max"))
-            .unwrap_or(("", name.as_str()));
-        let (actual, target) = match feature {
-            "width" => (self.width, self.length(p)?),
-            "height" => (self.height, self.length(p)?),
-            "resolution" => {
-                let Token::Dimension { value, unit, .. } = p.next()?.clone() else {
-                    return Err(ParseError::unexpected_token());
-                };
-                (
-                    self.dpr,
-                    match unit.to_ascii_lowercase().as_str() {
-                        "dppx" | "x" => value,
-                        "dpi" => value / 96.,
-                        "dpcm" => value * 2.54 / 96.,
-                        _ => return Err(ParseError::unexpected_token()),
-                    },
-                )
-            }
-            _ => return Err(ParseError::unexpected_token()),
-        };
-        Ok(match prefix {
-            "min" => actual >= target,
-            "max" => actual <= target,
-            _ => actual == target,
-        })
-    }
-    // Unknown conditions stay invalid even when negated.
-    fn condition(self, p: &mut Parser<'_>, allow_type: bool) -> Result<bool> {
-        let negate = p.try_parse(|q| q.expect_ident_matching("not")).is_ok();
-        let mut matched = if allow_type
-            && (p.try_parse(|q| q.expect_ident_matching("screen")).is_ok()
-                || p.try_parse(|q| q.expect_ident_matching("all")).is_ok())
-        {
-            true
-        } else if allow_type && p.try_parse(|q| q.expect_ident_matching("print")).is_ok() {
-            false
-        } else {
-            p.expect_parenthesis_block()?;
-            p.parse_nested_block(|q| self.feature(q))?
-        };
-        while p.try_parse(|q| q.expect_ident_matching("and")).is_ok() {
-            p.expect_parenthesis_block()?;
-            matched &= p.parse_nested_block(|q| self.feature(q))?;
-        }
-        Ok(matched != negate)
-    }
-    pub fn matches(self, media: &str) -> bool {
-        if media.trim().is_empty() {
-            return true;
-        }
-        let mut parser = Parser::new(media);
-        while !parser.is_exhausted() {
-            if parser
-                .parse_until_after(Delimiter::Comma, |p| self.condition(p, true))
-                .unwrap_or(false)
-            {
-                return true;
-            }
-        }
-        false
     }
     pub fn size(self, sizes: &str, auto: Option<f32>) -> f32 {
         let mut parser = Parser::new(sizes);
@@ -218,7 +166,7 @@ impl Media {
                 if p.try_parse(|q| q.expect_ident_matching("auto")).is_ok() {
                     return Ok(auto.unwrap_or(self.width));
                 }
-                if let Ok(false) = p.try_parse(|q| self.condition(q, false)) {
+                if let Ok(false) = p.try_parse(|q| self.size_condition(q)) {
                     return Err(ParseError::unexpected_token());
                 }
                 self.length(p)

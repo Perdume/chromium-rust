@@ -172,7 +172,7 @@ impl Worker {
         let viewport = page.doc.viewport();
         let (width, height) = viewport.logical_size();
         request["visible"] = json!(page.scripts != Mode::Background);
-        request["viewport"] = json!([width.round(), height.round(), viewport.scale()]);
+        request["viewport"] = json!([width, height, viewport.scale()]);
         let mut images = Vec::new();
         let mut remaining = 1_000_000usize;
         for (index, id) in self.ids.iter().enumerate() {

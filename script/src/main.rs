@@ -1,3 +1,4 @@
+mod media;
 mod numbers;
 mod timers;
 mod uri;
@@ -76,11 +77,17 @@ const EVENTS: &[&str] = &[
     "readystatechange",
     "load",
     "error",
+    "resize",
     "visibilitychange",
     "webkitvisibilitychange",
 ];
 
-fn on_lifecycle(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+fn on_lifecycle(
+    this: &JsValue,
+    args: &[JsValue],
+    cx: &mut Context,
+    remove: bool,
+) -> JsResult<JsValue> {
     let [event, f, ..] = args else {
         return Ok(JsValue::undefined());
     };
@@ -89,7 +96,16 @@ fn on_lifecycle(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<
         let target = this.as_object().unwrap_or_else(|| cx.global_object());
         let key = JsString::from(format!("_events_{name}"));
         if let Some(list) = target.get(key, cx)?.as_object() {
-            JsArray::from_object(list)?.push(f.clone(), cx)?;
+            let list = JsArray::from_object(list)?;
+            match (remove, list.index_of(f.clone(), None, cx)?) {
+                (false, None) => {
+                    list.push(f.clone(), cx)?;
+                }
+                (true, Some(idx)) => {
+                    list.set(idx, JsValue::undefined(), true, cx)?;
+                }
+                _ => {}
+            }
         }
     }
     Ok(JsValue::undefined())
@@ -180,6 +196,7 @@ struct Realm {
 impl Realm {
     fn new(data: &Value) -> JsResult<Self> {
         let mut cx = timers::context(data["virtualTime"] == true)?;
+        media::install(&mut cx)?;
         uri::install(&mut cx)?;
         numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
@@ -242,19 +259,29 @@ impl Realm {
             )
             .build();
         for receiver in [&doc, &cx.global_object()] {
-            let add =
-                FunctionObjectBuilder::new(cx.realm(), NativeFunction::from_fn_ptr(on_lifecycle))
-                    .name(js_string!("addEventListener"))
+            for (name, callback) in [
+                (
+                    js_string!("addEventListener"),
+                    NativeFunction::from_fn_ptr(|t, a, c| on_lifecycle(t, a, c, false)),
+                ),
+                (
+                    js_string!("removeEventListener"),
+                    NativeFunction::from_fn_ptr(|t, a, c| on_lifecycle(t, a, c, true)),
+                ),
+            ] {
+                let add = FunctionObjectBuilder::new(cx.realm(), callback)
+                    .name(name.clone())
                     .length(2)
                     .build();
-            receiver.define_property_or_throw(
-                js_string!("addEventListener"),
-                PropertyDescriptor::builder()
-                    .value(add)
-                    .configurable(true)
-                    .writable(true),
-                &mut cx,
-            )?;
+                receiver.define_property_or_throw(
+                    name,
+                    PropertyDescriptor::builder()
+                        .value(add)
+                        .configurable(true)
+                        .writable(true),
+                    &mut cx,
+                )?;
+            }
             for name in EVENTS {
                 receiver.define_property_or_throw(
                     JsString::from(format!("_events_{name}")),
@@ -316,14 +343,26 @@ impl Realm {
             }
             cx.run_jobs()?;
         }
-        if let Some(view) = data["viewport"].as_array() {
-            for (name, n) in ["innerWidth", "innerHeight", "devicePixelRatio"]
-                .into_iter()
-                .zip(view)
-            {
-                if let Some(v) = n.as_f64() {
-                    cx.global_object().set(JsString::from(name), v, false, cx)?;
-                }
+        if let (Some(w), Some(h), Some(scale)) = (
+            data["viewport"][0].as_f64(),
+            data["viewport"][1].as_f64(),
+            data["viewport"][2].as_f64(),
+        ) {
+            media::update(
+                cx,
+                blink_media::Media {
+                    width: w as f32,
+                    height: h as f32,
+                    dpr: scale as f32,
+                },
+            );
+            for (name, value) in [
+                ("innerWidth", w.round()),
+                ("innerHeight", h.round()),
+                ("devicePixelRatio", scale),
+            ] {
+                cx.global_object()
+                    .set(JsString::from(name), value, false, cx)?;
             }
         }
         for pair in data["images"].as_array().into_iter().flatten() {

@@ -1,7 +1,8 @@
 // HTMLImageElement::FindBestFitImageFromPictureParent and SelectSourceURL.
 // See upstream/NOTICES for copyright and licensing.
-use super::{sizes::Media, srcset};
+use super::srcset;
 use crate::network::Resources;
+use blink_media::Media;
 use blitz_dom::{BaseDocument, Node, NodeId, node::ImageData};
 use blitz_paint::blink::LayoutUnit;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};

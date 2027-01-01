@@ -1,0 +1,11 @@
+[package]
+name = "blink-media"
+version = "0.10.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cssparser = "0.38"
+
+[dev-dependencies]
+serde_json = "1"

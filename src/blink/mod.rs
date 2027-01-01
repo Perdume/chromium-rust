@@ -4,7 +4,6 @@ pub mod images;
 pub mod loader;
 mod meta;
 mod natural_sizing;
-mod sizes;
 mod srcset;
 pub mod tree;
 

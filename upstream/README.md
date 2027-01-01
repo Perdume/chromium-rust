@@ -25,7 +25,11 @@
 | Blink timing/time_clamper.cc 및 .h | script/src/timers/clock.rs | ClampTimeResolution, ThresholdFor, ToDouble, MurmurHash3, 부호 및 오버플로 처리 |
 | Blink dom/document.cc, execution_context/execution_context.cc | script/src/main.rs | hidden과 visibilityState, visibilitychange 전송, 콜백 예외에 대한 error 이벤트 일부 |
 | Blink html_srcset_parser.cc | src/blink/srcset.rs | 후보 구분, w·h·x 유효성 검사, 밀도 정규화와 중복 제거, 일반 및 구형 선택 방식, 고밀도 후보 재사용 |
-| Blink sizes_attribute_parser.cc, sizes_math_function_parser.cc | src/blink/sizes.rs | 조건에 따른 길이 선택, 스칼라와 길이 구분, calc·min·max·clamp 계산 |
+| Blink css/parser/media_query_parser.cc, conditional_parser.cc, css/conditional_exp_node.cc, media_list.cc, media_query.cc | media/src/query.rs | 미디어 유형과 제한어, 중첩 조건의 참·거짓·미확정 처리, 목록 단위 오류 복구와 일부 직렬화 |
+| Blink css/media_query_evaluator.cc, platform/geometry/layout_unit.h | media/src/query.rs | 길이와 해상도, 비율, 음수, 범위 연산자, 1/64 CSS 픽셀의 비교 허용 오차 |
+| Blink css/media_query_matcher.cc, media_query_list.cc 및 .idl, media_query_list_event.h 및 .idl | script/src/media.rs | matchMedia, 목록별 조건과 콜백 유지, 변경 판정 및 이벤트, 이전 리스너 API |
+| Blink page/page_animator.cc, dom/scripted_animation_controller.cc | script/src/timers/frames.rs, src/engine.rs, src/script.rs | 뷰포트와 배율 전달, 프레임별 resize 및 미디어 변경 이벤트 후 애니메이션 콜백 실행 |
+| Blink sizes_attribute_parser.cc, sizes_math_function_parser.cc | media/src/lib.rs | 조건에 따른 길이 선택, 스칼라와 길이 구분, calc·min·max·clamp 계산 |
 | Blink html_image_element.cc | src/blink/images.rs, src/blink/tree.rs | FindBestFitImageFromPictureParent, SelectSourceURL, SetBestFitURLAndDPRFromImageCandidate 일부와 DOM 연결 |
 | Blink image_loader.cc, layout_unit.h, physical_size.h | src/blink/images.rs, paint/src/blink/layout_unit.rs | DensityCorrectedNaturalSize의 26.6 고정소수점 변환과 비트맵의 밀도 보정 |
 | Blink natural_sizing_info.cc 및 .h | src/blink/natural_sizing.rs | SVG의 naturalWidth와 naturalHeight를 계산하는 ConcreteObjectSizeImpl과 300×150 기본 크기 |
@@ -49,6 +53,7 @@ cargo test --workspace --locked
 cargo test --locked --manifest-path script/Cargo.toml
 ./upstream/fetch.sh ../reference
 python3 upstream/image-fixtures.py ../reference
+python3 upstream/media-fixtures.py ../reference
 python3 upstream/number-powers.py ../reference
 python3 upstream/timer-fixtures.py ../reference
 git diff --exit-code -- tests/upstream script/tests/upstream script/src/numbers/powers.rs
@@ -60,6 +65,10 @@ cmp script/tests/upstream/testharness.js "$wpt/resources/testharness.js"
 for file in script/tests/upstream/animation-frames/*.html; do
     cmp "$file" "$wpt/html/webappapis/animation-frames/${file##*/}"
 done
+for file in script/tests/upstream/cssom-view/*.html; do
+    cmp "$file" "$wpt/css/cssom-view/${file##*/}"
+done
+./upstream/compare-media.sh ../reference
 ./upstream/compare-time.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
@@ -77,12 +86,20 @@ done
 - `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `compare-time.sh`는 검증된 Blink 파일에서 TimeClamper 메서드 본문을 추출해 C++20으로 컴파일합니다. time-reference.cc로 동일한 시드와 정수 시간 10만 쌍을 공급해 100µs와 5µs 해상도의 결과 20만 건을 비교합니다. 정수 최솟값과 최댓값, 부호, 100억µs 경계가 포함됩니다. 일반 테스트에서 제외되는 compare_time_clamper를 별도로 실행합니다.
-- 선택적 비교 스크립트 네 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- Blink media_query_evaluator_test.cc에서 화면, 뷰포트, 소수점 크기 두 그룹, 빠른 화면 갱신, CSSMediaQueries4 및 GeneralEnclosed의 7개 표 전체를 추출해 총 181개 결과를 검사합니다. g_screen_test_cases의 color 조건 두 건은 원본의 24와 현재 기본값 8에서 같은 결과가 나옵니다. 이외의 색상 깊이를 검증하지는 않습니다.
+- 한 문서에서 화면 너비와 배율을 6가지로 바꾸며 Stylo 스타일시트와 matchMedia 리스너가 각각 그린 띠의 색과 이벤트 횟수를 확인합니다. 별도 테스트에서 중복 등록과 해제, 한 번만 호출하는 옵션, 객체의 handleEvent, 콜백 순서, 숨겨진 탭에서의 프레임 처리를 검사합니다.
+- CSSOM View의 matchMedia.html, MediaQueryListEvent.html 및 MediaQueryList-addListener-removeListener.html에서 iframe을 사용하기 전 동기 검사 9개를 실행합니다. 원본 HTML을 저장하고 테스트할 때 첫 promise_test 이후와 iframe 생성 도우미를 제외합니다. 애니메이션 프레임 검사와 같은 원본 WPT 실행기를 사용합니다. 세 파일 전체의 통과를 의미하지 않습니다.
+- `compare-media.sh`는 미디어 조건 판정 중 HandleNegativeMediaFeatureValue, CompareValue, CompareDoubleValue와 LayoutUnit의 Epsilon을 추출합니다. 26.6 고정소수점 분모와 연산자 열거형을 제공하고 동일 입력 10만 쌍에 대해 정밀도 보정 전후의 판정 총 20만 건을 비교합니다. 일반 테스트에서 제외되는 compare_media를 이 스크립트가 별도로 실행합니다.
+- 선택적 비교 스크립트 다섯 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
 - `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
 
 ## 현재 차이
+
+공용 blink-media 모듈은 HTML 이미지 선택과 JS에 사용합니다. CSS 스타일시트의 미디어 조건은 별도 Stylo 구현이 처리합니다. 모든 CSS 단위와 사용자 정의 미디어, 복잡한 계산식의 직렬화 및 브라우저별 기능을 지원하지 않습니다. 현재 화면을 마우스 입력, 밝은 색상 테마, sRGB 및 채널당 8비트로 가정합니다. 실제 모니터 대신 문서 뷰포트를 기기 크기의 근사값으로 씁니다. 브라우저 자체의 시작 화면 테마는 웹 콘텐츠의 prefers-color-scheme에 연결되지 않습니다.
+
+미디어 쿼리 객체는 JS 환경마다 관리합니다. 리스너가 있으면 등록 순서와 별개로 객체 생성 순서대로 변경을 알립니다. 프레임 하나에 여러 변경이 있으면 대상별로 알림을 하나만 예약합니다. 일반 EventTarget 및 Event 상속, 신호를 통한 해제와 iframe 변경 처리는 남아 있습니다. 창의 resize는 실제 화면 크기 변경을 문서에 적용한 다음 프레임에 전달합니다.
 
 창에서 문서마다 별도 JS 프로세스가 타이머와 프레임 콜백을 관리합니다. 한 번에 타이머 콜백 64개 또는 약 4ms까지 처리하고, 한 프레임의 콜백을 실행한 직후에는 브라우저에 제어를 돌려줍니다. 개별 콜백이나 한 프레임의 실행 목록을 도중에 중단하지 않습니다. 탭을 전환하면 비활성 탭의 프레임만 보류합니다. 창 최소화와 가림 상태, 백그라운드 타이머 제한, 절전 상태와 입력 우선순위는 반영하지 않습니다. 문자열 타이머에는 CSP와 Trusted Types 정책을 적용하지 않습니다.
 

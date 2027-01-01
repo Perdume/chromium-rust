@@ -1,11 +1,11 @@
 [package]
 name = "chromium-rust"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 description = "Standalone experimental Rust browser for Linux"
 
 [dependencies]
-cssparser = "0.38"
+blink-media = { path = "media" }
 encoding_rs = "0.8"
 html5ever = "0.40"
 anyrender = "0.16"
@@ -35,7 +35,7 @@ opt-level=1
 codegen-units=16
 
 [workspace]
-members = ["paint"]
-default-members = [".", "paint"]
+members = ["paint", "media"]
+default-members = [".", "paint", "media"]
 exclude = ["script"]
 resolver = "3"

@@ -171,6 +171,9 @@ impl Page {
         if self.doc.viewport() != &viewport {
             self.doc.set_viewport(viewport);
             self.images.update(&mut self.doc);
+            if self.worker.is_some() {
+                crate::script::evaluate(self, Vec::new(), None);
+            }
         }
         self.resolve();
         let mut buffer = Vec::new();
@@ -330,6 +333,57 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn css_media_and_script_agree_across_resize_and_zoom() {
+        use std::time::{Duration, Instant};
+        // Compare two painted strips. The first is controlled only by Stylo,
+        // the second only by the JS matchMedia listener in the worker.
+        let html = r#"<!doctype html>
+          <style>body{margin:0}div{height:20px;background:red}
+          @media screen and (min-width:600px) and (max-resolution:1.5dppx){#css{background:blue}}</style>
+          <div id="css"></div><div id="js"></div>
+          <script>
+            let count=0;
+            let m=matchMedia('screen and (min-width:600px) and (max-resolution:1.5dppx)');
+            function update() {
+                document.getElementById('js').style.backgroundColor=m.matches?'blue':'red';
+                document.title=String(++count);
+            }
+            m.onchange=update;
+            update();
+          </script>"#;
+        let mut page = Page::parse(
+            html,
+            "about:blank",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(480, 320, 1., Default::default()),
+        );
+        for (w, zoom, expected, count) in [
+            (480, 1., [255, 0, 0], "1"),
+            (600, 1., [0, 0, 255], "2"),
+            (830, 1., [0, 0, 255], "2"),
+            (1320, 2., [255, 0, 0], "3"),
+            (1320, 1.5, [0, 0, 255], "4"),
+            (480, 1., [255, 0, 0], "5"),
+        ] {
+            page.render(w, 320, zoom);
+            let start = Instant::now();
+            while page.worker.as_ref().unwrap().delay().is_some() {
+                assert!(start.elapsed() < Duration::from_secs(3));
+                page.poll_scripts();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let pixels = page.render(w, 320, zoom);
+            assert_eq!(page.title, count, "{w} {zoom}");
+            for y in [5, 25] {
+                let offset = 4 * w as usize * (y as f32 * zoom) as usize;
+                assert_eq!(pixels[offset..offset + 3], expected, "{w} {zoom} at {y}");
+            }
+        }
+    }
 
     #[test]
     fn picture_reselects_on_resize_and_zoom() {

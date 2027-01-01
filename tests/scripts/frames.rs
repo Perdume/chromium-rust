@@ -5,6 +5,13 @@ use std::{fs, io::BufReader, process::Command};
 // harness for offline execution and replace the HTML reporter with a title.
 #[test]
 fn upstream_web_platform_animation_frames() {
+    assert_eq!(run_wpt("animation-frames"), 14);
+}
+#[test]
+fn upstream_cssom_view_without_iframes() {
+    assert_eq!(run_wpt("cssom-view"), 9);
+}
+fn run_wpt(group: &str) -> usize {
     let harness = include_str!("../../script/tests/upstream/testharness.js");
     let report = r#"<script>
         setup({output: false});
@@ -15,9 +22,9 @@ fn upstream_web_platform_animation_frames() {
             });
         });
     </script>"#;
-    let path = std::env::temp_dir().join(format!("rust-wpt-{}.html", std::process::id()));
+    let path = std::env::temp_dir().join(format!("rust-wpt-{group}-{}.html", std::process::id()));
     let mut total = 0;
-    for file in fs::read_dir("script/tests/upstream/animation-frames").unwrap() {
+    for file in fs::read_dir(format!("script/tests/upstream/{group}")).unwrap() {
         let fixture = file.unwrap().path();
         let html = fs::read_to_string(&fixture)
             .unwrap()
@@ -29,6 +36,16 @@ fn upstream_web_platform_animation_frames() {
                 r#"<script src="/resources/testharnessreport.js"></script>"#,
                 report,
             );
+        // These CSSOM files start with synchronous tests followed by
+        // promise tests that require a nested browsing context.
+        let html = if group == "cssom-view" {
+            let (head, tests) = html.rsplit_once("<script>").unwrap();
+            let (first, _) = tests.split_once("promise_test(").unwrap();
+            format!("{head}<script>{first}</script>")
+                .replace(r#"<script src="resources/matchMedia.js"></script>"#, "")
+        } else {
+            html
+        };
         fs::write(&path, html).unwrap();
         let out = Command::new(binary())
             .args([
@@ -44,10 +61,10 @@ fn upstream_web_platform_animation_frames() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        let n = if fixture.ends_with("no-interference-timers.html") {
-            5
-        } else {
-            1
+        let n = match fixture.file_name().unwrap().to_str().unwrap() {
+            "no-interference-timers.html" | "matchMedia.html" => 5,
+            "MediaQueryListEvent.html" => 3,
+            _ => 1,
         };
         let expected = serde_json::json!({"status":0, "count":n,"failures":[]});
         let text = String::from_utf8(out.stdout).unwrap();
@@ -64,7 +81,7 @@ fn upstream_web_platform_animation_frames() {
         total += n;
     }
     fs::remove_file(path).unwrap();
-    assert_eq!(total, 14);
+    total
 }
 
 #[test]
