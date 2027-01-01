@@ -1,4 +1,4 @@
-# Chromium Rust 0.37.0
+# Chromium Rust 0.38.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -93,6 +93,10 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.37.0부터 `fetch()`의 CORS 모드에서도 허용된 호스트 간 리디렉션을 따라갑니다. 출처가 바뀌면 `Authorization`을 제거하고 새 목적지에 필요한 사전 요청을 보냅니다. 사전 요청 자체가 리디렉션되면 실패합니다. `same-origin` 모드에서는 출처가 바뀌는 리디렉션을 차단합니다.
 
 예를 들어 문서 A가 다른 출처 B에 보낸 요청을 B가 C로 넘기면 C에는 `Origin: null`이 전달됩니다. 이때 사전 요청 캐시를 읽거나 갱신하지 않습니다. C가 원래 출처 A여도 CORS 검사를 거쳐야 합니다. B가 같은 출처 안에서 경로만 바꾸면 기존 출처 값을 유지합니다.
+
+0.38.0부터 `fetch()`의 HTTP 요청과 CORS 사전 요청에 `Referer`를 설정합니다. 기본값은 `strict-origin-when-cross-origin`입니다. 같은 출처에는 문서 경로와 쿼리를 포함하고 다른 출처에는 출처만 보냅니다. 사용자 이름, 비밀번호와 URL 조각은 제거합니다. 리디렉션을 따라갈 때 이미 제거한 정보는 복원하지 않습니다.
+
+문서 응답의 `Referrer-Policy`와 HTML 파서가 읽은 `<meta name="referrer">`를 적용합니다. 개별 호출에서 `referrerPolicy`와 `referrer`를 지정할 수 있습니다. 예를 들어 `fetch("/data", {referrer: ""})`는 이 헤더를 보내지 않습니다. 스크립트가 동적으로 바꾼 meta 요소, 페이지 이동과 이미지·스크립트 로더에는 아직 이 동작을 연결하지 않았습니다.
 
 ## 실행 패키지
 

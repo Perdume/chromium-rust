@@ -89,6 +89,7 @@ impl Script {
 
 #[derive(Default)]
 pub struct Queue {
+    pub(crate) policy: crate::network::Policy,
     ordered: VecDeque<Script>,
     asynchronous: Vec<Script>,
     deferred: VecDeque<Script>,
@@ -103,6 +104,15 @@ pub struct Queue {
     inline_lines: std::collections::HashMap<NodeId, u64>,
 }
 
+fn connected(doc: &BaseDocument, id: NodeId) -> bool {
+    let Some(mut ancestor) = doc.get_node(id) else {
+        return false;
+    };
+    while let Some(parent) = ancestor.parent.and_then(|p| doc.get_node(p)) {
+        ancestor = parent;
+    }
+    ancestor.id == doc.root_node().id
+}
 impl Queue {
     pub fn new(doc: &BaseDocument, source: &str, url: &str, resources: Arc<Resources>) -> Self {
         Self {
@@ -121,7 +131,7 @@ impl Queue {
         inflight: usize,
     ) -> Option<crate::network::FetchHandle> {
         self.fetches_left = self.fetches_left.checked_sub(1)?;
-        let input = crate::network::Fetch::parse(self.origin.as_ref()?, request)?;
+        let input = crate::network::Fetch::parse(self.origin.as_ref()?, request, self.policy)?;
         self.resources.as_ref()?.window_fetch(input, inflight)
     }
     // Check every worker request against the original page, never an
@@ -197,7 +207,24 @@ impl Queue {
         if !self.can_advance() {
             return false;
         }
-        if let Some((id, line)) = self.parser.as_mut().unwrap().advance(doc, doctype, order) {
+        let parser = self.parser.as_mut().unwrap();
+        let script = parser.advance(doc, doctype, order);
+        // Process newly inserted, connected HTML meta elements in parser order
+        // before the next script runs. Template contents are detached.
+        for id in parser.meta.drain(..) {
+            if connected(doc, id)
+                && let Some(el) = doc.get_node(id).and_then(|n| n.element_data())
+                && el
+                    .attr(LocalName::from("name"))
+                    .is_some_and(|s| s.eq_ignore_ascii_case("referrer"))
+                && let Some(policy) = el
+                    .attr(LocalName::from("content"))
+                    .and_then(crate::network::Policy::meta)
+            {
+                self.policy = policy;
+            }
+        }
+        if let Some((id, line)) = script {
             if self.resources.is_some() {
                 self.prepare(doc, id, line);
             }
@@ -214,11 +241,7 @@ impl Queue {
     }
     fn prepare(&mut self, doc: &BaseDocument, id: NodeId, line: u64) {
         let Some(node) = doc.get_node(id) else { return };
-        let mut ancestor = node;
-        while let Some(parent) = ancestor.parent.and_then(|p| doc.get_node(p)) {
-            ancestor = parent;
-        }
-        if ancestor.id != doc.root_node().id {
+        if !connected(doc, id) {
             return;
         }
         let Some(el) = node.element_data() else {

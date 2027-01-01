@@ -55,6 +55,7 @@ impl Filter {
 }
 
 pub struct Fetch {
+    referrer: super::referrer::Referrer,
     filter: Filter,
     cache: Mode,
     url: Url,
@@ -112,7 +113,7 @@ fn redirect_method(method: &str, status: u16) -> &str {
 }
 
 impl Fetch {
-    pub fn parse(origin: &Url, frame: &Value) -> Option<Self> {
+    pub fn parse(origin: &Url, frame: &Value, policy: super::Policy) -> Option<Self> {
         let mode = frame["mode"].as_str().unwrap_or("same-origin");
         let url = target(
             origin,
@@ -218,6 +219,7 @@ impl Fetch {
             .entry("accept-language")
             .or_insert(HeaderValue::from_static("ko-KR,ko;q=0.9,en;q=0.8"));
         Some(Self {
+            referrer: super::referrer::Referrer::new(origin, frame, policy, &url)?,
             filter,
             cache,
             url,
@@ -242,7 +244,14 @@ impl Fetch {
                 return None;
             }
             if let Some(cors) = self.filter.cors() {
-                cors.preflight(client, &self.url, &self.method, &self.headers, self.cache)?;
+                cors.preflight(
+                    client,
+                    &self.url,
+                    &self.method,
+                    &self.headers,
+                    self.cache,
+                    self.referrer.value(),
+                )?;
                 if owner.strong_count() == 0 {
                     return None;
                 }
@@ -254,6 +263,9 @@ impl Fetch {
                 .body(())
                 .ok()?;
             *request.headers_mut() = self.headers.clone();
+            if let Some(value) = self.referrer.value() {
+                request.headers_mut().insert("referer", value.parse().ok()?);
+            }
             if self.body.is_none() && matches!(self.method.as_str(), "POST" | "PUT") {
                 request
                     .headers_mut()
@@ -312,6 +324,7 @@ impl Fetch {
                 if destination.origin() != self.url.origin() {
                     self.headers.remove("authorization");
                 }
+                self.referrer.redirect(response.headers(), &destination);
                 self.url = destination;
                 let next = redirect_method(&self.method, code.as_u16());
                 if next != self.method {
@@ -437,17 +450,23 @@ mod tests {
             "transfer-encoding",
         ] {
             let frame = json!({"method":"GET","url":"/","redirect":"follow","headers":[[name,"x"]],"integrity":""});
-            assert!(Fetch::parse(&doc, &frame).is_none());
+            assert!(Fetch::parse(&doc, &frame, Default::default()).is_none());
         }
     }
     #[test]
     fn host_limits_cross_origin_targets() {
         let doc = Url::parse("https://example.org/").unwrap();
         let mut frame = json!({"method":"GET","url":"https://example.org:444/","mode":"cors","credentials":"same-origin","redirect":"follow","headers":[],"integrity":""});
-        assert!(Fetch::parse(&doc, &frame).unwrap().filter.cors().is_some());
+        assert!(
+            Fetch::parse(&doc, &frame, Default::default())
+                .unwrap()
+                .filter
+                .cors()
+                .is_some()
+        );
         for mode in ["same-origin", "navigate"] {
             frame["mode"] = json!(mode);
-            assert!(Fetch::parse(&doc, &frame).is_none());
+            assert!(Fetch::parse(&doc, &frame, Default::default()).is_none());
         }
         frame["mode"] = json!("cors");
         for url in [
@@ -459,14 +478,23 @@ mod tests {
             "https://foo@example.org:444/",
         ] {
             frame["url"] = json!(url);
-            assert!(Fetch::parse(&doc, &frame).is_none(), "{url}");
+            assert!(
+                Fetch::parse(&doc, &frame, Default::default()).is_none(),
+                "{url}"
+            );
         }
     }
     #[test]
     fn worker_cannot_supply_invalid_uploads() {
         let doc = Url::parse("https://example.test/").unwrap();
         let mut frame = json!({"method":"POST","url":"/","redirect":"follow","headers":[],"integrity":"","body":"AP8="});
-        assert_eq!(Fetch::parse(&doc, &frame).unwrap().body.unwrap(), [0, 255]);
+        assert_eq!(
+            Fetch::parse(&doc, &frame, Default::default())
+                .unwrap()
+                .body
+                .unwrap(),
+            [0, 255]
+        );
         for method in [
             "GET",
             "Head",
@@ -478,7 +506,10 @@ mod tests {
             "",
         ] {
             frame["method"] = json!(method);
-            assert!(Fetch::parse(&doc, &frame).is_none(), "{method}");
+            assert!(
+                Fetch::parse(&doc, &frame, Default::default()).is_none(),
+                "{method}"
+            );
         }
         frame["method"] = json!("PUT");
         for data in [
@@ -487,7 +518,7 @@ mod tests {
             &BASE64_STANDARD.encode(vec![0; 4_000_001]),
         ] {
             frame["body"] = json!(data);
-            assert!(Fetch::parse(&doc, &frame).is_none());
+            assert!(Fetch::parse(&doc, &frame, Default::default()).is_none());
         }
     }
     #[test]

@@ -82,6 +82,7 @@ impl Page {
         net: Option<Arc<Resources>>,
         scripts: crate::script::Mode,
         viewport: Viewport,
+        policy: crate::network::Policy,
     ) -> Self {
         let internal = net.is_none();
         let cfg = DocumentConfig {
@@ -104,6 +105,7 @@ impl Page {
                 tree::parse(&mut doc, source, false)
             } else {
                 queue = crate::blink::loader::Queue::new(&doc, source, url, net.clone().unwrap());
+                queue.policy = policy;
                 None
             }
         };
@@ -414,6 +416,7 @@ mod tests {
             Some(crate::network::Client::new().resources()),
             crate::script::Mode::Live,
             Viewport::new(840, 590, 1., Default::default()),
+            Default::default(),
         );
         let render = |p: &mut Page, color: [u8; 3]| {
             let frame = p.render(840, 590, 1.);
@@ -479,6 +482,7 @@ mod tests {
             Some(crate::network::Client::new().resources()),
             crate::script::Mode::Live,
             Viewport::new(300, 180, 1., Default::default()),
+            Default::default(),
         );
         let pixel = |page: &mut Page, y: usize| {
             let buf = page.render(300, 180, 1.);
@@ -523,6 +527,7 @@ mod tests {
             Some(crate::network::Client::new().resources()),
             crate::script::Mode::Live,
             Viewport::new(400, 300, 1., Default::default()),
+            Default::default(),
         );
         page.render(400, 300, 1.);
         assert_eq!(page.click(18., 20.), None);
@@ -562,6 +567,7 @@ mod tests {
             Some(crate::network::Client::new().resources()),
             crate::script::Mode::Live,
             Viewport::new(480, 320, 1., Default::default()),
+            Default::default(),
         );
         for (w, zoom, expected, count) in [
             (480, 1., [255, 0, 0], "1"),
@@ -608,6 +614,7 @@ mod tests {
             Some(crate::network::Client::new().resources()),
             crate::script::Mode::Disabled,
             Viewport::new(480, 320, 1., Default::default()),
+            Default::default(),
         );
         let id = page.doc.query_selector("img").unwrap().unwrap();
         for (w, zoom, url, color) in [
@@ -647,6 +654,7 @@ mod tests {
             Some(crate::network::Client::new().resources()),
             crate::script::Mode::Disabled,
             Viewport::new(640, 320, 2., Default::default()),
+            Default::default(),
         );
         let begin = Instant::now();
         let mut stream = loop {

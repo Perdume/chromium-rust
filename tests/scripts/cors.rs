@@ -91,7 +91,21 @@ fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
                     mime += "\r\nAccess-Control-Allow-Origin: *\r\nX-Private: hidden";
                     data = b"classified".to_vec();
                 }
+                "/fetch/api/resources/inspect-headers.py" => {
+                    if params.contains_key("cors") {
+                        mime += &format!(
+                            "\r\nAccess-Control-Allow-Origin: {}\r\nAccess-Control-Expose-Headers: x-request-referer",
+                            header(h, "origin").unwrap_or("*")
+                        );
+                    }
+                    if let Some(value) = header(h, "referer") {
+                        mime += &format!("\r\nX-Request-Referer: {value}");
+                    }
+                }
                 "/fetch/api/resources/redirect.py" => {
+                    if let Some(policy) = params.get("redirect_referrerpolicy") {
+                        mime += &format!("\r\nReferrer-Policy: {policy}");
+                    }
                     let requester = header(h, "origin");
                     if let Some(value) = requester {
                         assert_eq!(value, origin);
@@ -240,7 +254,14 @@ fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
                                 let requested =
                                     header(h, "access-control-request-headers").map(str::to_owned);
                                 let agent = header(h, "user-agent").unwrap().to_owned();
-                                preflights.lock().unwrap().insert(token, (requested, agent));
+                                preflights.lock().unwrap().insert(
+                                    token,
+                                    (
+                                        requested,
+                                        agent,
+                                        header(h, "referer").unwrap_or_default().to_owned(),
+                                    ),
+                                );
                             } else {
                                 let stash = preflights.lock().unwrap();
                                 let did = u8::from(stash.contains_key(&token));
@@ -250,13 +271,18 @@ fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
                                         Some(stash[&token].1.as_str())
                                     );
                                 }
-                                if params.contains_key("control_request_headers")
-                                    && let Some((Some(names), _)) = stash.get(&token)
-                                {
+                                let referer = header(h, "referer").unwrap_or_default();
+                                let preflight = stash.get(&token).map_or("", |v| v.2.as_str());
+                                mime += &format!(
+                                    "\r\nX-Referrer: {referer}\r\nX-Preflight-Referrer: {preflight}"
+                                );
+                                if !params.contains_key("control_request_headers") {
+                                    mime += "\r\nX-Control-Request-Headers: ";
+                                } else if let Some((Some(names), _, _)) = stash.get(&token) {
                                     mime += &format!("\r\nX-Control-Request-Headers: {names}");
                                 }
                                 mime += &format!(
-                                    "\r\nAccess-Control-Expose-Headers: x-did-preflight, x-origin, x-control-request-headers\r\nx-origin: {requester}\r\nx-did-preflight: {did}"
+                                    "\r\nAccess-Control-Expose-Headers: x-did-preflight, x-origin, x-referrer, x-preflight-referrer, x-control-request-headers\r\nx-origin: {requester}\r\nx-did-preflight: {did}"
                                 );
                             }
                         }
@@ -642,4 +668,69 @@ fn null_origin_never_reuses_or_overwrites_grants() {
         requests.iter().filter(|s| s.as_str() == "/grant").count(),
         7
     );
+}
+
+#[test]
+fn preflight_referrer() {
+    fixture("preflight-referrer.any", 12);
+}
+
+fn check_referrer(document: &'static str, name: &str, count: usize, total: usize) {
+    let (title, requests) = run_at(document, fixture_page(&format!("{name}.any.js")));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&title)
+            .unwrap_or_else(|_| panic!("{name} {title} {}", requests.len())),
+        json!({"status":0,"count":count,"failures":[]}),
+        "{name}"
+    );
+    assert_eq!(requests.len(), 2 + total);
+}
+#[test]
+fn basic_referrer() {
+    check_referrer("/fetch/api/basic/test.html", "basic/referrer", 6, 8);
+    check_referrer("/fetch/api/basic/test.html", "basic/request-referrer", 2, 2);
+}
+#[test]
+fn redirect_referrer() {
+    for (name, count) in [
+        ("redirect/redirect-referrer", 32),
+        ("redirect/redirect-referrer-override", 128),
+    ] {
+        check_referrer("/fetch/api/redirect/test.html", name, count, 2 * count);
+    }
+}
+
+#[test]
+fn document_referrer() {
+    let (title, requests) = super::modules::serve_raw("/index?a=1", |path, _, h, _| {
+        if path == "/index?a=1" {
+            return (
+                "200 OK".into(),
+                "text/html\r\nReferrer-Policy: unsafe-url, no-referrer, unknown".into(),
+                br#"<!doctype html><script>
+            function load(path,options){return fetch(path,options).then(r=>r.text())}
+            const first=load('/first');
+            </script>
+            <meta name=REFERRER content=origin><meta name=referrer content=invalid>
+            <template><meta name=referrer content=always></template>
+            <script>const second=load('/second')</script>
+            <meta name=referrer content=always>
+            <script>
+            Promise.all([first,second,load('/third'),load('/fourth',{referrer:''}),
+            load('/fifth',{referrer:'/custom?x#secret'}),
+            load('/sixth',{referrerPolicy:'no-referrer'})]).then(a=>document.title=a.join('|'))
+            </script>"#
+                    .to_vec(),
+            );
+        }
+        let value = header(h, "referer")
+            .map(|s| {
+                let url = url::Url::parse(s).unwrap();
+                url[url::Position::BeforePath..].to_owned()
+            })
+            .unwrap_or_default();
+        ("200 OK".into(), "text/plain".into(), value.into_bytes())
+    });
+    assert_eq!(title, "|/|/index?a=1||/custom?x|", "{requests:?}");
+    assert_eq!(requests.len(), 7);
 }

@@ -110,6 +110,7 @@ impl TreeSink for Staging {
 pub struct Stream {
     parser: html5ever::Parser<Staging>,
     ids: Vec<NodeId>,
+    pub(crate) meta: Vec<NodeId>,
 }
 fn child(ids: &[NodeId], value: NodeOrText<Handle>) -> NodeOrText<NodeId> {
     match value {
@@ -135,6 +136,7 @@ impl Stream {
         Self {
             parser,
             ids: vec![doc.root_node().id],
+            meta: Vec::new(),
         }
     }
 
@@ -168,7 +170,12 @@ impl Stream {
         for op in self.parser.tokenizer.sink.sink.ops.borrow_mut().drain(..) {
             match op {
                 Op::Element(name, attrs, flags) => {
-                    ids.push(sink.create_element(name, attrs, flags))
+                    let meta = name.ns == ns!(html) && name.local == local_name!("meta");
+                    let id = sink.create_element(name, attrs, flags);
+                    if meta {
+                        self.meta.push(id);
+                    }
+                    ids.push(id)
                 }
                 Op::Comment(s) => ids.push(sink.create_comment(s)),
                 Op::Pi(t, s) => ids.push(sink.create_pi(t, s)),

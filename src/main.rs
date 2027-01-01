@@ -110,9 +110,17 @@ impl Engine {
             None,
             script::Mode::Disabled,
             Viewport::new(1200, 720, 1., Default::default()),
+            Default::default(),
         )
     }
-    fn web(&self, url: &str, source: &str, zoom: f32, visible: bool) -> Page {
+    fn web(
+        &self,
+        url: &str,
+        source: &str,
+        zoom: f32,
+        visible: bool,
+        policy: network::Policy,
+    ) -> Page {
         let mut viewport = self.viewport.clone();
         viewport.zoom = zoom;
         Page::parse(
@@ -126,6 +134,7 @@ impl Engine {
                 self.scripts
             },
             viewport,
+            policy,
         )
     }
 }
@@ -149,10 +158,16 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         return Err("한 번에 한 페이지만 렌더링할 수 있습니다.".into());
     }
     let mut page = if let Some(path) = opts.file {
-        engine.web("about:blank", &blink::decoder::file(path)?, 1., true)
+        engine.web(
+            "about:blank",
+            &blink::decoder::file(path)?,
+            1.,
+            true,
+            Default::default(),
+        )
     } else if let Some(url) = opts.urls.first() {
-        let (dest, source) = engine.client.page(url)?;
-        engine.web(&dest, &source, 1., true)
+        let (dest, source, policy) = engine.client.page(url)?;
+        engine.web(&dest, &source, 1., true, policy)
     } else {
         engine.internal(&home::home(None, false, 0, &[]))
     };

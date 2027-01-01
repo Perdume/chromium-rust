@@ -12,7 +12,7 @@ use std::{
 use url::Url;
 pub const BAR: u32 = 90;
 pub const HOME: &str = "rust:newtab";
-type Load = Result<(String, String), String>;
+type Load = Result<(String, String, crate::network::Policy), String>;
 
 struct Tab {
     items: Vec<String>,
@@ -185,6 +185,7 @@ impl Browser {
                     self.local.as_deref().unwrap_or(""),
                     self.current().zoom,
                     true,
+                    Default::default(),
                 ))
             }
             "rust:bookmarks" | "rust:history" => {
@@ -241,10 +242,10 @@ impl Browser {
             if let Some(Ok(result)) = tab.fetch.as_ref().map(|rx| rx.try_recv()) {
                 tab.fetch = None;
                 tab.page = Some(match result {
-                    Ok((dest, source)) => {
-                        let page = self
-                            .engine
-                            .web(&dest, &source, tab.zoom, idx == self.active);
+                    Ok((dest, source, policy)) => {
+                        let page =
+                            self.engine
+                                .web(&dest, &source, tab.zoom, idx == self.active, policy);
                         tab.items[tab.index] = dest.clone();
                         let history = &mut self.profile.data.history;
                         history.retain(|(_, url)| url != &dest);

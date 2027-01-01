@@ -156,6 +156,7 @@ impl Cors {
         method: &str,
         headers: &HeaderMap,
         mode: Mode,
+        referer: Option<&str>,
     ) -> Option<()> {
         let names = unsafe_names(headers);
         if safelist::simple_method(method) && names.is_empty() {
@@ -183,6 +184,9 @@ impl Cors {
             .header("origin", &self.origin)
             .header("accept", "*/*")
             .header("access-control-request-method", method);
+        if let Some(value) = referer {
+            req = req.header("referer", value);
+        }
         if !names.is_empty() {
             req = req.header("access-control-request-headers", names.join(","));
         }

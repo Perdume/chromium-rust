@@ -1,7 +1,9 @@
 mod cors;
 mod fetch;
+mod referrer;
 use blitz_traits::net::{DataUriNetProvider, NetHandler, NetProvider, Request};
 pub use fetch::Fetch;
+pub use referrer::Policy;
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -37,7 +39,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.37 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.38 (Linux; Blitz)")
             .build();
         Self {
             web: config.into(),
@@ -53,8 +55,9 @@ impl Client {
         }
         self.web.get(url.as_str()).call().map_err(|e| e.to_string())
     }
-    pub fn page(&self, url: &Url) -> Result<(String, String), String> {
+    pub fn page(&self, url: &Url) -> Result<(String, String, Policy), String> {
         let mut response = self.get(url)?;
+        let policy = Policy::from_headers(response.headers()).unwrap_or_default();
         let dest = response.get_uri().to_string();
         let mime = response
             .body()
@@ -76,6 +79,7 @@ impl Client {
                     "<pre style='white-space:pre-wrap'>{}</pre>",
                     crate::engine::escape(&source)
                 ),
+                policy,
             ));
         }
         if !matches!(
@@ -84,7 +88,7 @@ impl Client {
         ) {
             return Err(format!("지원하지 않는 형식입니다. {mime}"));
         }
-        Ok((dest, source))
+        Ok((dest, source, policy))
     }
 
     fn read_script(&self, url: &Url, kind: ScriptKind) -> Option<String> {
