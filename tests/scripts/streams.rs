@@ -66,12 +66,12 @@ fn stream_differences() {
         (
             "readable-streams/patched-global",
             5,
-            "WritableStream is not defined",
+            "not a callable function",
         ),
         (
             "readable-streams/reentrant-strategies",
             10,
-            "WritableStream is not defined",
+            "not a callable function",
         ),
         (
             "readable-byte-streams/non-transferable-buffers",
@@ -186,5 +186,34 @@ fn stream_example_switches_buffer_size() {
     assert!(
         text.contains("5회 8C 람 봄바람 5회 읽기 · 9바이트"),
         "{text}"
+    );
+}
+
+#[test]
+fn writable_streams() {
+    passing(
+        &[
+            ("streams/writable-streams/aborting.any.js", 65),
+            ("streams/writable-streams/bad-strategies.any.js", 7),
+            ("streams/writable-streams/bad-underlying-sinks.any.js", 14),
+            (
+                "streams/writable-streams/byte-length-queuing-strategy.any.js",
+                1,
+            ),
+            ("streams/writable-streams/close.any.js", 26),
+            ("streams/writable-streams/constructor.any.js", 13),
+            ("streams/writable-streams/count-queuing-strategy.any.js", 3),
+            ("streams/writable-streams/error.any.js", 5),
+            (
+                "streams/writable-streams/floating-point-total-queue-size.any.js",
+                4,
+            ),
+            ("streams/writable-streams/general.any.js", 16),
+            ("streams/writable-streams/properties.any.js", 8),
+            ("streams/writable-streams/reentrant-strategy.any.js", 7),
+            ("streams/writable-streams/start.any.js", 8),
+            ("streams/writable-streams/write.any.js", 13),
+        ],
+        190,
     );
 }

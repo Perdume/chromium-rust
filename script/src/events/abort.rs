@@ -17,7 +17,7 @@ pub(super) struct Signal {
     hooks: Vec<WeakGc<Hook>>,
 }
 
-pub(super) fn check(value: JsValue) -> JsResult<Option<JsObject>> {
+pub(crate) fn check(value: JsValue) -> JsResult<Option<JsObject>> {
     if value.is_undefined() {
         return Ok(None);
     }
@@ -51,7 +51,7 @@ fn reason(arg: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
     }
 }
 
-fn new_signal(reason: JsValue, cx: &mut Context) -> JsResult<JsObject> {
+pub(crate) fn new_signal(reason: JsValue, cx: &mut Context) -> JsResult<JsObject> {
     let data = Target::from_data(Target::default(), cx)?;
     Signal::from_data(
         Signal {
@@ -139,24 +139,7 @@ impl Class for Controller {
                 0,
                 NativeFunction::from_fn_ptr(|t, args, cx| {
                     let obj = signal(t)?;
-                    if !aborted(&obj) {
-                        let why = reason(args.get_or_undefined(0), cx)?;
-                        let hooks = {
-                            let mut signal = obj.downcast_mut::<Signal>().unwrap();
-                            signal.reason = why;
-                            std::mem::take(&mut signal.hooks)
-                        };
-                        // SignalAbort commits the reason, runs every removal,
-                        // then fires the abort event. Reentrant abort is inert.
-                        for hook in hooks.iter().filter_map(WeakGc::upgrade) {
-                            hook.data
-                                .downcast_mut::<Target>()
-                                .unwrap()
-                                .listeners
-                                .retain(|l| l.serial != hook.serial);
-                        }
-                        emit(&obj, &obj, "abort", cx)?;
-                    }
+                    signal_abort(&obj, args.get_or_undefined(0), cx)?;
                     Ok(JsValue::undefined())
                 }),
             );
@@ -174,4 +157,26 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
         .constructor()
         .set_prototype(Some(target.constructor()));
     handler(&signal.prototype(), "abort", cx)
+}
+
+pub(crate) fn signal_abort(obj: &JsObject, value: &JsValue, cx: &mut Context) -> JsResult<()> {
+    if !aborted(obj) {
+        let why = reason(value, cx)?;
+        let hooks = {
+            let mut signal = obj.downcast_mut::<Signal>().unwrap();
+            signal.reason = why;
+            std::mem::take(&mut signal.hooks)
+        };
+        // SignalAbort commits the reason, runs every removal,
+        // then fires the abort event. Reentrant abort is inert.
+        for hook in hooks.iter().filter_map(WeakGc::upgrade) {
+            hook.data
+                .downcast_mut::<Target>()
+                .unwrap()
+                .listeners
+                .retain(|l| l.serial != hook.serial);
+        }
+        emit(obj, obj, "abort", cx)?;
+    }
+    Ok(())
 }
