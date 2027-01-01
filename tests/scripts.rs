@@ -77,6 +77,7 @@ fn run(no_script: bool) -> (String, Vec<String>) {
                         </script>"#),
                     "/js/slow.js"=>{thread::sleep(Duration::from_millis(120));("text/javascript","log+=document.currentScript.id==='blocking' && !document.querySelector('#after')?'C':'X'")},
                     "/js/end.js"=>("application/javascript","document.title=log+(document.readyState==='interactive'&&document.currentScript.src==='end.js'&&document.querySelector('#after')?'F':'X');document.getElementById('text').textContent=decodeURIComponent('%ED%95%9C%EA%B8%80')"),
+                    "/js/module.js"=>("text/javascript","document.title+=document.currentScript===null&&document.readyState==='interactive'?'M':'X'"),
                     "/js/async.js"=>("text/javascript","document.getElementById('text').style.color='red';"),
                     "/js/bad.js"=>("text/plain","log+='bad'"),
                     "/js/redirect.js"=>{
@@ -122,11 +123,12 @@ fn worker_keeps_state_and_honors_script_order() {
             "/js/async.js",
             "/js/bad.js",
             "/js/end.js",
+            "/js/module.js",
             "/js/redirect.js",
             "/js/slow.js"
         ]
     );
-    assert_eq!(out.trim(), "ABCDEFGHI\n한글");
+    assert_eq!(out.trim(), "ABCDEFMGHI\n한글");
 }
 #[test]
 fn disabled_scripts_skip_fetch() {
@@ -144,6 +146,8 @@ mod dom;
 mod events;
 #[path = "scripts/frames.rs"]
 mod frames;
+#[path = "scripts/modules.rs"]
+mod modules;
 #[path = "scripts/paint.rs"]
 mod paint;
 #[path = "scripts/parser.rs"]

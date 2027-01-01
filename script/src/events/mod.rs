@@ -365,6 +365,26 @@ pub fn emit(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context
 }
 
 pub fn report(error: JsError, cx: &mut Context) {
+    report_at(error, "", 0, cx)
+}
+
+// Boa does not always expose a source position. Use the parser's line
+// when the script has one nonblank line, and zero for unknown positions.
+pub fn source_line(source: &str, first: u32) -> u32 {
+    if first == 0 {
+        return 0;
+    }
+    let mut lines = source
+        .lines()
+        .enumerate()
+        .filter(|(_, s)| !s.trim().is_empty());
+    match (lines.next(), lines.next()) {
+        (Some((i, _)), None) => first.saturating_add(i as u32),
+        _ => 0,
+    }
+}
+
+pub fn report_at(error: JsError, file: &str, line: u32, cx: &mut Context) {
     eprintln!("script: {error}");
     let Some(state) = cx.host_defined_mut().get_mut::<State>() else {
         return;
@@ -384,10 +404,13 @@ pub fn report(error: JsError, cx: &mut Context) {
         let object = Event::from_data(e, cx)?;
         object.create_data_property_or_throw(js_string!("error"), error.clone(), cx)?;
         object.create_data_property_or_throw(js_string!("message"), message.clone(), cx)?;
+        object.create_data_property_or_throw(js_string!("filename"), JsString::from(file), cx)?;
+        object.create_data_property_or_throw(js_string!("lineno"), line, cx)?;
+        object.create_data_property_or_throw(js_string!("colno"), 0, cx)?;
         let args = [
             message.into(),
-            js_string!("").into(),
-            0.into(),
+            JsString::from(file).into(),
+            line.into(),
             0.into(),
             error,
         ];

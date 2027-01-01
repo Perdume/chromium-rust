@@ -32,7 +32,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.15 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.16 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }
@@ -79,7 +79,7 @@ impl Client {
         Ok((dest, source))
     }
 
-    fn classic_script(&self, url: &Url, charset: Option<String>) -> Option<String> {
+    fn read_script(&self, url: &Url, kind: ScriptKind) -> Option<String> {
         let mut response = self
             .web
             .get(url.as_str())
@@ -97,19 +97,39 @@ impl Client {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.split(',').next())
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff"));
-        if !crate::blink::loader::allowed_response(
-            response.body().mime_type().unwrap_or(""),
-            nosniff,
-        ) {
-            return None;
-        }
-        let label = response.body().charset().map(str::to_owned).or(charset);
+        let mime = response.body().mime_type().unwrap_or("");
+        let label = match &kind {
+            ScriptKind::Classic(charset) => {
+                if !crate::blink::loader::allowed_response(mime, nosniff) {
+                    return None;
+                }
+                response
+                    .body()
+                    .charset()
+                    .map(str::to_owned)
+                    .or_else(|| charset.clone())
+            }
+            ScriptKind::Module | ScriptKind::Json => {
+                // ModuleScriptFetcher checks the actual Content-Type even
+                // without nosniff. A module is always decoded as UTF-8.
+                if !crate::blink::loader::module_mime(mime, matches!(kind, ScriptKind::Json)) {
+                    return None;
+                }
+                None
+            }
+        };
         let bytes = response
             .body_mut()
             .with_config()
             .limit(1_000_000)
             .read_to_vec()
             .ok()?;
+        if !matches!(kind, ScriptKind::Classic(_)) {
+            return Some(
+                String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                    .into_owned(),
+            );
+        }
         Some(crate::blink::decoder::decode(
             &bytes,
             "text/javascript",
@@ -129,8 +149,8 @@ impl Client {
                     let (request, handler, tracker) = match job {
                         Err(_) => break,
                         Ok(Job::Render(req, handler, tracker)) => (req, handler, tracker),
-                        Ok(Job::Script(url, charset, sender, tracker)) => {
-                            let _ = sender.send(agent.classic_script(&url, charset));
+                        Ok(Job::Script(url, kind, sender, tracker)) => {
+                            let _ = sender.send(agent.read_script(&url, kind));
                             tracker.complete();
                             continue;
                         }
@@ -172,26 +192,26 @@ impl Tracker {
         self.pending.fetch_sub(1, Ordering::SeqCst);
     }
 }
+pub enum ScriptKind {
+    Classic(Option<String>),
+    Module,
+    Json,
+}
 enum Job {
     Render(Request, Box<dyn NetHandler>, Arc<Tracker>),
-    Script(
-        Url,
-        Option<String>,
-        mpsc::Sender<Option<String>>,
-        Arc<Tracker>,
-    ),
+    Script(Url, ScriptKind, mpsc::Sender<Option<String>>, Arc<Tracker>),
 }
 pub struct Resources {
     tx: mpsc::SyncSender<Job>,
     pub tracker: Arc<Tracker>,
 }
 impl Resources {
-    pub fn script(&self, url: Url, charset: Option<String>) -> mpsc::Receiver<Option<String>> {
+    pub fn script(&self, url: Url, kind: ScriptKind) -> mpsc::Receiver<Option<String>> {
         let (tx, rx) = mpsc::channel();
         self.tracker.pending.fetch_add(1, Ordering::SeqCst);
         if self
             .tx
-            .try_send(Job::Script(url, charset, tx, self.tracker.clone()))
+            .try_send(Job::Script(url, kind, tx, self.tracker.clone()))
             .is_err()
         {
             self.tracker.complete();

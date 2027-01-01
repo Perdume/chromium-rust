@@ -16,35 +16,22 @@ pub(super) fn text(o: &JsObject) -> JsString {
     JsString::from(units.as_slice())
 }
 
-pub fn execute(doc: &JsObject, script: Option<&JsObject>, source: &str, cx: &mut Context) {
+pub fn execute(
+    doc: &JsObject,
+    script: Option<&JsObject>,
+    source: &str,
+    url: &str,
+    line: u32,
+    cx: &mut Context,
+) {
     let prev = update(doc, |n| {
         std::mem::replace(&mut n.current_script, script.cloned())
     });
-    let result = cx.eval(boa_engine::Source::from_bytes(source));
+    let result =
+        cx.eval(boa_engine::Source::from_bytes(source).with_path(std::path::Path::new(url)));
     update(doc, |n| n.current_script = prev);
     if let Err(e) = result {
-        crate::report_exception(e, cx);
-    }
-}
-
-// PendingScript pushes a null currentScript for modules. The promise jobs
-// run at the next checkpoint after any enclosing classic has returned.
-pub fn module(source: &str, cx: &mut Context) {
-    let parsed = boa_engine::Module::parse(boa_engine::Source::from_bytes(source), None, cx);
-    let result = parsed.and_then(|m| {
-        let done = m.load_link_evaluate(cx);
-        let reject = NativeFunction::from_fn_ptr(|_, args, cx| {
-            crate::report_exception(
-                boa_engine::JsError::from_opaque(args.get_or_undefined(0).clone()),
-                cx,
-            );
-            Ok(JsValue::undefined())
-        })
-        .to_js_function(cx.realm());
-        done.catch(reject, cx)
-    });
-    if let Err(e) = result {
-        crate::report_exception(e, cx);
+        crate::events::report_at(e, url, crate::events::source_line(source, line), cx);
     }
 }
 
@@ -79,7 +66,7 @@ pub(super) fn parsed(o: &JsObject) {
 }
 
 pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
-    if incoming.is_empty() {
+    if incoming.is_empty() && !candidate(p) {
         return;
     }
     let doc = root(p);
@@ -111,22 +98,34 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
             continue;
         }
         update(&o, |n| n.started = true);
-        // The worker has no fetch capability. A src script must never
-        // fall back to executing its text as an inline script.
-        if attr(&o, "src").is_some() {
-            continue;
-        }
-        if !classic {
-            if field("type").is_some_and(|t| t.eq_ignore_ascii_case("module")) {
-                module(&source.to_std_string_lossy(), cx);
-            }
-            continue;
-        }
-        if attr(&o, "nomodule").is_some()
-            || !classic::supported_event(field("for").as_deref(), field("event").as_deref())
+        let base = crate::modules::base(cx);
+        let module = field("type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
+        if !module
+            && (!classic
+                || attr(&o, "nomodule").is_some()
+                || !classic::supported_event(field("for").as_deref(), field("event").as_deref()))
         {
             continue;
         }
-        execute(&doc, Some(&o), &source.to_std_string_lossy(), cx);
+        if let Some(src) = field("src") {
+            let url = url::Url::parse(&base)
+                .and_then(|b| b.join(&src))
+                .ok()
+                .filter(|_| {
+                    !src.trim_ascii().is_empty() && field("integrity").is_none_or(|v| v.is_empty())
+                });
+            crate::modules::enqueue(
+                &doc,
+                &o,
+                module,
+                url.map(String::from).unwrap_or_default(),
+                None,
+                cx,
+            );
+        } else if module {
+            crate::modules::enqueue(&doc, &o, true, base, Some(source.to_std_string_lossy()), cx);
+        } else {
+            execute(&doc, Some(&o), &source.to_std_string_lossy(), &base, 0, cx);
+        }
     }
 }

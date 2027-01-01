@@ -8,6 +8,7 @@ use std::cell::Cell;
 #[derive(Clone)]
 struct Handle {
     index: usize,
+    line: u64,
     name: QualName,
 }
 enum Op {
@@ -26,11 +27,13 @@ enum Op {
 struct Staging {
     next: Cell<usize>,
     mode: Cell<QuirksMode>,
+    line: Cell<u64>,
     ops: RefCell<Vec<Op>>,
 }
 fn anonymous(index: usize) -> Handle {
     Handle {
         index,
+        line: 1,
         name: QualName::new(None, ns!(), local_name!("")),
     }
 }
@@ -54,6 +57,9 @@ impl TreeSink for Staging {
         anonymous(0)
     }
     fn parse_error(&self, _: Cow<'static, str>) {}
+    fn set_current_line(&self, line: u64) {
+        self.line.set(line);
+    }
     fn set_quirks_mode(&self, mode: QuirksMode) {
         self.mode.set(mode);
     }
@@ -65,6 +71,7 @@ impl TreeSink for Staging {
     }
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
         let mut h = self.create(Op::Element(name.clone(), attrs, flags));
+        h.line = self.line.get();
         h.name = name;
         h
     }
@@ -119,6 +126,7 @@ impl Stream {
             Staging {
                 next: Cell::new(1),
                 mode: Cell::new(QuirksMode::NoQuirks),
+                line: Cell::new(1),
                 ops: RefCell::new(Vec::new()),
             },
             opts,
@@ -138,10 +146,10 @@ impl Stream {
         doc: &mut BaseDocument,
         doctype: &mut Option<String>,
         order: &mut std::collections::HashMap<NodeId, usize>,
-    ) -> Option<NodeId> {
+    ) -> Option<(NodeId, u64)> {
         let script = loop {
             match self.parser.tokenizer.feed(&self.parser.input_buffer) {
-                TokenizerResult::Script(h) => break Some(h.index),
+                TokenizerResult::Script(h) => break Some((h.index, h.line)),
                 TokenizerResult::EncodingIndicator(_) => continue, // decoded before parsing
                 TokenizerResult::Done => {
                     self.parser.tokenizer.end();
@@ -190,6 +198,6 @@ impl Stream {
                 el.attrs.set(a.name, &a.value);
             }
         }
-        script.map(|i| ids[i])
+        script.map(|(i, line)| (ids[i], line))
     }
 }

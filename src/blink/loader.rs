@@ -1,6 +1,6 @@
-// Parser-inserted classics and self-contained inline modules. Rust port of ScriptLoader's preparation
+// Parser-inserted classics and modules. Rust port of ScriptLoader's preparation
 // and scheduling decisions and AllowedByNosniff. See upstream/NOTICES.
-use crate::network::Resources;
+use crate::network::{Resources, ScriptKind};
 use blitz_dom::BaseDocument;
 use serde_json::{Value, json};
 use std::{
@@ -30,6 +30,23 @@ pub fn allowed_response(mime: &str, nosniff: bool) -> bool {
             })
 }
 
+// ModuleScriptFetcher::WasModuleLoadSuccessful and IsJSONMimeType.
+pub fn module_mime(mime: &str, json: bool) -> bool {
+    if !json {
+        return javascript(mime);
+    }
+    let mime = mime.to_ascii_lowercase();
+    let token = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
+    };
+    matches!(mime.as_str(), "application/json" | "text/json")
+        || mime
+            .split_once('/')
+            .is_some_and(|(a, b)| token(a) && token(b) && b.ends_with("+json"))
+}
+
 // Cross-origin script fetches need CORS, CSP, credential and integrity handling.
 // Restrict this loader to the document's own HTTP(S) origin; never follow redirects.
 fn resolve(origin: &Url, base: &Url, src: &str) -> Option<Url> {
@@ -51,7 +68,7 @@ fn resolve(origin: &Url, base: &Url, src: &str) -> Option<Url> {
 enum Script {
     Phase(&'static str),
     Ready(NodeId, String),
-    Module(String),
+    Module(Value),
     Pending(NodeId, Receiver<Option<String>>),
 }
 impl Script {
@@ -77,6 +94,9 @@ pub struct Queue {
     origin: Option<Url>,
     resources: Option<Arc<Resources>>,
     remaining: u8,
+    modules_left: u8,
+    script_urls: std::collections::HashMap<NodeId, Url>,
+    inline_lines: std::collections::HashMap<NodeId, u64>,
 }
 
 impl Queue {
@@ -86,8 +106,52 @@ impl Queue {
             origin: Url::parse(url).ok(),
             resources: Some(resources),
             remaining: 16,
+            modules_left: 32,
             ..Self::default()
         }
+    }
+    // Check every worker request against the original page, never an
+    // origin supplied by JS, a <base> element or a previous response.
+    pub fn fetch_module(&mut self, request: &Value) -> Option<Receiver<Option<String>>> {
+        let kind = match request["kind"].as_str()? {
+            "js" => ScriptKind::Module,
+            "classic" => ScriptKind::Classic(None),
+            "json" => ScriptKind::Json,
+            _ => return None,
+        };
+        let raw = request["url"].as_str()?;
+        if raw.len() > 8192 {
+            return None;
+        }
+        let origin = self.origin.as_ref()?;
+        let mut url = resolve(origin, origin, Url::parse(raw).ok()?.as_str())?;
+        url.set_fragment(None);
+        let left = if matches!(kind, ScriptKind::Classic(_)) {
+            &mut self.remaining
+        } else {
+            &mut self.modules_left
+        };
+        *left = left.checked_sub(1)?;
+        Some(self.resources.as_ref()?.script(url, kind))
+    }
+    pub fn base(&self, doc: &BaseDocument) -> Url {
+        let origin = self.origin.as_ref().unwrap_or_else(|| doc.base_url());
+        doc.query_selector("base[href]")
+            .ok()
+            .flatten()
+            .and_then(|id| {
+                doc.get_node(id)?
+                    .element_data()?
+                    .attr(LocalName::from("href"))
+            })
+            .and_then(|href| origin.join(href).ok())
+            .unwrap_or_else(|| origin.clone())
+    }
+    pub fn script_line(&self, id: NodeId) -> Option<u64> {
+        self.inline_lines.get(&id).copied()
+    }
+    pub fn script_url(&self, id: NodeId) -> Option<&Url> {
+        self.script_urls.get(&id)
     }
     pub fn can_advance(&self) -> bool {
         self.parser.is_some() && self.ordered.is_empty()
@@ -109,13 +173,12 @@ impl Queue {
         if !self.can_advance() {
             return false;
         }
-        if let Some(id) = self.parser.as_mut().unwrap().advance(doc, doctype, order) {
+        if let Some((id, line)) = self.parser.as_mut().unwrap().advance(doc, doctype, order) {
             if self.resources.is_some() {
-                self.prepare(doc, id);
+                self.prepare(doc, id, line);
             }
         } else {
             self.parser = None;
-            self.resources = None;
             if self.loading {
                 // PrepareToStopParsing precedes deferred classics and FinishedParsing.
                 self.ordered.push_back(Script::Phase("interactive"));
@@ -125,7 +188,7 @@ impl Queue {
         }
         true
     }
-    fn prepare(&mut self, doc: &BaseDocument, id: NodeId) {
+    fn prepare(&mut self, doc: &BaseDocument, id: NodeId, line: u64) {
         let Some(node) = doc.get_node(id) else { return };
         let mut ancestor = node;
         while let Some(parent) = ancestor.parent.and_then(|p| doc.get_node(p)) {
@@ -139,19 +202,25 @@ impl Queue {
         };
         let attr = |name: &str| el.attr(LocalName::from(name));
         if attr("type").is_some_and(|s| s.eq_ignore_ascii_case("module")) {
-            // GetScriptSchedulingTypePerSpec schedules parser modules with
-            // deferred scripts unless explicitly async. No module fetches.
-            if attr("src").is_none() {
+            let base = self.base(doc);
+            let entry = if let Some(src) = attr("src") {
+                let allowed =
+                    attr("integrity").is_none_or(str::is_empty) && !src.trim_ascii().is_empty();
+                let url = allowed.then(|| base.join(src).ok()).flatten();
+                json!({"at":id.as_u64(),"module":true,"external":true,"url":url.as_ref().map(Url::as_str)})
+            } else {
                 let source = node.text_content();
-                if !source.is_empty() {
-                    self.loading = true;
-                    let module = Script::Module(source);
-                    if attr("async").is_some() {
-                        self.asynchronous.push(module);
-                    } else {
-                        self.deferred.push_back(module);
-                    }
+                if source.is_empty() {
+                    return;
                 }
+                json!({"at":id.as_u64(),"module":true,"line":line,"code":source,"base":base.as_str()})
+            };
+            self.loading = true;
+            let module = Script::Module(entry);
+            if attr("async").is_some() {
+                self.asynchronous.push(module)
+            } else {
+                self.deferred.push_back(module)
             }
             return;
         }
@@ -165,6 +234,7 @@ impl Queue {
             let source = node.text_content();
             if !source.is_empty() {
                 self.loading = true;
+                self.inline_lines.insert(id, line);
                 self.ordered.push_back(Script::Ready(id, source))
             }
             return;
@@ -175,19 +245,10 @@ impl Queue {
         let Some(origin) = self.origin.as_ref() else {
             return;
         };
-        let base = doc
-            .query_selector_all("base[href]")
-            .unwrap_or_default()
-            .first()
-            .and_then(|&id| {
-                doc.get_node(id)?
-                    .element_data()?
-                    .attr(LocalName::from("href"))
-            })
-            .and_then(|href| origin.join(href).ok());
-        let Some(url) = resolve(origin, base.as_ref().unwrap_or(origin), src) else {
+        let Some(url) = resolve(origin, &self.base(doc), src) else {
             return;
         };
+        self.script_urls.insert(id, url.clone());
         self.remaining -= 1;
         self.loading = true;
         let pending = Script::Pending(
@@ -195,7 +256,7 @@ impl Queue {
             self.resources
                 .as_ref()
                 .unwrap()
-                .script(url, attr("charset").map(str::to_owned)),
+                .script(url, ScriptKind::Classic(attr("charset").map(str::to_owned))),
         );
         if attr("async").is_some() {
             self.asynchronous.push(pending)
@@ -212,7 +273,7 @@ impl Queue {
                 Some(Script::Ready(id, code)) if !code.is_empty() => {
                     batch.push(json!({"at":id.as_u64(),"code":code}))
                 }
-                Some(Script::Module(code)) => batch.push(json!({"module":code})),
+                Some(Script::Module(entry)) => batch.push(entry),
                 Some(Script::Phase(event)) => batch.push(json!({"phase":event})),
                 _ => {}
             }
@@ -221,8 +282,8 @@ impl Queue {
             if !script.ready() {
                 return true;
             }
-            if let Script::Module(code) = script {
-                batch.push(json!({"module":code}));
+            if let Script::Module(entry) = script {
+                batch.push(entry.take());
             }
             if let Script::Ready(id, code) = script
                 && !code.is_empty()
@@ -276,6 +337,56 @@ mod tests {
         for mime in ["image/png", "Audio/Ogg", "video/mp4", "text/csv"] {
             assert!(!allowed_response(mime, false));
         }
+    }
+    #[test]
+    fn module_types_are_strict() {
+        for mime in ["text/javascript", "Application/EcmaScript"] {
+            assert!(module_mime(mime, false));
+            assert!(!module_mime(mime, true));
+        }
+        for mime in ["application/json", "text/json", "Application/ld+JSON"] {
+            assert!(module_mime(mime, true));
+            assert!(!module_mime(mime, false));
+        }
+        for invalid in [
+            "",
+            "text/plain",
+            "application/xml",
+            "foo+json",
+            "a/b/c+json",
+            "bad type/data+json",
+        ] {
+            assert!(!module_mime(invalid, true));
+            assert!(!module_mime(invalid, false));
+        }
+    }
+    #[test]
+    fn worker_cannot_supply_a_different_origin() {
+        let mut q = Queue {
+            origin: Url::parse("https://example.org/app/").ok(),
+            resources: Some(crate::network::Client::new().resources()),
+            modules_left: 2,
+            ..Default::default()
+        };
+        for url in [
+            "file:///local.js",
+            "/no-base",
+            "http://example.org/x",
+            "https://example.org:8000/x",
+            "https://other.org/",
+            "https://name@example.org/x",
+        ] {
+            assert!(q.fetch_module(&json!({"url":url,"kind":"js"})).is_none());
+        }
+        assert_eq!(q.modules_left, 2);
+        assert_eq!(
+            q.resources
+                .unwrap()
+                .tracker
+                .pending
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
     }
     #[test]
     fn restrict_external_origin() {

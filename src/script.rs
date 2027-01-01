@@ -27,6 +27,8 @@ pub struct Worker {
     global_click: bool,
     click_allowed: bool,
     previous: Value,
+    pending: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    refresh: bool,
 }
 
 impl Drop for Worker {
@@ -60,6 +62,14 @@ fn try_eval(
     click: Option<NodeId>,
     parsed: Option<(bool, Order)>,
 ) -> Result<bool> {
+    if let Some(w) = page.worker.as_mut()
+        && w.waiting()
+    {
+        // Only a viewport/visibility refresh or a click can arrive here.
+        // Never send a new frame while the worker expects a module reply.
+        w.refresh = true;
+        return Ok(false);
+    }
     let (mut worker, mut request) = match page.worker.take() {
         Some(mut w) => {
             let mut request = json!({"scripts":scripts});
@@ -86,11 +96,40 @@ fn try_eval(
     Ok(allowed)
 }
 
+pub fn resume_module(page: &mut Page) -> bool {
+    let Some(mut worker) = page.worker.take() else {
+        return false;
+    };
+    let reply = match worker.pending.as_ref().unwrap().try_recv() {
+        Ok(value) => value,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        Err(std::sync::mpsc::TryRecvError::Empty) => {
+            page.worker = Some(worker);
+            return false;
+        }
+    };
+    worker.pending = None;
+    match worker.exchange(page, json!({"moduleResult":reply})) {
+        Ok(_) => {
+            let refresh = !worker.waiting() && std::mem::take(&mut worker.refresh);
+            page.worker = Some(worker);
+            if refresh {
+                evaluate(page, Vec::new(), None);
+            }
+        }
+        Err(e) => {
+            page.disable_scripts();
+            eprintln!("JavaScript: {e}");
+        }
+    }
+    true
+}
+
 pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
     let Some(mut worker) = page.worker.take() else {
         return Ok(false);
     };
-    let changed = if worker.wake_at.is_some() {
+    let changed = if !worker.waiting() && worker.wake_at.is_some() {
         worker.run(page, json!({"pumpMs": budget_ms}))?
     } else {
         false
@@ -268,6 +307,9 @@ impl Worker {
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
+    pub fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn delay(&self) -> Option<Duration> {
         self.wake_at
             .map(|time| time.saturating_duration_since(Instant::now()))
@@ -291,6 +333,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
+        input["documentUrl"] = json!(page.doc.base_url().as_str());
         input["virtualTime"] = json!(page.scripts == Mode::Virtual);
         input["scripts"] = Value::Array(scripts);
         input["doctype"] = json!(page.doctype);
@@ -305,6 +348,8 @@ impl Worker {
                 global_click: false,
                 click_allowed: true,
                 previous,
+                pending: None,
+                refresh: false,
             },
             input,
         ))
@@ -313,6 +358,12 @@ impl Worker {
     fn run(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
         for entry in request["scripts"].as_array_mut().into_iter().flatten() {
             if let Some(raw) = entry["at"].as_u64() {
+                if let Some(line) = page.queue.script_line(NodeId::from_u64(raw)) {
+                    entry["line"] = json!(line);
+                }
+                if let Some(url) = page.queue.script_url(NodeId::from_u64(raw)) {
+                    entry["base"] = json!(url.as_str());
+                }
                 entry["at"] = json!(self.ids.iter().position(|id| id.as_u64() == raw));
             }
         }
@@ -334,23 +385,47 @@ impl Worker {
             }
         }
         request["images"] = Value::Array(images);
-        let stdin = self.child.stdin.as_mut().unwrap();
-        stdin.write_all(&serde_json::to_vec(&request)?)?;
-        stdin.write_all(b"\n")?;
-        let mut line = String::new();
-        // Never parse a truncated frame or allow an unbounded line allocation.
-        if self
-            .reader
-            .by_ref()
-            .take(16 * 1024 * 1024)
-            .read_line(&mut line)?
-            == 0
-            || !line.ends_with('\n')
-        {
-            return Err("script execution stopped".into());
-        }
+        request["base"] = json!(page.queue.base(&page.doc).as_str());
+        self.exchange(page, request)
+    }
+    // A module lookup suspends just this document's JS turn. The GUI can
+    // paint other tabs and the Rust network pool owns the actual request.
+    fn exchange(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
+        let mut rejected = 0;
+        let mut data = loop {
+            let stdin = self.child.stdin.as_mut().unwrap();
+            stdin.write_all(&serde_json::to_vec(&request)?)?;
+            stdin.write_all(b"\n")?;
+            let mut line = String::new();
+            // Never parse a truncated frame or allow an unbounded line allocation.
+            if self
+                .reader
+                .by_ref()
+                .take(16 * 1024 * 1024)
+                .read_line(&mut line)?
+                == 0
+                || !line.ends_with('\n')
+            {
+                return Err("script execution stopped".into());
+            }
+
+            let data: Value = serde_json::from_str(&line)?;
+            let Some(fetch) = data.get("fetchModule") else {
+                break data;
+            };
+            if let Some(rx) = page.queue.fetch_module(fetch) {
+                self.pending = Some(rx);
+                self.wake_at = None;
+                self.click_allowed = false;
+                return Ok(false);
+            }
+            rejected += 1;
+            if rejected > 64 {
+                return Err("module request limit exceeded".into());
+            }
+            request = json!({"moduleResult":null});
+        };
         let received = Instant::now();
-        let mut data: Value = serde_json::from_str(&line)?;
         self.wake_at = data["nextWakeUs"]
             .as_u64()
             .and_then(|us| received.checked_add(Duration::from_micros(us)));

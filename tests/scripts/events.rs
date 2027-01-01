@@ -49,8 +49,8 @@ const CASES: &[(&str, usize)] = &[
     ("event-src-element-nullable.html", 1),
 ];
 
-const HARNESS: &str = include_str!("../../script/tests/upstream/testharness.js");
-const REPORT: &str = r#"setup({output:false});
+pub(super) const HARNESS: &str = include_str!("../../script/tests/upstream/testharness.js");
+pub(super) const REPORT: &str = r#"setup({output:false});
 add_completion_callback((tests,h) => {
     document.title = JSON.stringify({status:h.status,count:tests.length,
         failures:tests.filter(t=>t.status!==t.PASS).map(t=>[t.name,t.message])});

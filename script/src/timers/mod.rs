@@ -240,7 +240,7 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
         if let Err(e) = action.execute(cx) {
             crate::report_exception(e, cx);
         }
-        let jobs = cx.run_jobs();
+        let jobs = crate::modules::checkpoint(cx);
         Coordinator::get(cx).level = 0;
         jobs?;
     }
@@ -260,8 +260,8 @@ pub fn context(virtual_time: bool) -> JsResult<Context> {
     let origin = StdClock::new().system_time_millis();
     let clock = virtual_time.then(|| Rc::new(VirtualClock::new(origin)));
     // Boa's default loader can resolve files from the working directory.
-    // Neither import() nor an inline module may read host paths.
-    let builder = Context::builder().module_loader(Rc::new(boa_engine::module::IdleModuleLoader));
+    // Both import() and static imports use our document module map.
+    let builder = Context::builder().module_loader(Rc::new(crate::modules::Map::default()));
     let mut cx = if let Some(clock) = &clock {
         builder.clock(clock.clone()).build()?
     } else {

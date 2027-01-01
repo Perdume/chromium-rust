@@ -159,7 +159,8 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
     let start = Instant::now();
     for _ in 0..10 {
         page.resolve();
-        while engine.resources.tracker.pending.load(Ordering::SeqCst) != 0
+        while (page.module_pending()
+            || engine.resources.tracker.pending.load(Ordering::SeqCst) != 0)
             && start.elapsed() < Duration::from_secs(15)
         {
             page.poll_scripts();
@@ -171,13 +172,22 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         if page.poll_scripts() {
             continue;
         }
-        if engine.resources.tracker.pending.load(Ordering::SeqCst) == 0
+        if !page.module_pending()
+            && engine.resources.tracker.pending.load(Ordering::SeqCst) == 0
             && revision == engine.resources.tracker.revision.load(Ordering::SeqCst)
         {
             break;
         }
     }
     script::pump(&mut page, opts.virtual_time_budget.unwrap_or(0))?;
+    // A timer or animation callback can start a dynamic import.
+    while page.module_pending() && start.elapsed() < Duration::from_secs(15) {
+        page.poll_scripts();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    if page.module_pending() {
+        return Err("module load timed out".into());
+    }
     let rgba = page.render(opts.width, opts.height, 1.);
     println!("{}\n{}", page.title, page.text());
     if let Some(path) = opts.screenshot {

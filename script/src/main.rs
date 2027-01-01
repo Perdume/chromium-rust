@@ -1,4 +1,5 @@
 mod events;
+mod modules;
 use events::{emit as dispatch, report as report_exception};
 mod media;
 mod numbers;
@@ -11,7 +12,7 @@ use boa_engine::{
     property::{Attribute, PropertyDescriptor},
 };
 use serde_json::{Value, json};
-use std::io::{self, BufRead};
+use std::io;
 
 // Keep lexical bindings, element identity and callbacks alive for this document only.
 struct Realm {
@@ -75,6 +76,7 @@ impl Realm {
         // Refresh the host's viewport and current image candidates before
         // dispatching callbacks so a zoom/resize preserves element identity.
         let cx = &mut self.cx;
+        modules::init(data, cx);
         if data["parse"].is_object() {
             events::dom::resume(&data["parse"], &mut self.nodes, &self.doc, cx)?;
         }
@@ -101,7 +103,7 @@ impl Realm {
             for name in ["visibilitychange", "webkitvisibilitychange"] {
                 dispatch(&self.doc, &self.doc, name, cx)?;
             }
-            cx.run_jobs()?;
+            modules::checkpoint(cx)?;
         }
         if let (Some(w), Some(h), Some(scale)) = (
             data["viewport"][0].as_f64(),
@@ -154,7 +156,7 @@ impl Realm {
         // HTMLParserScriptRunner::ProcessScriptElementInternal performs
         // the microtask checkpoint before preparing the next classic.
         if data["parse"].is_object() {
-            cx.run_jobs()?;
+            modules::checkpoint(cx)?;
         }
         for item in data["scripts"].as_array().into_iter().flatten() {
             if let Some(phase) = item["phase"].as_str() {
@@ -174,19 +176,34 @@ impl Realm {
                         )?;
                         dispatch(&self.doc, &self.doc, "readystatechange", cx)?;
                         if phase == "complete" {
-                            cx.run_jobs()?;
+                            modules::checkpoint(cx)?;
                             dispatch(&self.doc, &window, "load", cx)?;
                         }
                     }
                     _ => {}
                 }
-            } else if let Some(source) = item["module"].as_str() {
-                events::dom::module(source, &mut self.cx);
-            } else if let Some(source) = item.as_str().or_else(|| item["code"].as_str()) {
+            } else {
                 let script = item["at"].as_u64().and_then(|i| self.nodes.get(i as usize));
-                events::dom::execute(&self.doc, script, source, &mut self.cx);
+                let base = modules::base(&self.cx);
+                let line = item["line"].as_u64().unwrap_or(1) as u32;
+                let url = item["base"].as_str().unwrap_or(&base);
+                if item["module"] == true {
+                    if item["external"] == true {
+                        modules::start(
+                            None,
+                            item["url"].as_str().unwrap_or_default(),
+                            script,
+                            0,
+                            &mut self.cx,
+                        );
+                    } else if let Some(source) = item["code"].as_str() {
+                        modules::start(Some(source), url, script, line, &mut self.cx);
+                    }
+                } else if let Some(source) = item.as_str().or_else(|| item["code"].as_str()) {
+                    events::dom::execute(&self.doc, script, source, url, line, &mut self.cx);
+                }
             }
-            self.cx.run_jobs()?;
+            modules::checkpoint(&mut self.cx)?;
         }
         Ok(())
     }
@@ -198,7 +215,7 @@ impl Realm {
     }
     fn snapshot(&mut self) -> JsResult<Value> {
         let cx = &mut self.cx;
-        cx.run_jobs()?;
+        modules::checkpoint(cx)?;
         let title = self
             .doc
             .get(js_string!("title"), cx)?
@@ -239,9 +256,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     use io::Write;
     let mut realm: Option<Realm> = None;
-    let mut stdout = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let data: Value = serde_json::from_str(&line?)?;
+    loop {
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line)? == 0 {
+            break;
+        }
+        let data: Value = serde_json::from_str(&line)?;
         if realm.is_none() {
             realm = Some(Realm::new(&data).map_err(|e| e.to_string())?);
         }
@@ -260,6 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if serialized.len() > 8_000_000 {
             return Err("output too large".into());
         }
+        let mut stdout = io::stdout().lock();
         stdout.write_all(&serialized)?;
         stdout.write_all(b"\n")?;
         stdout.flush()?;

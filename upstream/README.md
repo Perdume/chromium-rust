@@ -29,7 +29,11 @@
 | Blink script_loader.cc, mime_util.cc, allowed_by_nosniff.cc | src/blink/classic.rs, src/blink/loader.rs, src/network.rs | 일반 스크립트의 type, language, nomodule, for/event 판정 및 응답 MIME 처리 |
 | Blink html_document_parser.cc, html_parser_script_runner.cc, html_tree_builder.cc, html_construction_site.cc | src/blink/tree/stream.rs, src/engine.rs, src/blink/loader.rs | PumpTokenizer, RunScriptsForPausedTreeBuilder의 중단과 재개, 실행 전 마이크로태스크, defer·DOMContentLoaded 순서 일부. 토큰 생성과 열린 요소 스택은 html5ever 사용 |
 | Blink html_script_element.cc, script_loader.cc, pending_script.cc, document.cc | script/src/events/dom/scripts.rs, bridge.rs, src/script.rs | PrepareScript의 빈 내용과 실행 이력 확인, 연결된 인라인 일반 스크립트 실행, currentScript 복원, 파서 삽입 기록 |
-| Blink module_pending_script.cc, module_script.cc, script_runner.cc, script_loader.cc | src/blink/loader.rs, script/src/main.rs, script/src/events/dom/scripts.rs, script/src/timers/mod.rs | GetScriptSchedulingTypePerSpec의 인라인 모듈 분기. Boa에서 모듈을 파싱하고 실행하며 IdleModuleLoader로 파일 접근을 막음 |
+| Blink module_pending_script.cc, module_script.cc, script_runner.cc, script_loader.cc | src/blink/loader.rs, script/src/main.rs, script/src/events/dom/scripts.rs, script/src/timers/mod.rs | GetScriptSchedulingTypePerSpec의 모듈 처리, 파서 스크립트의 지연 실행, 동적 삽입을 실행 대기열에서 처리 |
+| Blink parsed_specifier.cc, modulator_impl_base.cc, module_import_meta.cc, dynamic_module_resolver.cc | script/src/modules.rs | URL과 상대 경로 해석, 매핑되지 않은 이름 거부, 정적·동적 import 및 import.meta의 URL과 resolve |
+| Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 그래프 연결과 코드는 Boa의 Module로 실행 |
+| Blink module_script_fetcher.cc, document_module_script_fetcher.cc, module_script_loader.cc | src/network.rs, src/blink/loader.rs, src/script.rs, src/engine.rs | HTTP 성공 상태와 JS·JSON MIME 확인, UTF-8 디코딩, 요청 중 문서별 실행 일시 정지. 동일 출처 검사는 Rust 호스트에서 시행 |
+| Blink pending_script.cc, document.cc | script/src/modules.rs, script/src/events/mod.rs, src/blink/tree/stream.rs | 네트워크 실패와 실행 예외의 이벤트 대상 구분, 파서가 기록한 인라인 스크립트 시작 줄 전달 |
 | Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
 | Blink platform/timer.cc 및 .h | script/src/timers/mod.rs | TimerBase::RunInternal의 누락된 주기 건너뛰기와 AugmentRepeatInterval의 다음 실행 시점 보정 |
 | Blink frame/universal_global_scope.cc, timing/performance.cc | script/src/timers/mod.rs, src/script.rs, src/window.rs | queueMicrotask의 콜백 실행과 예외 처리, performance.now와 timeOrigin 일부, 창의 타이머 대기 시간 연동 |
@@ -93,6 +97,9 @@ for file in script/tests/upstream/script-element/*.html; do
     cmp "$file" "$scripts/${file##*/}"
 done
 cmp script/tests/upstream/script-element/script-type-and-language-js.js "$scripts/resources/script-type-and-language-js.js"
+for file in script/tests/upstream/modules/*.html script/tests/upstream/modules/module/* script/tests/upstream/modules/resources/*; do
+    cmp "$file" "$scripts/${file#script/tests/upstream/modules/}"
+done
 for file in script/tests/upstream/animation-frames/*.html; do
     cmp "$file" "$wpt/html/webappapis/animation-frames/${file##*/}"
 done
@@ -119,6 +126,8 @@ done
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
 - `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
+- `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 37개 문서, 81개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
+- 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 다른 출처·리디렉션·잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
 - `tests/scripts/dom.rs`는 WPT dom/nodes의 HTML 37개와 공용 보조 스크립트 4개를 사용합니다. 564개 항목에서 삽입 오류의 우선순위, 같은 노드를 여러 번 전달할 때의 순서, 조각 이동과 비우기, 형제 탐색, 실시간 자식 목록, textContent, 템플릿, Range와 변경 기록 등을 확인합니다. 이 중 143개는 MutationObserver 계열 문서 12개에 포함됩니다. dom/events의 두 문서에서는 전파 중 노드가 이동하거나 삭제되는 경우를 검사합니다. 각 원본 파일의 해시는 SHA256SUMS에 있습니다.
@@ -151,9 +160,14 @@ MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽�
 | 문서 | 확인된 차이 |
 |---|---|
 | dom/nodes/Node-isConnected.html, dom/nodes/Node-parentNode.html | iframe 문서와 제거된 프레임의 수명 |
-| html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-module-script.html | 인라인 모듈에서 외부 cocoa-module.js 가져오기 실패 |
+| html/semantics/scripting-1/the-script-element/module/choice-of-error-1.html | 순환 참조 중 여러 구문 오류가 있을 때 시작 모듈에 따른 오류 선택 |
+| 같은 디렉터리의 instantiation-error-3.html, instantiation-error-4.html, instantiation-error-5.html | 내보내기 연결에 실패한 서로 다른 모듈에서 같은 오류 메시지가 반환됨 |
 
-인라인 모듈은 Boa의 모듈 실행기를 사용합니다. 정적 의존성과 동적 import 대상은 해석하지 않습니다. 외부 모듈, import map, 동적으로 추가한 외부 스크립트, 모듈 로딩 오류 이벤트 및 최상위 await와 문서 이벤트 사이의 정확한 순서는 지원 범위 밖입니다. HTMLScriptElement.supports는 classic과 module에만 참을 반환합니다.
+`cargo test --frozen --test scripts modules::outstanding_module_errors -- --ignored --exact`로 모듈 문서 4개의 차이를 재현할 수 있습니다. 별도로 살펴본 concurrent-failed-imports.html은 공용 서버 로직과 Fetch API가 필요해 이 검사에 포함하지 않았습니다. 동시 실패 요청의 병합과 재시도 순서는 검증하지 못했습니다.
+
+모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON은 같은 출처에서만 가져오며 리디렉션과 비어 있지 않은 integrity 속성이 있는 요청은 건너뜁니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, CORS 및 CSP, import map, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic과 module에만 참을 반환합니다.
+
+오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 여러 줄에 코드가 걸치거나 의존 모듈에서 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
 
 섀도 DOM, iframe, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOMException은 일부 이름과 코드에 한정됩니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
 

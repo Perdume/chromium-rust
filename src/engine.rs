@@ -72,7 +72,7 @@ pub struct Page {
     pub doctype: Option<String>,
     pub scripts: crate::script::Mode,
     pub worker: Option<crate::script::Worker>,
-    queue: crate::blink::loader::Queue,
+    pub(crate) queue: crate::blink::loader::Queue,
 }
 impl Page {
     pub fn parse(
@@ -150,9 +150,20 @@ impl Page {
         self.scripts = crate::script::Mode::Disabled;
         self.queue.disable();
     }
+    pub fn module_pending(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(crate::script::Worker::waiting)
+    }
     pub fn poll_scripts(&mut self) -> bool {
         self.images.apply(&mut self.doc);
         let mut changed = false;
+        if self.module_pending() {
+            changed = crate::script::resume_module(self);
+            if self.module_pending() {
+                return changed;
+            }
+        }
         loop {
             let had_title = self.doc.find_title_node().is_some();
             let mut order = std::collections::HashMap::new();
@@ -179,7 +190,7 @@ impl Page {
                 }
                 changed = true;
             }
-            if !self.queue.can_advance() {
+            if self.module_pending() || !self.queue.can_advance() {
                 break;
             }
         }

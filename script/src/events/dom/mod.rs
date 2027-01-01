@@ -13,7 +13,7 @@ use super::*;
 use boa_engine::object::ConstructorBuilder;
 pub use bridge::{connect, elements, resume, snapshot};
 use mutations::Change;
-pub use scripts::{execute, module};
+pub use scripts::execute;
 
 #[derive(Trace, Finalize)]
 pub(in crate::events) struct Node {
@@ -379,7 +379,11 @@ fn change_attr(
         if value.is_none() {
             attributes::detach(o, &key);
         }
+        let prepare = key == "src" && value.is_some() && get(o, |n| n.name == "SCRIPT");
         set_attr(o, key, value);
+        if prepare {
+            scripts::inserted(o, &[], cx);
+        }
     }
     Ok(())
 }

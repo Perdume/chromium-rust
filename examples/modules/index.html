@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>글자색 고르기</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5ef;color:#242926;font:16px sans-serif}
+main{max-width:888px;padding:4vw 6vw;margin:auto}
+header,footer,section,aside{display:flex;justify-content:space-between;align-items:center}
+header{font:bold 13px monospace;letter-spacing:1px;color:#5e655f}
+header strong{color:#156550}
+h1{font-size:32px;letter-spacing:-1.2px;margin:17px 0 5px}
+p{margin:0;color:#5c635e;line-height:1.65}
+article{margin:24px 0 18px;background:white;border:1px solid #d8d9d1;border-radius:17px;padding:8px}
+section{padding:24px 27px 28px;display:block;border-radius:11px}
+h2{font-size:36px;letter-spacing:-1.2px;margin:25px 0 3px}
+small{font-size:16px}
+code{font:14px monospace}
+aside{padding:17px 19px 11px;font-size:15px}
+b{font:bold 21px monospace}
+nav{display:flex;flex-wrap:wrap;gap:10px}
+button{display:flex;align-items:center;gap:9px;background:#fff;color:#26372d;border:1px solid #cccec8;border-radius:10px;font:bold 15px sans-serif;padding:12px 18px}
+button.selected{background:#e4f1ea;border:2px solid #23604f;padding:11px 17px}
+i{display:block;width:19px;height:19px;border-radius:50%}
+footer{margin-top:23px;border-top:1px solid #d3d5ce;padding-top:16px;font-size:14px;color:#59605b}
+@media(max-width:540px){h2{font-size:25px}aside,footer{flex-wrap:wrap;gap:10px}button{padding:10px}}
+</style>
+<script type="module" src="./main.js"></script>
+<main>
+<header><strong>COLOR / CONTRAST</strong><div>CHROMIUM RUST 0.16</div></header>
+<h1>글자색 고르기</h1>
+<p>색을 누르면 미리보기와 흰색 글자의 대비율이 바뀝니다.</p>
+<article>
+<section id="sample">
+<code id="hex">불러오는 중</code>
+<h2>오래 머물고 싶은 숲</h2>
+<small>오솔길을 따라 걸으면 나무 사이로 빛이 들어옵니다.</small>
+</section>
+<aside><div>명암 대비율</div><b id="ratio"></b><strong id="result"></strong></aside>
+</article>
+<nav id="choices"></nav>
+<footer><div>일반 텍스트의 WCAG AA 기준은 4.5 대 1입니다.</div><code id="count"></code></footer>
+</main>
+</html>

@@ -75,15 +75,23 @@ fn initialize(
     if let Some(markup) = data["nodes"][i]["template"].as_str() {
         parser::replace(o, false, &JsString::from(markup), cx)?;
     }
-    if let Some(source) = data["onclick"][i].as_str() {
+    for name in ["click", "load", "error"] {
+        let source = if name == "click" {
+            data["onclick"][i].as_str()
+        } else if get(o, |n| n.name == "SCRIPT") {
+            data["nodes"][i]["attrs"][format!("on{name}")].as_str()
+        } else {
+            None
+        };
+        let Some(source) = source else { continue };
         let constructor = cx.intrinsics().constructors().function().constructor();
         match constructor.construct(
             &[js_string!("event").into(), JsString::from(source).into()],
             None,
             cx,
         ) {
-            Ok(callback) => set_handler(o, js_string!("click"), Some(callback), cx)?,
-            Err(e) => eprintln!("inline onclick: {e}"),
+            Ok(callback) => set_handler(o, JsString::from(name), Some(callback), cx)?,
+            Err(e) => eprintln!("inline on{name}: {e}"),
         }
     }
     Ok(())
