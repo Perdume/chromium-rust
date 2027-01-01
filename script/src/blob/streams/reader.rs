@@ -74,7 +74,8 @@ impl<const B: bool> Reader<B> {
         }
         for request in requests {
             if let Some(f) = &request.result {
-                f.reject
+                f.functions
+                    .reject
                     .call(&undefined(), std::slice::from_ref(&error), cx)?;
             }
         }
@@ -99,6 +100,7 @@ impl<const B: bool> Reader<B> {
             } else {
                 None
             },
+            false,
             cx,
         )
     }
@@ -106,6 +108,7 @@ impl<const B: bool> Reader<B> {
 pub(super) fn read_from(
     s: &Shared,
     byob: Option<(&JsValue, usize)>,
+    internal: bool,
     cx: &mut Context,
 ) -> JsResult<JsPromise> {
     let (closed, error, auto) = {
@@ -126,7 +129,11 @@ pub(super) fn read_from(
     if let Some(error) = error {
         return Err(JsError::from_opaque(error));
     }
-    let (p, result) = JsPromise::new_pending(cx);
+    let (p, functions) = JsPromise::new_pending(cx);
+    let result = ReadTarget {
+        functions,
+        internal,
+    };
     if closed {
         let value = match into {
             Some(view) => view.output(cx)?,

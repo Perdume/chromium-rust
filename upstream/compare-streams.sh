@@ -14,6 +14,15 @@ sed -n '
 ' "$streams/readable_stream_default_controller.cc" >"$tmp/controller.inc"
 sed -n '/^  const size_t max_bytes_to_copy = std::min(/,/^  \/\/ 10\. Let queue be/p' \
     "$streams/readable_byte_stream_controller.cc" >"$tmp/fill.inc"
+sed -n '
+/^double WritableStreamDefaultController::GetDesiredSize(/,/^}/p
+/^bool WritableStreamDefaultController::GetBackpressure(/,/^}/p
+' "$streams/writable_stream_default_controller.cc" >"$tmp/output.inc"
+sed -n '/^std::optional<double> WritableStreamDefaultWriter::GetDesiredSizeInternal(/,/^}/p' "$streams/writable_stream_default_writer.cc" >>"$tmp/output.inc"
+sed -n '
+/^bool PipeToEngine::CheckInitialState(/,/^}/p
+/^bool PipeToEngine::ShouldWriteQueuedChunks(/,/^}/p
+' "$streams/pipe_to_engine.cc" >>"$tmp/output.inc"
 c++ -std=c++20 -O2 -I"$tmp" "$here/streams-reference.cc" -o "$tmp/reference"
 "$tmp/reference" >"$tmp/vectors"
 cd "$here/.."

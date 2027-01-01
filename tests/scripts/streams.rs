@@ -41,8 +41,12 @@ fn readable_streams() {
                 4,
             ),
             ("streams/readable-streams/tee.any.js", 26),
+            ("streams/readable-streams/templated.any.js", 91),
+            ("streams/readable-byte-streams/templated.any.js", 34),
+            ("streams/readable-streams/patched-global.any.js", 5),
+            ("streams/readable-streams/reentrant-strategies.any.js", 10),
         ],
-        376,
+        516,
     );
 }
 
@@ -56,44 +60,22 @@ fn stream_differences() {
             "../../script/tests/upstream/streams/readable-streams/general.any-expected.txt"
         ),
     );
-    for (path, count, message) in [
-        ("readable-streams/templated", 91, "has a pipeThrough method"),
-        (
-            "readable-byte-streams/templated",
-            34,
-            "has a pipeThrough method",
-        ),
-        (
-            "readable-streams/patched-global",
-            5,
-            "not a callable function",
-        ),
-        (
-            "readable-streams/reentrant-strategies",
-            10,
-            "not a callable function",
-        ),
-        (
-            "readable-byte-streams/non-transferable-buffers",
-            4,
-            "WebAssembly is not defined",
-        ),
-    ] {
-        let result = fixture(&format!("streams/{path}.any.js"), "");
-        assert_eq!(result["status"], 0, "{path}");
-        assert_eq!(result["count"], count, "{path}");
-        let failures = result["failures"].as_array().unwrap();
-        assert_eq!(
-            failures.len(),
-            if count == 4 { 4 } else { 1 },
-            "{path} {result}"
+    let result = fixture(
+        "streams/readable-byte-streams/non-transferable-buffers.any.js",
+        "",
+    );
+    assert_eq!(result["status"], 0);
+    assert_eq!(result["count"], 4);
+    let failures = result["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 4);
+    for failure in failures {
+        assert!(
+            failure[1]
+                .as_str()
+                .unwrap()
+                .contains("WebAssembly is not defined"),
+            "{failure}"
         );
-        for failure in failures {
-            assert!(
-                failure[1].as_str().unwrap().contains(message),
-                "{path} {failure}"
-            );
-        }
     }
 }
 
@@ -216,4 +198,107 @@ fn writable_streams() {
         ],
         190,
     );
+}
+
+#[test]
+fn piping() {
+    passing(
+        &[
+            ("streams/piping/abort.any.js", 33),
+            ("streams/piping/close-propagation-backward.any.js", 16),
+            ("streams/piping/close-propagation-forward.any.js", 30),
+            ("streams/piping/error-propagation-backward.any.js", 36),
+            ("streams/piping/error-propagation-forward.any.js", 32),
+            ("streams/piping/flow-control.any.js", 5),
+            ("streams/piping/general-addition.any.js", 1),
+            ("streams/piping/general.any.js", 14),
+            ("streams/piping/multiple-propagation.any.js", 9),
+            ("streams/piping/pipe-through.any.js", 43),
+            ("streams/piping/then-interception.any.js", 2),
+            ("streams/piping/throwing-options.any.js", 8),
+            ("streams/piping/transform-streams.any.js", 1),
+        ],
+        230,
+    );
+}
+
+#[test]
+fn transform_streams() {
+    passing(
+        &[
+            ("streams/transform-streams/backpressure.any.js", 14),
+            ("streams/transform-streams/cancel.any.js", 11),
+            ("streams/transform-streams/errors.any.js", 21),
+            ("streams/transform-streams/flush.any.js", 6),
+            ("streams/transform-streams/general.any.js", 26),
+            ("streams/transform-streams/lipfuzz.any.js", 20),
+            ("streams/transform-streams/patched-global.any.js", 2),
+            ("streams/transform-streams/properties.any.js", 6),
+            ("streams/transform-streams/reentrant-strategies.any.js", 11),
+            ("streams/transform-streams/strategies.any.js", 10),
+            ("streams/transform-streams/terminate.any.js", 6),
+        ],
+        133,
+    );
+}
+
+#[test]
+fn pipeline_preserves_boundaries_and_releases_locks() {
+    let source = r#"
+    promise_test(async () => {
+        const text="x".repeat(65535)+"하늘";
+        const input=new Blob([text]).stream();
+        const decoder=new TextDecoder();
+        const transform=new TransformStream({
+            transform(chunk,c){c.enqueue(decoder.decode(chunk,{stream:true}));},
+            flush(c){c.enqueue(decoder.decode());}
+        });
+        let output="";
+        const sink=new WritableStream({async write(chunk){await Promise.resolve();output+=chunk;}});
+        const complete=input.pipeThrough(transform).pipeTo(sink);
+        assert_true(input.locked);
+        assert_true(sink.locked);
+        gc();
+        await complete;
+        assert_equals(output,text);
+        assert_false(input.locked);
+        assert_false(sink.locked);
+        assert_false(transform.writable.locked);
+        assert_false(transform.readable.locked);
+    },"Blob bytes through an asynchronous sink with split UTF-8");
+    promise_test(async t=>{
+        const a=new AbortController();
+        const input=new ReadableStream();
+        const sink=new WritableStream();
+        const marker={};
+        const completion=input.pipeTo(sink,{signal:a.signal,preventCancel:true,preventAbort:true});
+        a.abort(marker);
+        await promise_rejects_exactly(t,marker,completion);
+        assert_false(input.locked);
+        assert_false(sink.locked);
+        await input.cancel();
+        await sink.close();
+    },"A cancelled pipe can leave both ends usable");
+    "#;
+    assert_eq!(
+        run(vec![source.into()]),
+        json!({"status":0,"count":2,"failures":[]})
+    );
+}
+
+#[test]
+fn rain_example_uses_only_latest_filter() {
+    let html = include_str!("../../examples/pipeline.html").replace(
+        "</html>",
+        r#"<script>
+    document.getElementById("n5").click();
+    document.getElementById("n10").click();
+    </script></html>"#,
+    );
+    let text = super::parser::run("pipeline", &html);
+    assert!(
+        text.contains("11:00 15 mm 12:00 11 mm 5개 중 2개 시간대 합계 26 mm"),
+        "{text}"
+    );
+    assert!(!text.contains("10:00 7 mm"), "{text}");
 }

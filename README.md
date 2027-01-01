@@ -1,4 +1,4 @@
-# Chromium Rust 0.22.1
+# Chromium Rust 0.23.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -41,6 +41,10 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.21.0에서는 `Blob.stream()`으로 바이트를 나눠 읽고 `textStream()`으로 UTF-8 텍스트를 읽을 수 있습니다. [한글을 나눠 읽기](examples/streams.html)에서 버퍼 크기를 2, 3, 4바이트로 바꾸면 ‘봄바람’을 읽는 도중 각 글자가 완성되는 시점을 확인할 수 있습니다.
 
 0.22.0에서는 `WritableStream`으로 데이터를 순서대로 쓸 수 있습니다. 비동기 쓰기가 밀리면 `writer.ready`로 대기하고 `writer.abort()`로 중단 신호를 전달할 수 있습니다.
+
+0.22.1에서는 JavaScript 콜백이 중첩 함수에서 던진 예외를 처리한 뒤 바깥 호출의 인수를 보존하도록 Boa의 Rust 실행기를 수정했습니다.
+
+0.23.0에서는 `pipeThrough()`와 `pipeTo()`로 스트림을 연결합니다. [시간별 강수량](examples/pipeline.html)은 메모리의 CSV 파일을 `textStream()`으로 읽고 `TransformStream`에서 기준에 맞는 행을 고릅니다. `WritableStream`이 막대그래프와 합계를 갱신합니다. 필터를 바꾸면 `AbortController`로 이전 작업을 취소합니다.
 
 ## 실행 패키지
 
@@ -145,7 +149,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `Blob`과 `File`에서 `slice()`, `text()`, `arrayBuffer()`, `bytes()`를 지원합니다. 파일 이름은 데이터의 일부로만 취급하며 사용자 디스크의 경로로 열지 않습니다. `FileReader`의 읽기, 취소, 진행 이벤트와 `TextEncoder.encodeInto()`, `TextDecoder`의 연속 디코딩을 구현했습니다. 공유 메모리는 지원하지 않습니다.
 
-`ReadableStream`의 기본 리더와 호출자가 버퍼를 넘기는 BYOB 리더, 비동기 반복, `tee()`를 지원합니다. 바이트 스트림의 읽기 요청에 넘긴 배열 버퍼는 분리되므로 결과의 `value`에서 새 뷰를 받아 사용하세요. `pipeTo()`, `pipeThrough()`와 네트워크 응답 스트림은 아직 지원하지 않습니다.
+`ReadableStream`의 기본 리더와 호출자가 버퍼를 넘기는 BYOB 리더, 비동기 반복, `tee()`를 지원합니다. 바이트 스트림의 읽기 요청에 넘긴 배열 버퍼는 분리되므로 결과의 `value`에서 새 뷰를 받아 사용하세요. `TransformStream`에서 변환한 데이터를 다른 스트림으로 전달할 때 목적지에 여유가 생기면 다음 읽기가 진행됩니다. 네트워크 응답 스트림과 문서 간 스트림 전송은 아직 지원하지 않습니다.
 
 `MessageChannel`과 `structuredClone()`으로 문서 안에서 일반 객체, 배열, 날짜, 파일, 바이트 버퍼와 뷰를 복사하거나 버퍼와 포트를 이전할 수 있습니다. 모든 객체 형식, 다른 문서와의 통신, Web Worker는 지원하지 않습니다.
 

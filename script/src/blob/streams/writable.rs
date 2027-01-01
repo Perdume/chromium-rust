@@ -595,3 +595,36 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<Writer>()?;
     cx.register_global_class::<Control>()
 }
+
+#[cfg(test)]
+pub(super) fn check_vectors(lines: &mut impl Iterator<Item = String>) {
+    let mut page = crate::Realm::new(&serde_json::json!({"nodes":[],"selectors":{}})).unwrap();
+    let cx = &mut page.cx;
+    let sink = Writable::data_constructor(&undefined(), &[], cx).unwrap();
+    let mut st = sink.0.borrow_mut();
+    let mut src = State::default();
+    for _ in 0..882 {
+        let line = lines.next().unwrap();
+        let data: Vec<_> = line.split_whitespace().collect();
+        src.closed = data[0] == "1";
+        src.error = (data[0] == "2").then(undefined);
+        st.closed = data[1] == "1";
+        st.errored = data[1] == "3";
+        st.error = matches!(data[1], "2" | "3").then(undefined);
+        st.close = (data[2] == "1").then(|| Deferred::new(cx));
+        st.high = data[3].parse().unwrap();
+        st.total = data[4].parse().unwrap();
+        assert_eq!(st.pressure(), data[5] == "1", "{line}");
+        if data[6] == "null" {
+            assert!(st.desired().is_none(), "{line}");
+        } else {
+            let actual = st.desired().unwrap();
+            let expected = data[6].parse::<f64>().unwrap();
+            assert!(
+                actual == expected || actual.is_nan() && expected.is_nan(),
+                "{line}"
+            );
+        }
+        pipe::check_decision(&src, &st, cx, data[7], data[8] == "1");
+    }
+}

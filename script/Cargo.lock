@@ -55,7 +55,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "blink-media"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "cssparser",
 ]
@@ -238,14 +238,14 @@ dependencies = [
 
 [[package]]
 name = "chromium-number"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "num-bigint",
 ]
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "base64",
  "blink-media",

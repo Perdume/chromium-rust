@@ -71,7 +71,7 @@ fn read(pair: &Tee, i: usize, cx: &mut Context) -> JsResult<()> {
     } else {
         None
     };
-    let p = match reader::read_from(&source, dest.as_ref().map(|v| (v, 1)), cx) {
+    let p = match reader::read_from(&source, dest.as_ref().map(|v| (v, 1)), true, cx) {
         Ok(p) => p,
         Err(e) => JsPromise::reject(e, cx)?,
     };

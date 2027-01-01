@@ -15,6 +15,7 @@ pub(super) struct Signal {
     pub data: JsObject,
     reason: JsValue,
     hooks: Vec<WeakGc<Hook>>,
+    algorithms: Vec<JsObject>,
 }
 
 pub(crate) fn check(value: JsValue) -> JsResult<Option<JsObject>> {
@@ -58,6 +59,7 @@ pub(crate) fn new_signal(reason: JsValue, cx: &mut Context) -> JsResult<JsObject
             data,
             reason,
             hooks: Vec::new(),
+            algorithms: Vec::new(),
         },
         cx,
     )
@@ -162,10 +164,13 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
 pub(crate) fn signal_abort(obj: &JsObject, value: &JsValue, cx: &mut Context) -> JsResult<()> {
     if !aborted(obj) {
         let why = reason(value, cx)?;
-        let hooks = {
+        let (hooks, algorithms) = {
             let mut signal = obj.downcast_mut::<Signal>().unwrap();
-            signal.reason = why;
-            std::mem::take(&mut signal.hooks)
+            signal.reason = why.clone();
+            (
+                std::mem::take(&mut signal.hooks),
+                std::mem::take(&mut signal.algorithms),
+            )
         };
         // SignalAbort commits the reason, runs every removal,
         // then fires the abort event. Reentrant abort is inert.
@@ -176,7 +181,28 @@ pub(crate) fn signal_abort(obj: &JsObject, value: &JsValue, cx: &mut Context) ->
                 .listeners
                 .retain(|l| l.serial != hook.serial);
         }
+        for action in algorithms {
+            action.call(&JsValue::undefined(), std::slice::from_ref(&why), cx)?;
+        }
         emit(obj, obj, "abort", cx)?;
     }
     Ok(())
+}
+
+// Pipe cancellation runs before user abort listeners. A finished pipe removes
+// its action to avoid retaining either stream for the lifetime of the signal.
+pub(crate) fn add_algorithm(signal: &JsObject, callback: JsObject) -> Option<JsValue> {
+    let mut data = signal.downcast_mut::<Signal>().unwrap();
+    if !data.reason.is_undefined() {
+        return Some(data.reason.clone());
+    }
+    data.algorithms.push(callback);
+    None
+}
+pub(crate) fn remove_algorithm(signal: &JsObject, callback: &JsObject) {
+    signal
+        .downcast_mut::<Signal>()
+        .unwrap()
+        .algorithms
+        .retain(|f| f != callback);
 }

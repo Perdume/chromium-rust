@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>시간별 강수량</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fb;color:#1b3053;font:16px sans-serif}
+main{max-width:880px;margin:auto;padding:34px 6vw}
+header,nav,section,footer,div{display:flex;align-items:center;justify-content:space-between}
+header{font:14px monospace;color:#627696;border-bottom:1px solid #ccd7e9;padding-bottom:15px}
+header b{color:#225bae;letter-spacing:2px}
+h1{margin:22px 0 6px;font-size:33px;letter-spacing:-1px}
+p{margin:0;line-height:1.6;color:#536584}
+nav{justify-content:flex-start;gap:9px;margin:19px 0}
+button{background:#fff;color:#243854;border:1px solid #bdcce2;border-radius:9px;padding:10px 20px;font:bold 15px sans-serif}
+button.on{background:#225bae;color:white;border-color:#225bae}
+article{border-radius:16px;background:white;border:1px solid #cbd6e7;padding:21px 25px}
+section{border-bottom:1px solid #dde5f1;padding-bottom:12px;color:#587094;font-size:14px}
+div{height:40px;gap:19px}
+time,code{font:15px monospace;width:69px}
+code{text-align:right;color:#415d84}
+aside{flex:1;height:11px;border-radius:6px;background:#eaf0fa}
+i{display:block;height:11px;background:#427bdd;border-radius:6px}
+i.heavy{background:#154591}
+footer{padding-top:14px;border-top:1px solid #dde5f1;margin-top:6px}
+strong{font-size:21px;color:#154591}
+small{display:block;color:#657895;margin-top:14px;font-size:14px}
+@media(max-width:540px){main{padding:22px 4vw}header,section,small{font-size:12px}button{padding:9px 12px}article{padding:16px}div{gap:6px}time,code{font-size:13px;width:57px}strong{font-size:18px}}
+</style>
+<main>
+<header><b>RAIN LOG</b>CHROMIUM RUST 0.23</header>
+<h1>시간별 강수량</h1>
+<p>기준을 고르면 해당 시간대의 강수량만 합산합니다.</p>
+<nav><button id="n0">전체</button><button id="n5">5 mm 이상</button><button id="n10">10 mm 이상</button></nav>
+<article>
+<section><span>관측 시각</span><span>한 시간 강수량</span></section>
+<output id="rows" style="display:block"></output>
+<footer><span id="count"></span><strong id="total"></strong></footer>
+</article>
+<small>예시 데이터 · rain.csv를 한 줄씩 읽고 필터링한 결과입니다.</small>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const file = new File(["09:00,2\n10:00,7\n11:00,15\n12:00,11\n13:00,4"],"rain.csv");
+let active;
+function add(parent, tag, text) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+async function render(limit) {
+  if (active) active.abort();
+  const {signal} = active = new AbortController();
+  for (const n of [0,5,10]) el("n"+n).className = limit === n ? "on" : "";
+  const rows = document.createDocumentFragment();
+  let partial="", count=0, total=0;
+  function filter(line,controller) {
+    const [time,raw]=line.split(",");
+    const amount=Number(raw);
+    if (amount >= limit) controller.enqueue({time,amount});
+  }
+  const parse = new TransformStream({
+    transform(text, controller) {
+      const lines=(partial+text).split("\n");
+      partial=lines.pop();
+      for(const line of lines) filter(line,controller);
+    },
+    flush(controller) { if(partial) filter(partial,controller); }
+  });
+  const sink = new WritableStream({
+    write({time,amount}) {
+      const row=add(rows,"div");
+      add(row,"time",time);
+      const bar=add(add(row,"aside"),"i");
+      bar.style.width=amount/16*100+"%";
+      if(amount>=10) bar.className="heavy";
+      add(row,"code",amount+" mm");
+      total+=amount;
+      count++;
+    },
+    close() {
+      if (signal.aborted) return;
+      el("rows").textContent="";
+      el("rows").appendChild(rows);
+      el("count").textContent="5개 중 "+count+"개 시간대";
+      el("total").textContent="합계 "+total+" mm";
+    }
+  });
+  try { await file.textStream().pipeThrough(parse).pipeTo(sink,{signal}); }
+  catch(e) { if(!signal.aborted) el("count").textContent=e.message; }
+}
+for (const n of [0,5,10]) el("n"+n).addEventListener("click",()=>render(n));
+render(0);
+</script>
+</html>

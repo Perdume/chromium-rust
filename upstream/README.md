@@ -41,6 +41,8 @@
 | Blink core/url/url_search_params.cc, url_search_params.idl, url.cc, url_utils.cc, platform/weborigin/kurl.cc, url/url_canon_pathurl.cc | script/src/web_url.rs, script/src/web_url/{params,init}.rs | 주소에 연결된 목록과 독립 목록, 문자열 및 순회 가능한 입력과 레코드 변환, 중복 처리, UTF-16 순서의 안정 정렬, 변경이 반영되는 반복자 |
 | Blink platform/network/form_data_encoder.cc, core/html/forms/form_data.cc | script/src/web_url/{form,params}.rs | 문자열과 파일 항목, 파일명 지정에 따른 복제, UTF-8 쿼리 해석, 개행을 보존하는 폼 인코딩 |
 | Blink core/fileapi/blob.cc의 stream과 textStream, core/fetch/body_stream_buffer.cc, blob_bytes_consumer.cc, core/streams/text_decoder_transformer.cc | script/src/blob/streams/mod.rs | 메모리의 Blob을 읽기 요청에 따라 비동기로 분할하고 UTF-8 디코더 상태를 유지. 저장소와 작업 스케줄링은 자체 구현 |
+| Blink core/streams/pipe_to_engine.cc, pipe_options.cc, readable_stream.cc, stream_pipe_options.idl | script/src/blob/streams/pipe.rs, reader.rs, script/src/events/abort.rs | pipeTo와 pipeThrough의 초기 상태 검사, 신호 등록과 제거, 쓰기 용량에 맞춘 읽기, 닫기·에러·취소 전파 및 잠금 해제 |
+| Blink core/streams/transform_stream.cc, transform_stream_default_controller.cc | script/src/blob/streams/transform.rs | 시작 Promise 공유, 읽기 대기열이 가득 찼을 때 쓰기 대기, transform과 flush, 오류 및 종료 전파. transformer.cancel은 WPT에 맞게 추가 |
 | Blink core/streams/writable_stream.cc, writable_stream_default_controller.cc, writable_stream_default_writer.cc | script/src/blob/streams/{writable,deferred}.rs, script/src/events/abort.rs | 쓰기 순서와 잠금, 대기열 크기 및 ready 교체, 비동기 시작과 종료, 처리 중인 요청 및 취소 신호와 오류 전파 |
 | Blink core/streams/readable_stream.cc, readable_stream_default_controller.cc, readable_stream_default_reader.cc, readable_stream_generic_reader.cc, queue_with_sizes.cc, 두 queuing_strategy 구현 | script/src/blob/streams/{mod,reader,strategy}.rs | 잠금과 해제, 시작 및 읽기 순서, 대기열 크기와 추가 읽기 조건, 종료와 취소, 오류 전파 |
 | Blink core/streams/readable_byte_stream_controller.cc, readable_stream_byob_reader.cc, readable_stream_byob_request.cc | script/src/blob/streams/bytes.rs | 버퍼 이전, 최소 읽기 단위, 정렬과 나머지, respond와 respondWithNewView, 자동 할당 |
@@ -160,9 +162,11 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
-- `compare-streams.sh`는 Blink의 GetDesiredSize, CanCloseOrEnqueue, ShouldCallPull 함수를 추출해 1,764개 상태에서 추가 읽기 여부를 대조합니다. FillPullIntoDescriptorFromQueue의 크기 계산 부분은 100,000개 입력으로 복사할 바이트 수와 최소 길이 충족 여부를 대조합니다. 두 비교 모두 일치했습니다. 이 검사는 JavaScript 콜백 순서나 복사 후 바이트 내용을 검증하지 않습니다.
+- `compare-streams.sh`는 Blink의 GetDesiredSize, CanCloseOrEnqueue, ShouldCallPull 함수를 추출해 1,764개 상태에서 추가 읽기 여부를 대조합니다. FillPullIntoDescriptorFromQueue의 크기 계산 부분은 100,000개 입력으로 복사할 바이트 수와 최소 길이 충족 여부를 대조합니다. 쓰기 컨트롤러와 writer의 남은 용량, PipeToEngine의 CheckInitialState와 ShouldWriteQueuedChunks도 882개 조합으로 검사합니다. 총 102,646건이 일치했습니다. 이 검사는 JavaScript 콜백 순서나 복사 후 바이트 내용을 검증하지 않습니다.
 - `compare-blob.sh`는 Blink의 ClampSliceOffsets, IsValidBlobType, NormalizeType 함수를 원본에서 추출합니다. 빈 파일, 음수 인덱스, 64비트 양끝값을 포함한 100,000개 범위의 시작과 끝을 대조합니다. 65,536개 UTF-16 코드 단위 각각의 MIME 유형 처리와 65,535자 및 65,536자 경계도 검사합니다. 문자열 저장과 ASCII 소문자 변환에는 독립 비교 프로그램의 어댑터를 사용합니다.
-- `tests/scripts/streams.rs`에서 실행하는 Streams 원본 WPT 38개 파일의 Window 검사 748개 중 739개가 통과합니다. 비동기 반복 41개, 일반 스트림과 바이트 스트림의 tee 66개, 최소 읽기 길이 24개와 쓰기 스트림 190개가 포함됩니다. 9개 실패 중 잘못된 type에 대한 RangeError 1개는 고정된 Blink 기대 파일과 일치합니다. 나머지는 WebAssembly.Memory 4개, 파이프 기능 4개입니다. Chromium에서 실패로 기록한 두 검사에서는 Rust가 표준 기대값을 충족합니다. 비동기 반복자의 return.length는 1이며, 두 BYOB 요청을 모두 처리한 뒤 읽기 결과의 then 속성에 접근합니다.
+- `tests/scripts/streams.rs`에서 실행하는 Streams 원본 WPT 62개 파일의 Window 검사 1,111개 중 1,106개가 통과합니다. 비동기 반복 41개, 일반 스트림과 바이트 스트림의 tee 66개, 최소 읽기 길이 24개와 쓰기 스트림 190개가 포함됩니다. 파이프 230개와 변환 스트림 133개는 모두 통과합니다. 5개 실패 중 잘못된 type에 대한 RangeError 1개는 고정된 Blink 기대 파일과 일치합니다. 나머지 4개는 WebAssembly.Memory가 필요합니다.
+- 고정한 Chromium에 포함된 기대 파일이 실패로 기록한 검사 중 15개에서 Rust는 표준 기대값을 충족합니다. 비동기 반복자의 return.length는 1이며, 두 BYOB 요청을 모두 처리한 뒤 읽기 결과의 then 속성에 접근합니다. 변환 스트림에서는 취소 콜백 10개, 취소와 오류 및 종료의 순서 2개, 크기 계산 중 중단 1개에서 차이가 납니다. 이 결과를 Chromium과의 일치로 계산하지 않습니다.
+- 자체 통합 검사는 UTF-8 문자를 청크 경계에서 분리하고 읽기부터 쓰기까지 GC 이후 잠금 해제와 데이터 보존을 확인합니다. preventAbort와 preventCancel을 켜고 연결을 끊었을 때 양쪽 스트림을 다시 사용할 수 있는지도 검사합니다. `examples/pipeline.html`에서 연속으로 기준을 바꾼 뒤 마지막 두 행의 합계가 26 mm인지 검사합니다.
 - 별도로 `Blob-stream-byob-crash.html` 원본의 헤드리스 실행과 마지막 await 이후에 표시를 추가한 실행을 검사합니다. 자체 검사로 UTF-8 청크 경계, 미완성 입력, 70,000바이트 이상 읽기, 잠금 교체, 부분 요소에서의 오류와 분기 버퍼 독립성을 확인합니다.
 - `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,771개 항목 중 11,698개가 통과합니다. File API의 JS 기본 검사 399개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 네 파일은 148개 중 75개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
 - JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 테스트 실행기가 `location.search`를 제공해 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
@@ -198,7 +202,7 @@ done
 
 ## 현재 차이
 
-읽기 스트림은 Boa의 Promise와 Rust 작업 대기열을 사용합니다. Blob은 요청에 따라 최대 64 KiB씩 나누며 Blink의 Mojo 파이프와 청크 경계를 맞추지 않습니다. 자동 할당 한도는 한 번에 64 MiB입니다. 바이트 분기는 원본 바이트 요청에 버퍼 사본을 사용하므로 원본의 모든 이전 시점과 메모리 동작이 같지는 않습니다. TransformStream, pipeTo, pipeThrough, 스트림 전송과 네트워크 응답 연동은 미구현입니다.
+읽기 스트림은 Boa의 Promise와 Rust 작업 대기열을 사용합니다. Blob은 요청에 따라 최대 64 KiB씩 나누며 Blink의 Mojo 파이프와 청크 경계를 맞추지 않습니다. 자동 할당 한도는 한 번에 64 MiB입니다. 바이트 분기는 원본 바이트 요청에 버퍼 사본을 사용하므로 원본의 모든 이전 시점과 메모리 동작이 같지는 않습니다. 스트림 전송과 네트워크 응답 연동은 미구현입니다. iframe을 제거한 뒤 다른 실행 환경의 스트림을 사용하는 검사나 Worker 환경은 검증하지 않았습니다.
 
 파일 데이터는 문서 메모리에 보관하며 OS 파일 선택기, 디스크 기반 Blob 저장소와 파일 접근 권한 관리는 없습니다. 연속 읽기는 완료 시점의 진행 상태만 알리고 대용량 I/O, 읽기 동시성 제한, 주기적인 중간 알림을 재현하지 않습니다. FileReaderSync, 공유 버퍼, WebAssembly는 미구현입니다. Boa의 float16 및 experimental 기능으로 Float16Array와 ArrayBuffer.transfer를 사용합니다. V8의 배열 버퍼 코드 전체를 이식하지 않았습니다.
 

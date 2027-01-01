@@ -3,9 +3,11 @@
 mod bytes;
 mod deferred;
 mod iteration;
+mod pipe;
 mod reader;
 mod strategy;
 mod tee;
+mod transform;
 mod writable;
 use super::*;
 use boa_engine::{
@@ -96,8 +98,13 @@ struct Stream(Shared);
 #[derive(JsData, Trace, Finalize)]
 struct Controller<const BYTES: bool>(Shared);
 #[derive(Trace, Finalize)]
+struct ReadTarget {
+    functions: ResolvingFunctions,
+    internal: bool,
+}
+#[derive(Trace, Finalize)]
 struct Pending {
-    result: Option<ResolvingFunctions>,
+    result: Option<ReadTarget>,
     into: Option<IntoBuffer>,
 }
 struct Input {
@@ -237,6 +244,7 @@ impl Class for Stream {
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
         tag(class, Self::NAME);
         iteration::install(class)?;
+        pipe::install(class);
         class.method(
             js_string!("tee"),
             0,
@@ -409,12 +417,20 @@ fn consume(s: &Shared, cx: &mut Context) -> JsResult<()> {
     pull(s, cx)
 }
 
-fn done(result: &ResolvingFunctions, value: JsValue, end: bool, cx: &mut Context) -> JsResult<()> {
+fn done(result: &ReadTarget, value: JsValue, end: bool, cx: &mut Context) -> JsResult<()> {
     let obj = ObjectInitializer::new(cx)
         .property(js_string!("value"), value, Attribute::all())
         .property(js_string!("done"), end, Attribute::all())
         .build();
-    result.resolve.call(&undefined(), &[obj.into()], cx)?;
+    // Internal reads are not JS iteration records. Do not let an inherited
+    // then accessor observe a chunk in pipeTo or tee.
+    if result.internal {
+        obj.set_prototype(None);
+    }
+    result
+        .functions
+        .resolve
+        .call(&undefined(), &[obj.into()], cx)?;
     Ok(())
 }
 fn fail(s: &Shared, error: JsValue, cx: &mut Context) -> JsResult<()> {
@@ -434,7 +450,8 @@ fn fail(s: &Shared, error: JsValue, cx: &mut Context) -> JsResult<()> {
     }
     for r in requests {
         if let Some(f) = &r.result {
-            f.reject
+            f.functions
+                .reject
                 .call(&undefined(), std::slice::from_ref(&error), cx)?;
         }
     }
@@ -659,6 +676,7 @@ impl<const B: bool> Class for Controller<B> {
 }
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     writable::install(cx)?;
+    transform::install(cx)?;
     cx.register_global_class::<Stream>()?;
     cx.register_global_class::<Controller<false>>()?;
     cx.register_global_class::<Controller<true>>()?;
@@ -688,7 +706,10 @@ fn blink_decisions() {
         st.pending.clear();
         if bits & 2 != 0 {
             st.pending.push_back(Pending {
-                result: Some(functions.clone()),
+                result: Some(ReadTarget {
+                    functions: functions.clone(),
+                    internal: false,
+                }),
                 into: None,
             });
         }
@@ -705,6 +726,7 @@ fn blink_decisions() {
         let (end, ready) = bytes::fill_limit(v[0], v[1], v[2], v[3], v[4]);
         assert_eq!((end - v[2], usize::from(ready)), (v[5], v[6]), "{line}");
     }
+    writable::check_vectors(&mut lines);
     assert!(lines.next().is_none());
-    eprintln!("101764 matching Blink pull and byte-fill decisions");
+    eprintln!("102646 matching Blink read, byte-fill, writer and pipe decisions");
 }
