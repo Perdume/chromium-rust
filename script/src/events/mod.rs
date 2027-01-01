@@ -1,7 +1,9 @@
 // Blink core/dom/events/{event_target,event_listener_map,registered_event_listener,
 // event_dispatcher,event_path}.cc. See upstream/NOTICES and LGPL-2.1.
 pub(crate) mod abort;
+mod binary_strings;
 mod bindings;
+mod bitmap;
 pub mod dom;
 mod event;
 mod exception;

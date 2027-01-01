@@ -136,7 +136,7 @@ fn ordered_collections_snapshot_before_getters() {
 
 #[test]
 fn upstream_structured_clone() {
-    // The 18 failures are actual WPT failures. Track their dependencies
+    // The 6 failures are actual WPT failures. Track their dependencies
     // separately so a new serialization error cannot replace a known gap.
     let report = fixture(
         "html/webappapis/structured-clone/structured-clone.any.js",
@@ -144,32 +144,24 @@ fn upstream_structured_clone() {
     );
     assert_eq!(report["status"], 0);
     assert_eq!(report["count"], 152);
-    let mut missing = [0; 5];
+    let mut missing = [0; 3];
     for item in report["failures"].as_array().unwrap() {
         let name = item[0].as_str().unwrap();
         let reason = item[1].as_str().unwrap();
         let which = if reason.contains("FileList is not defined") && name.contains("FileList") {
             0
-        } else if reason.contains("not a callable function")
-            && (name.contains("ImageData") || name.contains("ImageBitmap"))
-        {
-            1
-        } else if reason.contains("createImageBitmap is not defined")
-            && name.contains("ImageBitmap")
-        {
-            2
         } else if reason.contains("OffscreenCanvas is not defined")
             && matches!(name, "ImageBitmap" | "OffscreenCanvas")
         {
-            3
+            1
         } else if reason == "ReadableStream isn't transferable"
             && name.starts_with("A subclass instance")
         {
-            4
+            2
         } else {
             panic!("Unexpected structured clone failure {item}")
         };
         missing[which] += 1;
     }
-    assert_eq!(missing, [3, 9, 3, 2, 1]);
+    assert_eq!(missing, [3, 2, 1]);
 }

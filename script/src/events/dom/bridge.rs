@@ -253,6 +253,7 @@ pub fn snapshot(
         }
     }
     let mut rows = Vec::with_capacity(nodes.len());
+    let mut canvas_bytes = 8 * 1024 * 1024;
     for (o, style) in nodes.iter().zip(styles) {
         let mut attrs = serde_json::Map::new();
         let tag = get(o, |n| {
@@ -269,7 +270,14 @@ pub fn snapshot(
                 _ => json!({"comment":v.text.to_std_string_lossy()}),
             }));
         }
-        rows.push(json!({"tagName":tag,"attrs":attrs,"children":list,"style":style}));
+        let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
+        if tag == "CANVAS"
+            && root(o) == *doc
+            && let Some(frame) = canvas::frame(o, &mut canvas_bytes)?
+        {
+            row["canvas"] = frame;
+        }
+        rows.push(row);
     }
     Ok(rows)
 }

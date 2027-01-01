@@ -36,18 +36,7 @@ fn upstream(file: &str, count: usize) {
                             .unwrap();
                     py.split("\"\"\"").nth(1).unwrap().to_owned()
                 } else {
-                    let mut src = fs::read_to_string(format!("{FILES}/{file}")).unwrap();
-                    if file == "support/promise-rejection-events.js" {
-                        // Exclude only the three cases needing the ImageBitmap decoder.
-                        for _ in 0..3 {
-                            let call = src.find("p = createImageBitmap(").unwrap();
-                            let start = src[..call].rfind("async_test(function(t)").unwrap();
-                            let title = call + src[call..].find("\n}, '").unwrap();
-                            let end = title + src[title..].find("');\n").unwrap() + 4;
-                            src.replace_range(start..end, "");
-                        }
-                    }
-                    src
+                    fs::read_to_string(format!("{FILES}/{file}")).unwrap()
                 }
             }
         };
@@ -86,7 +75,7 @@ fn many_promises() {
 }
 #[test]
 fn handlers() {
-    upstream("promise-rejection-events", 40);
+    upstream("promise-rejection-events", 43);
 }
 #[test]
 fn allowed() {

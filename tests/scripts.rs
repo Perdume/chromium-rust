@@ -146,6 +146,8 @@ fn disabled_scripts_skip_fetch() {
 #[path = "scripts/images.rs"]
 mod images;
 
+#[path = "scripts/bitmap.rs"]
+mod bitmap;
 #[path = "scripts/classic.rs"]
 mod classic;
 #[path = "scripts/clone.rs"]

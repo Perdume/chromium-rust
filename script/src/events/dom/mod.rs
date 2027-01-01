@@ -2,6 +2,7 @@
 // See upstream/NOTICES. JS wrappers and dispatch share a single parent edge.
 mod attributes;
 mod bridge;
+pub(super) mod canvas;
 use std::collections::BTreeMap;
 mod edit;
 mod lists;
@@ -25,6 +26,7 @@ pub(in crate::events) struct Node {
     lists: [Option<JsObject>; 2],
     classes: Option<JsObject>,
     started: bool,
+    context_2d: Option<JsObject>,
     toggle: Option<(bool, crate::timers::Key)>,
     current_script: Option<JsObject>,
     scripts: Option<JsObject>,
@@ -44,6 +46,7 @@ pub(super) struct Prototypes {
     select: JsObject,
     option: JsObject,
     script: JsObject,
+    canvas: JsObject,
     details: JsObject,
     fragment: JsObject,
     text: JsObject,
@@ -151,6 +154,7 @@ fn target(
             content: None,
             classes: None,
             started: false,
+            context_2d: None,
             toggle: None,
             current_script: None,
             scripts: None,
@@ -176,6 +180,7 @@ fn make(
         1 if name == "SELECT" => &p.select,
         1 if name == "OPTION" => &p.option,
         1 if name == "BODY" => &p.body,
+        1 if name == "CANVAS" => &p.canvas,
         1 if name == "DETAILS" => &p.details,
         1 if name == "SCRIPT" => &p.script,
         1 => &p.element,
@@ -366,6 +371,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
                 JsString::default().into()
             }
         }
+        "width" | "height" => canvas::dimension(o, key).into(),
         "open" => attr(o, "open").is_some().into(),
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
@@ -459,7 +465,11 @@ fn change_attr(
             attributes::detach(o, &key);
         }
         let prepare = key == "src" && value.is_some() && get(o, |n| n.name == "SCRIPT");
+        let resize = matches!(key.as_str(), "width" | "height") && canvas::is_canvas(o);
         set_attr(o, key, value);
+        if resize {
+            canvas::reset(o);
+        }
         if prepare {
             scripts::inserted(o, &[], cx);
         }
@@ -533,6 +543,11 @@ fn character_data(
     Ok(JsValue::undefined())
 }
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    if matches!(key, "width" | "height") {
+        let value = v.to_u32(cx)?;
+        change_attr(o, key.into(), Some(JsString::from(value.to_string())), cx)?;
+        return Ok(JsValue::undefined());
+    }
     if key == "crossOrigin" || key == "referrerPolicy" {
         let value = if v.is_null_or_undefined() {
             None
@@ -591,6 +606,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
 fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let first = args.get_or_undefined(0);
     match name {
+        "getContext" => canvas::context(o, args, cx),
         "appendData" | "deleteData" | "insertData" | "replaceData" | "substringData" => {
             character_data(name, o, args, cx)
         }
@@ -867,6 +883,8 @@ fn bind(
                 | "integrity"
                 | "crossOrigin"
                 | "referrerPolicy"
+                | "width"
+                | "height"
                 | "open"
                 | "noModule"
                 | "defer"
@@ -995,6 +1013,9 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         cx,
     )?;
     let body = prototype("HTMLBodyElement", 1, &element, cx)?;
+    canvas::install(cx)?;
+    let canvas = prototype("HTMLCanvasElement", 1, &element, cx)?;
+    bind(&canvas, &[("getContext", 1)], &["width", "height"], cx)?;
     let details = prototype("HTMLDetailsElement", 1, &element, cx)?;
     bind(&details, &[], &["open"], cx)?;
     handler(&details, "toggle", cx)?;
@@ -1216,6 +1237,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         option,
         script,
         details,
+        canvas,
         fragment,
         text,
         comment,

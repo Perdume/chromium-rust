@@ -210,7 +210,9 @@ impl Graph {
         if let Some(copy) = self.copies.get(&source) {
             return Ok(copy.clone().into());
         }
-        let copy: JsObject = if let Some(blob) = crate::blob::clone_object(&source, cx)? {
+        let copy: JsObject = if let Some(image) = bitmap::clone_object(&source, cx)? {
+            image
+        } else if let Some(blob) = crate::blob::clone_object(&source, cx)? {
             blob
         } else if let Ok(buf) = JsArrayBuffer::from_object(source.clone()) {
             let Some(raw) = buf.data() else {
@@ -299,8 +301,14 @@ pub(super) fn serialize(
     let mut graph = Graph::default();
     let mut ports = Vec::new();
     let mut buffers = Vec::new();
+    let mut bitmaps = Vec::new();
     for obj in transfer {
-        if obj.is::<Port>() {
+        if let Some(image) = obj.downcast_ref::<bitmap::Bitmap>() {
+            if image.0.is_none() || bitmaps.contains(&obj) {
+                return failed(cx);
+            }
+            bitmaps.push(obj.clone());
+        } else if obj.is::<Port>() {
             if sender == Some(&obj)
                 || obj.downcast_ref::<Port>().unwrap().detached
                 || graph.copies.contains_key(&obj)
@@ -350,9 +358,12 @@ pub(super) fn serialize(
     }
     // User getters can reenter the serializer. Revalidate every transferable
     // before changing any endpoint or detaching any backing store.
-    if buffers
+    if bitmaps
         .iter()
-        .any(|(_, b)| !b.borrow().data().is_transferable())
+        .any(|o| o.downcast_ref::<bitmap::Bitmap>().unwrap().0.is_none())
+        || buffers
+            .iter()
+            .any(|(_, b)| !b.borrow().data().is_transferable())
         || ports
             .iter()
             .any(|(p, _)| p.downcast_ref::<Port>().unwrap().detached)
@@ -376,6 +387,9 @@ pub(super) fn serialize(
     }
     for (_, b) in buffers {
         b.detach(&JsValue::undefined())?;
+    }
+    for old in bitmaps {
+        old.downcast_mut::<bitmap::Bitmap>().unwrap().0 = None;
     }
     let mut moved = vec![];
     for (old, new) in ports {

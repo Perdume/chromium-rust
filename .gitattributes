@@ -35,3 +35,4 @@ script/tests/upstream/modules/module/import-meta/import-meta-url-expected.txt wh
 script/tests/upstream/errors/scripting/processing-model-2/compile-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/errors/scripting/processing-model-2/runtime-error-same-origin-with-hash-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/rejections/support/promise-access-control.py whitespace=-space-before-tab
+script/tests/upstream/html/canvas/element/pixel-manipulation/2d.imageData.*.html whitespace=-blank-at-eof

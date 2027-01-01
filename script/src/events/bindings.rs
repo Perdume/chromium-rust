@@ -79,6 +79,8 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
         .constructor()
         .set_prototype(Some(event.constructor()));
     exception::install(cx)?;
+    binary_strings::install(cx)?;
+    bitmap::install(cx)?;
     messaging::install(cx)?;
     payload::install(cx)?;
     cx.register_global_builtin_callable(

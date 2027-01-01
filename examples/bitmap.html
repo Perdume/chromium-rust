@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>등대가 비치는 바다</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f5f3ea;color:#182737;margin:0;font:16px sans-serif}
+main{max-width:960px;margin:auto;padding:32px 5vw}
+header,footer,nav,section{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,footer{font:14px monospace;color:#465360}
+header{padding-bottom:14px;border-bottom:1px solid #c4c8c1}
+header b{letter-spacing:2px;color:#18304b}
+section{margin:20px 0 16px}
+h1{margin:0;letter-spacing:-1px;font-size:32px}
+button{border:1px solid #c4c8c1;border-radius:24px;background:transparent;color:#283641;font:bold 15px sans-serif;padding:8px 16px}
+button.on{background:#172f46;color:#fff;border-color:#172f46}
+canvas{width:100%;height:auto;display:block;image-rendering:pixelated}
+footer{margin-top:15px}
+#status{font:bold 15px sans-serif;color:#23516a}
+</style>
+<main>
+<header><b>COASTAL LIGHTS</b><span>CHROMIUM RUST 0.44</span></header>
+<section>
+<h1>등대가 비치는 바다</h1>
+<nav><button id="day">낮</button><button class="on" id="sun">노을</button><button id="night">밤</button></nav>
+</section>
+<canvas id="coast" width="240" height="120"></canvas>
+<footer><span id="status">그리는 중</span><span>240 × 120 px / ImageBitmap</span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const coast=el('coast'), ctx=coast.getContext('2d');
+const palettes=[
+  ['#66b8db','#8fcce3','#b8e2ef','#def2ee','#fffbe1','#609ab0','#337690','#1b4258','#e3513b','#155b85'],
+  ['#51447e','#a66687','#e48379','#ffb06f','#fff0ac','#b36070','#694469','#242843','#cc4547','#353b6e'],
+  ['#0b1435','#172451','#263c69','#42618b','#ffedbb','#324c76','#202f54','#10182f','#883e58','#132848']
+];
+let revision=0;
+async function draw(index){
+  const token=++revision,p=palettes[index];
+  ['day','sun','night'].forEach((id,i)=>el(id).className=i===index?'on':'');
+  const box=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h)};
+  let seed=77;
+  const rand=n=>{seed=seed*16807%2147483647;return seed%n};
+  for(let i=0;i<4;i++)box(0,i*20,240,20,p[i]);
+  for(let i=0;i<40;i++)box(rand(240),rand(55),index===2?1:2+rand(22),1,index===2?p[4]:p[1+rand(2)]);
+  const radius=index===2?9:15,cy=[25,53,24][index];
+  for(let y=-radius;y<=radius;y++){
+    const r=Math.round(Math.sqrt(radius*radius-y*y));
+    box(76-r,cy+y,2*r+1,1,p[4]);
+  }
+  for(let i=0;i<7;i++)box(50+rand(40),cy+rand(14),6+rand(14),1,p[3]);
+  for(let x=0;x<240;x+=2){
+    const top=72-Math.floor(4*Math.sin(x/14)+3*Math.cos(x/7)+Math.abs(x-92)*0.05);
+    box(x,top,2,80-top,p[5]);
+    if(x>128 || x<52) {
+      const h=5+Math.floor(3*Math.sin(x/9)+Math.abs(x-100)*0.07);
+      box(x,80-h,2,h,p[6]);
+    }
+  }
+  for(let x=130;x<240;x+=2){
+    const h=Math.floor(20-0.31*Math.abs(182-x)+rand(3));
+    box(x,80-h,2,h,p[7]);
+  }
+  for(let i=0;i<26;i++){
+    const x=200+rand(40),y=61+Math.floor((x-200)*0.31),h=5+rand(19);
+    for(let j=0;j<4;j++)box(x-j,y-h+3*j,1+2*j,h-2*j,p[7]);
+  }
+  for(let i=0;i<4;i++){
+    box(175-i,31+8*i,12+2*i,9,i%2?p[8]:'#fff3d7');
+    box(175-i,31+8*i,3,9,i%2?'#922f40':'#c9c6c3');
+    box(182,34+8*i,2,3,p[7]);
+  }
+  box(172,29,18,3,p[7]);box(175,21,12,8,p[7]);box(177,22,8,6,p[4]);
+  box(180,22,1,6,p[7]);box(180,12,1,6,p[7]);
+  for(let i=0;i<6;i++)box(180-i,15+i,2+2*i,1,p[7]);
+  box(188,53,13,9,'#fff3d7');box(191,56,3,6,p[7]);box(186,50,17,4,p[8]);
+  for(const [x,y] of [[110,35],[121,29],[134,37],[44,24]]){
+    box(x-3,y,2,1,p[7]);box(x-1,y+1,2,1,p[7]);box(x+1,y,2,1,p[7]);
+  }
+  const reflected=await createImageBitmap(coast,0,40,240,40,{imageOrientation:'flipY'});
+  if(token!==revision){reflected.close();return;}
+  ctx.drawImage(reflected,0,80);reflected.close();
+  box(0,80,240,40,p[9]+'9a');
+  for(let i=0;i<220;i++)box(rand(240),80+rand(40),1+rand(16),1,p[5+rand(3)]);
+  for(let i=0;i<45;i++)box(59+rand(30),81+rand(38),1+rand(9),1,p[i%3?3:4]);
+  el('status').textContent=['낮','노을','밤'][index]+' · 수면에 비친 풍경';
+}
+['day','sun','night'].forEach((id,i)=>el(id).onclick=()=>draw(i));
+draw(1);
+</script>
+</html>

@@ -4,6 +4,35 @@ use super::*;
 use html5ever::{QualName, ns};
 use std::collections::HashSet;
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use blitz_dom::node::{ImageData, RasterImageData, SpecialElementData};
+
+fn canvas_frame(frame: &Value, remaining: &mut usize) -> Result<SpecialElementData> {
+    if frame.is_null() {
+        return Ok(SpecialElementData::None);
+    }
+    let size = |v: &Value| {
+        v.as_u64()
+            .filter(|n| (1..=8192).contains(n))
+            .ok_or("invalid canvas dimension")
+    };
+    let w = size(&frame[0])?;
+    let h = size(&frame[1])?;
+    let len = (w * h * 4) as usize;
+    *remaining = remaining.checked_sub(len).ok_or("canvas frame too large")?;
+    let encoded = frame[2].as_str().ok_or("missing pixels")?;
+    if encoded.len() != len.div_ceil(3) * 4 {
+        return Err("invalid frame length".into());
+    }
+    let rgba = BASE64_STANDARD.decode(encoded)?;
+    if rgba.len() != len {
+        return Err("invalid pixel count".into());
+    }
+    Ok(SpecialElementData::Image(Box::new(ImageData::Raster(
+        RasterImageData::new(w as u32, h as u32, std::sync::Arc::new(rgba)),
+    ))))
+}
+
 fn validate(old: &Value, rows: &[Value]) -> Result<()> {
     if rows.len() < old.as_array().ok_or("missing prior tree")?.len() || rows.len() > 16384 {
         return Err("invalid element count".into());
@@ -74,6 +103,16 @@ pub(super) fn apply(
     if ids.iter().any(|&id| page.doc.get_node(id).is_none()) {
         return Err("stale renderer element".into());
     }
+    let mut canvas_bytes = 8 * 1024 * 1024;
+    let mut frames = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if let Some(frame) = row.get("canvas") {
+            if row["tagName"] != "CANVAS" {
+                return Err("pixels on non-canvas node".into());
+            }
+            frames.push((i, canvas_frame(frame, &mut canvas_bytes)?));
+        }
+    }
     let mut dom = page.doc.mutate();
     let mut changed = false;
     for row in &rows[ids.len()..] {
@@ -85,6 +124,9 @@ pub(super) fn apply(
     for (i, &id) in ids.iter().enumerate() {
         let attrs = rows[i]["attrs"].as_object().unwrap();
         let before = old[i]["attrs"].as_object();
+        let reflected = |key: &str| {
+            reflected(key) || (rows[i]["tagName"] == "CANVAS" && matches!(key, "width" | "height"))
+        };
         for key in before
             .into_iter()
             .flat_map(|v| v.keys())
@@ -152,12 +194,40 @@ pub(super) fn apply(
             dom.append_children(ids[i], &list)
         }
     }
+    for (slot, frame) in frames {
+        let node = dom
+            .doc
+            .get_node_mut(ids[slot])
+            .ok_or("missing canvas node")?;
+        node.element_data_mut()
+            .ok_or("invalid canvas node")?
+            .special_data = frame;
+        node.invalidate_layout_cache();
+        node.mark_damaged();
+        changed = true;
+    }
     Ok(changed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validate_canvas_pixels_before_installing() {
+        let mut remaining = 8;
+        assert!(canvas_frame(&json!([1, 1, "AQIDBA=="]), &mut remaining).is_ok());
+        assert_eq!(remaining, 4);
+        for bad in [
+            json!([0, 1, ""]),
+            json!([1, 2, "AA=="]),
+            json!([1, 1, "________"]),
+            json!([1, 1, "AQIDBAU="]),
+            json!([u64::MAX, 1, ""]),
+        ] {
+            let mut budget = remaining;
+            assert!(canvas_frame(&bad, &mut budget).is_err());
+        }
+    }
     #[test]
     fn rejects_cycles_and_bad_references_before_mutation() {
         let old = json!([]);
