@@ -1,6 +1,8 @@
 mod blob;
 mod events;
+mod fetch;
 mod modules;
+mod pair_iterable;
 mod sequence;
 use events::{emit as dispatch, report as report_exception};
 mod media;
@@ -69,6 +71,7 @@ impl Realm {
         wasm_memory::install(&mut cx)?;
         blob::install(&mut cx)?;
         web_url::install(&mut cx)?;
+        fetch::install(&mut cx)?;
         numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
         cx.runtime_limits_mut().set_recursion_limit(96);

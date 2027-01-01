@@ -16,6 +16,7 @@
 
 | 원본 파일 및 함수 | Rust 구현 | 확인한 범위 |
 | --- | --- | --- |
+| Blink core/fetch/headers.{cc,h,idl}, fetch_header_list.{cc,h}, platform/loader/fetch/fetch_utils.cc, platform/network/http_parsers.cc, net/http/http_util.{cc,h} | script/src/fetch/headers.rs, fetch/mod.rs, sequence.rs, pair_iterable.rs | 생성자와 ByteString 변환, 이름과 값 검사, 공백 제거, 중복 결합과 Set-Cookie, 수정 중 정렬 순회. 요청과 응답에 따른 변경 제한은 미구현 |
 | V8 wasm/wasm-js.cc, wasm/wasm-limits.h, wasm/wasm-objects.cc, wasm/wasm-constants.h, objects/backing-store.cc, builtins/builtins-arraybuffer.cc | script/src/wasm_memory.rs, script/boa_engine/src/builtins/array_buffer/{mod,shared}.rs | Memory 생성, i32·i64 주소 단위 변환, 페이지 확장, 일반 버퍼의 분리 키, 고정·가변 버퍼 간 전환, 공유 버퍼의 길이·별칭 유지와 페이지 단위 확장 |
 | Blink bindings/core/v8/native_value_traits_impl.{cc,h}, native_value_traits_buffer_sources.cc, platform/bindings/exception_messages.cc | script/src/blob/{data,decoder,encoder}.rs | 공유·가변 버퍼와 뷰를 넘겼을 때 인코딩 API의 예외 처리. Blob과 바이트 스트림에서도 가변 버퍼 거부 |
 | Blink html_parser_idioms.cc, html_meta_charset_parser.cc | src/blink/meta.rs | ExtractCharset, 메타 속성 우선순위, head와 최초 1024바이트 검사, 원시 텍스트 제외 |
@@ -122,7 +123,7 @@ for file in script/tests/upstream/dom-events/*; do
 done
 find script/tests/upstream/import-maps script/tests/upstream/url script/tests/upstream/webidl \
      script/tests/upstream/FileAPI script/tests/upstream/common script/tests/upstream/encoding \
-     script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/html script/tests/upstream/xhr -type f | while read -r file; do
+     script/tests/upstream/webmessaging script/tests/upstream/streams script/tests/upstream/wasm script/tests/upstream/html script/tests/upstream/xhr script/tests/upstream/fetch -type f | while read -r file; do
     cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
 done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
@@ -149,6 +150,7 @@ done
 ./upstream/compare-streams.sh ../reference
 ./upstream/compare-encoder.sh ../reference
 ./upstream/compare-memory.sh ../reference
+./upstream/compare-headers.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -167,6 +169,7 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- `compare-headers.sh`는 Chromium의 IsTokenChar와 Blink의 IsValidHTTPToken, IsValidHTTPHeaderValue, NormalizeHeaderValue, IsHTTPWhitespace를 추출합니다. 두 바이트의 조합 65,536개에 대해 헤더 이름 허용 여부와 값의 공백 제거 결과 및 유효성을 대조합니다. C++ 테스트 어댑터가 Blink 문자열의 저장과 양 끝 순회를 대신합니다.
 - `compare-encoder.sh`는 Blink의 `Encode16BitString`을 추출해 UTF-16 코드 단위 65,536개 각각에 대해 직전 상위 서로게이트가 없는 경우와 두 경계값인 경우를 검사합니다. 난수로 만든 연속 입력 20,000개를 더해 총 216,608회 출력 바이트와 보류 상태를 대조합니다. 비교 도구의 문자 인코딩에는 C.UTF-8 로캘의 libc를 사용하므로 Blink의 전체 코덱을 검사하지는 않습니다.
 - `compare-memory.sh`는 V8의 EnforceUint32에서 숫자 변환 이후의 범위 검사와 정수 변환을 추출하여 경계값, 비정상 값과 난수 100,027개를 대조합니다. 또한 ResizeHelper의 범위와 정렬 검사, kWasmPageSize 상수를 추출하여 795개 경우를 일반 버퍼와 공유 버퍼 각각에 적용하고 성공 여부와 변경 후의 길이를 검사합니다. JS 객체에서 숫자를 가져오는 동작은 별도의 통합 검사로 확인합니다.
 - `tests/scripts/wasm_memory.rs`는 Window 환경에서 Memory 관련 원본 WPT 11개 파일의 72개 항목을 실행합니다. 버퍼 형식 전환 11개를 포함해 63개가 통과합니다. 시험 중인 minimum 속성 및 type() 관련 9개 실패는 Chromium의 두 기대 파일과 일치합니다. 별도 회귀 검사로 재진입, BigInt 변환, 전송 실패 시 다른 배열 보존, grow(0), 기존 공유 뷰의 크기와 바이트 공유, 크기를 추적하는 뷰, 옵션 변환 중의 분리, 메모리 한도와 Web IDL 입력 검사를 확인합니다.
@@ -177,6 +180,7 @@ done
 - 고정한 Chromium에 포함된 기대 파일이 실패로 기록한 검사 중 15개에서 Rust는 표준 기대값을 충족합니다. 비동기 반복자의 return.length는 1이며, 두 BYOB 요청을 모두 처리한 뒤 읽기 결과의 then 속성에 접근합니다. 변환 스트림에서는 취소 콜백 10개, 취소와 오류 및 종료의 순서 2개, 크기 계산 중 중단 1개에서 차이가 납니다. 이 결과를 Chromium과의 일치로 계산하지 않습니다.
 - 자체 통합 검사는 UTF-8 문자를 청크 경계에서 분리하고 읽기부터 쓰기까지 GC 이후 잠금 해제와 데이터 보존을 확인합니다. preventAbort와 preventCancel을 켜고 연결을 끊었을 때 양쪽 스트림을 다시 사용할 수 있는지도 검사합니다. `examples/pipeline.html`에서 연속으로 기준을 바꾼 뒤 마지막 두 행의 합계가 26 mm인지 검사합니다.
 - 별도로 `Blob-stream-byob-crash.html` 원본의 헤드리스 실행과 마지막 await 이후에 표시를 추가한 실행을 검사합니다. 자체 검사로 UTF-8 청크 경계, 미완성 입력, 70,000바이트 이상 읽기, 잠금 교체, 부분 요소에서의 오류와 분기 버퍼 독립성을 확인합니다.
+- `tests/scripts/fetch.rs`에서 Headers 원본 WPT 8개 파일의 99개 항목 중 98개가 통과합니다. `header-setcookie.any.js`의 마지막 항목은 Response 생성자가 없어 실패합니다. 요청 제한과 실제 네트워크를 사용하는 별도 WPT 파일은 집계에 포함하지 않았습니다.
 - `tests/scripts/clone.rs`에서 고정한 원본 `structured-clone.any.js`와 보조 스크립트를 Window 환경으로 실행합니다. 152개 중 113개가 통과합니다. 39개 실패 중 21개는 Response가 없어 Blob·File 내용 비교 20개와 복제할 수 없는 플랫폼 객체 검사 1개를 진행할 수 없습니다. FileList 3개, Canvas·ImageData·ImageBitmap 관련 14개, ReadableStream 전송 1개도 실패합니다. Rust 검사는 이 결과를 별도로 집계합니다.
 - 자체 검사로 Map과 Set의 열거 중 변경, 순환 구조와 키·값 방문 순서, RegExp와 기본값 래퍼의 내부 값, Error.cause의 자기 참조, 크기 변경을 추적하는 뷰와 고정 뷰의 별칭, 전송 도중의 크기 변경을 확인합니다. WebAssembly 메모리에서 복사한 가변 버퍼는 일반 배열 버퍼로 독립적으로 크기를 바꿀 수 있습니다.
 - `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,771개 항목 중 11,710개가 통과합니다. File API의 JS 기본 검사 399개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 네 파일은 148개 중 87개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.

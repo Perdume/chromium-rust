@@ -1,4 +1,4 @@
-# Chromium Rust 0.27.0
+# Chromium Rust 0.28.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -53,6 +53,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.26.0에서는 `toResizableBuffer()`와 `toFixedLengthBuffer()`로 메모리의 버퍼 형식을 전환합니다. `maximum`을 지정한 메모리를 가변 버퍼로 전환하면 일반 버퍼는 `resize()`로, 공유 버퍼는 `grow()`로 크기를 늘릴 수 있습니다. [메모리 예제](examples/memory.html)에서 네 가지 형식으로 페이지를 추가하고 처음 만든 버퍼의 크기와 첫 바이트 값을 비교할 수 있습니다.
 
 0.27.0에서는 `structuredClone()`과 `MessagePort.postMessage()`로 `Map`, `Set`, 정규식과 오류 객체도 복사할 수 있습니다. 같은 객체를 여러 번 참조하거나 자기 자신을 가리키는 구조도 보존합니다. 가변 버퍼와 뷰를 함께 복사하면 길이를 자동으로 추적하던 뷰는 복사본의 크기가 바뀌어도 그 길이를 따라갑니다.
+
+0.28.0에서는 스크립트에서 `Headers`로 HTTP 헤더를 만들고 읽거나 수정할 수 있습니다. 이름의 대소문자를 구분하지 않고, 중복 헤더를 합칩니다. `Set-Cookie`는 순회할 때와 `getSetCookie()`로 읽을 때 개별 값이 유지됩니다. 현재 문서의 스크립트에서 `Request`, `Response`와 `fetch()`는 사용할 수 없습니다.
 
 ## 실행 패키지
 

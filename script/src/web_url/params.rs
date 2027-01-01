@@ -1,12 +1,9 @@
 // Blink URLSearchParams and HTML FormData. Both
 // interfaces have a live ordered pair iterator but distinct receiver brands.
 use super::{form::Pairs, *};
-use boa_engine::{
-    JsSymbol,
-    builtins::iterable::create_iter_result_object,
-    object::{JsObject, builtins::JsArray},
-    property::PropertyDescriptor,
-};
+use crate::pair_iterable::PairIterable;
+use boa_engine::JsSymbol;
+use boa_engine::object::{JsObject, builtins::JsArray};
 
 #[derive(Trace, Finalize, PartialEq)]
 enum Entry {
@@ -93,34 +90,8 @@ impl<const FORM: bool> List<FORM> {
         let obj = Self::object(this)?;
         // Coercion and callbacks can invoke other methods of this list.
         // Do not hold a borrow across either operation.
-        if action == "forEach" {
-            let callback = args
-                .get_or_undefined(0)
-                .as_callable()
-                .ok_or_else(|| JsNativeError::typ().with_message("Expected callable"))?;
-            let mut index = 0;
-            while let Some((key, value)) = Self::at(&obj, index) {
-                callback.call(args.get_or_undefined(1), &[value, key, this.clone()], cx)?;
-                index += 1;
-            }
-            return Ok(JsValue::undefined());
-        }
-        if matches!(action, "keys" | "values" | "entries") {
-            let proto = cx.get_data::<Iterators>().unwrap().0[usize::from(FORM)].clone();
-            let mode = match action {
-                "keys" => Mode::Keys,
-                "values" => Mode::Values,
-                _ => Mode::Entries,
-            };
-            return Ok(JsObject::from_proto_and_data(
-                proto,
-                Cursor::<FORM> {
-                    list: Some(obj),
-                    index: 0,
-                    mode,
-                },
-            )
-            .into());
+        if matches!(action, "forEach" | "keys" | "values" | "entries") {
+            return Self::iterate(action, obj, this, args, cx);
         }
         let needs_value = matches!(action, "set" | "append");
         if needs_value && args.len() < 2 {
@@ -215,10 +186,11 @@ impl<const FORM: bool> List<FORM> {
         }
         Ok(JsValue::undefined())
     }
+}
 
-    fn at(list: &JsObject, index: usize) -> Option<(JsValue, JsValue)> {
-        list.downcast_ref::<Self>()?
-            .entries
+impl<const FORM: bool> PairIterable for List<FORM> {
+    fn at(&self, index: usize) -> Option<(JsValue, JsValue)> {
+        self.entries
             .get(index)
             .map(|(key, value)| (string(key), value.value()))
     }
@@ -292,85 +264,7 @@ impl<const FORM: bool> Class for List<FORM> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Mode {
-    Keys,
-    Values,
-    Entries,
-}
-
-#[derive(JsData, Trace, Finalize)]
-struct Cursor<const FORM: bool> {
-    list: Option<JsObject>,
-    index: usize,
-    #[unsafe_ignore_trace]
-    mode: Mode,
-}
-
-impl<const FORM: bool> Cursor<FORM> {
-    fn next(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
-        let object = this.as_object().ok_or_else(receiver)?;
-        let mut state = object.downcast_mut::<Self>().ok_or_else(receiver)?;
-        let Some((key, value)) = state
-            .list
-            .as_ref()
-            .and_then(|list| List::<FORM>::at(list, state.index))
-        else {
-            state.list = None;
-            return Ok(create_iter_result_object(JsValue::undefined(), true, cx));
-        };
-        state.index += 1;
-        let value = match state.mode {
-            Mode::Keys => key,
-            Mode::Values => value,
-            Mode::Entries => JsArray::from_iter([key, value], cx).into(),
-        };
-        Ok(create_iter_result_object(value, false, cx))
-    }
-}
-
-struct Iterators([JsObject; 2]);
-
-fn register<const FORM: bool>(cx: &mut Context) -> JsResult<JsObject> {
-    cx.register_global_class::<List<FORM>>()?;
-    let proto = cx.get_global_class::<List<FORM>>().unwrap().prototype();
-    let entries = proto.get(js_string!("entries"), cx)?;
-    proto.define_property_or_throw(
-        JsSymbol::iterator(),
-        PropertyDescriptor::builder()
-            .value(entries)
-            .writable(true)
-            .configurable(true),
-        cx,
-    )?;
-    let iterator = JsObject::with_object_proto(cx.intrinsics());
-    iterator.set_prototype(Some(cx.intrinsics().constructors().iterator().prototype()));
-    let next = FunctionObjectBuilder::new(
-        cx.realm(),
-        NativeFunction::from_fn_ptr(Cursor::<FORM>::next),
-    )
-    .name(js_string!("next"))
-    .build();
-    iterator.define_property_or_throw(
-        js_string!("next"),
-        PropertyDescriptor::builder()
-            .value(next)
-            .writable(true)
-            .configurable(true),
-        cx,
-    )?;
-    iterator.define_property_or_throw(
-        JsSymbol::to_string_tag(),
-        PropertyDescriptor::builder()
-            .value(JsString::from(format!("{} Iterator", List::<FORM>::NAME)))
-            .configurable(true),
-        cx,
-    )?;
-    Ok(iterator)
-}
-
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
-    let iterators = Iterators([register::<false>(cx)?, register::<true>(cx)?]);
-    cx.insert_data(iterators);
-    Ok(())
+    crate::pair_iterable::register::<List<false>>(cx)?;
+    crate::pair_iterable::register::<List<true>>(cx)
 }

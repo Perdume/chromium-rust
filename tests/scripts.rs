@@ -150,6 +150,8 @@ mod clone;
 mod dom;
 #[path = "scripts/events.rs"]
 mod events;
+#[path = "scripts/fetch.rs"]
+mod fetch;
 #[path = "scripts/file_api.rs"]
 mod file_api;
 #[path = "scripts/frames.rs"]
