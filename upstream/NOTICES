@@ -1,6 +1,6 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.6.0.
+Rust translations and modifications for chromium-rust 0.7.0.
 The Blink portions originally licensed under GNU Library GPL v2 or later
 are redistributed under LGPL v2.1 or later. See LGPL-2.1.
 Chromium, V8 and Skia BSD terms are included in the accompanying license files.
@@ -552,3 +552,56 @@ Blitz Paint 0.3.0-beta.8, upstream version f3e1f422d83778d62e88aeb1641abe571bd9a
 https://github.com/DioxusLabs/blitz
 The original Blitz source in paint/ is used under the MIT license.
 See paint/LICENSE-MIT. Changes to the paint pipeline are listed in paint/README.md.
+
+v8/src/base/numbers/double.h
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/base/numbers/strtod.cc
+// Copyright 2012 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/numbers/conversions.cc
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/numbers/conversions-inl.h
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/strings/char-predicates.cc
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/strings/char-predicates.h
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/runtime/runtime-numbers.cc
+// Copyright 2014 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/init/bootstrapper.cc
+// Copyright 2014 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/base/numbers/diy-fp.h
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/src/base/numbers/cached-powers.cc
+// Copyright 2011 the V8 project authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+v8/test/mjsunit/parse-int-float.js and v8/test/mjsunit/hex-parsing.js
+The original 2008 V8 copyright and BSD license notices are retained in script/tests/upstream/.

@@ -1,6 +1,6 @@
 # 원본 추적 및 검증
 
-기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다.
+기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다. V8 수치 비교에서 참조할 [fast_float](https://github.com/fastfloat/fast_float/tree/b0ab987b3dfdde13fa1915f65ef2a5c068d9208c)도 DEPS에 고정된 버전입니다.
 
 ## 원본 확보
 
@@ -27,6 +27,8 @@
 | Blink physical_size.cc, layout_unit.h | paint/src/blink/replaced.rs 및 layout_unit.rs | LayoutRatioFromSizeF, FitToAspectRatio, 고정소수점 MulDiv |
 | Blink layout_replaced.cc, layout_image_resource.cc | paint/src/blink/replaced.rs, paint/src/render.rs | ComputeObjectFitAndPositionRect, ApplyClampedZoom과 후보 밀도 보정 일부 |
 | V8 src/strings/uri.cc, src/builtins/builtins-global.cc | script/src/uri.rs | encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, escape, unescape의 UTF-16 입력, 변환과 오류 처리 |
+| V8 src/numbers/conversions.cc, conversions-inl.h, src/runtime/runtime-numbers.cc, src/strings/char-predicates.h 및 .cc, src/init/bootstrapper.cc | script/src/numbers/mod.rs | parseInt의 진법 판별과 정수 누적, DoubleToInt32, 부호와 공백, parseFloat의 유효 접두사와 Infinity, 전역 함수 및 Number 속성 연결 |
+| V8 src/base/numbers/strtod.cc, double.h, diy-fp.h, cached-powers.cc | script/src/numbers/decimal.rs 및 powers.rs | DoubleStrtod, DiyFpStrtod 및 BignumStrtod의 반올림 판정, 캐시된 10의 거듭제곱 87개 |
 | Skia src/core/SkColorPriv.h | src/skia.rs | SkAlpha255To256과 SkPMSrcOver의 8비트 채널 합성 |
 
 Rust 쪽은 객체 수명, 문자열, 벡터와 메모리 할당에 Rust 및 Boa의 자료형을 사용합니다. 이식한 함수와 다른 라이브러리가 담당하는 부분을 구분해야 합니다. 예를 들어 URI 함수는 Rust로 옮겨 JavaScript 전역 함수로 등록했고, JS 파싱과 바이트코드 실행에는 여전히 Boa를 사용합니다. 픽셀 합성은 최종 출력 단계에 적용하며 전체 래스터화는 Vello가 담당합니다.
@@ -40,22 +42,30 @@ cargo test --workspace --locked
 cargo test --locked --manifest-path script/Cargo.toml
 ./upstream/fetch.sh ../reference
 python3 upstream/image-fixtures.py ../reference
-git diff --exit-code -- tests/upstream
+python3 upstream/number-powers.py ../reference
+git diff --exit-code -- tests/upstream script/src/numbers/powers.rs
+cmp script/tests/upstream/parse-int-float.js ../reference/v8/test/mjsunit/parse-int-float.js
+cmp script/tests/upstream/hex-parsing.js ../reference/v8/test/mjsunit/hex-parsing.js
 cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
+./upstream/compare-numbers.sh ../reference
 ```
 
 - 일반 테스트에는 로컬 HTTP 서버, 실제 Rust JS 프로세스, 외부 스크립트의 지연 응답과 순서, MIME 차단, JS 비활성화, 경로가 빈 환경의 실행이 포함됩니다.
 - Blink의 C++ 테스트 파일 3개에서 원본 해시를 확인하고 입력과 기대값을 추출합니다. HTMLSrcsetParser 84건, SizesAttributeParser 106건, SizesMathFunctionParser 94건을 Rust 테스트 3개에서 비교합니다. JSON 데이터는 저장소에 포함되어 있어 일반 빌드와 테스트에는 Python이 필요 없습니다.
 - 네 가지 너비와 배율 조합에서 HTTP 요청 목록, 자바스크립트로 읽은 이미지 속성, 실제 PNG의 색상과 표시 영역 경계를 검사합니다. 같은 문서에서의 창 크기 조절, 확대와 축소, 고밀도 후보 재사용은 별도 테스트가 담당합니다. 이 검사는 원본 Chromium 브라우저와의 화면 전체 비교를 포함하지 않습니다.
 - V8의 원본 mjsunit/uri.js를 수정 없이 읽고 두 가지 검증 함수를 제공해 실행합니다. 별도 테스트는 잘못된 UTF-8, 홀로 남은 서로게이트와 모든 UTF-16 코드 단위의 escape 왕복을 확인합니다.
+- V8의 mjsunit/parse-int-float.js 원본을 실행해 진법, 접두사, 형 변환 중 예외 순서, Number와 전역 함수의 동일성을 확인합니다. hex-parsing.js에서는 16진수 리터럴 6개의 입력과 기대값을 추출해 parseInt로 검사합니다. 별도 테스트는 유한한 binary64 지수 2,047개마다 가수 4개를 골라 총 8,188개 값을 십진수로 바꾼 뒤 복원합니다.
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
-- 선택적 비교 스크립트 두 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- 선택적 비교 스크립트 세 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
+- `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
 
 ## 현재 차이
+
+자바스크립트 숫자 리터럴 파싱, 일반 Number 생성자와 암시적 형 변환에는 Boa가 관여합니다. V8의 parseFloat는 fast_float를 호출합니다. Rust 실행기는 유효한 접두사를 직접 읽은 뒤 이식한 Strtod를 사용합니다. 큰 수의 정수 연산에는 num-bigint를 사용합니다. QNaN 비트 패턴, JIT 최적화 및 GC 동작은 비교 대상에서 제외했습니다.
 
 HTML 토큰화는 html5ever에 의존합니다. 스트리밍 중 스크립트가 파서를 멈추는 동작은 아직 없으며, 이미 만들어진 문서에서 실행 순서를 관리합니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. 창의 load 이벤트는 스크립트 큐와 선택한 이미지의 응답, 렌더러가 추적하는 주요 리소스를 기다립니다. CSS와 동적으로 추가되는 리소스의 완료 순서는 Chromium과 다를 수 있습니다. DOM은 제한된 복사본이며 전체 이벤트 전파나 동적 DOM 트리는 구현되지 않았습니다.
 

@@ -228,9 +228,10 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "boa_engine",
+ "num-bigint",
  "rustix",
  "serde_json",
 ]

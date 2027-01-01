@@ -7,6 +7,7 @@ cd "$1"
 while read -r hash path; do
     case "$path" in
         v8/*) repo=v8/v8; rev=4d0da82b9233131707db95a3a965a30e653f2688; rel=${path#v8/} ;;
+        third_party/fast_float/src/*) repo=fastfloat/fast_float; rev=b0ab987b3dfdde13fa1915f65ef2a5c068d9208c; rel=${path#third_party/fast_float/src/} ;;
         third_party/skia/*) repo=google/skia; rev=964be38291b5e4b795b8e1f8c6dbefc3b6705117; rel=${path#third_party/skia/} ;;
         *) repo=chromium/chromium; rev=cabfd9f86d24cac5d80b14fe5922086df8517f4d; rel=$path ;;
     esac

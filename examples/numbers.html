@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>자바스크립트 숫자 변환</title>
+<style>
+body{background:#faf7f0;color:#19342d;font:16px sans-serif;margin:0;padding:5vw}
+main{max-width:780px;margin:auto}
+h1{font-size:32px;letter-spacing:-1px;margin:10px 0}
+p{color:#53635d;line-height:1.6;margin:8px 0 24px}
+small{font:13px monospace;letter-spacing:2px;color:#006855}
+section{border-top:1px solid #c8d1c9;padding:16px 0}
+code{color:#39514c;font:15px monospace;overflow-wrap:anywhere}
+strong{display:block;font: bold 24px monospace;color:#006855;margin:6px 0}
+button{background:#164c40;color:white;border:0;padding:12px 22px;border-radius:8px;font-size:15px}
+</style>
+<main>
+<small>CHROMIUM RUST / JAVASCRIPT</small>
+<h1>문자열에서 숫자 읽기</h1>
+<p>아래 식은 페이지를 열 때 실행됩니다. 버튼을 눌러 입력에 따라 결과가 어떻게 바뀌는지 확인하세요.</p>
+<section><code id="int-code">parseInt</code><strong id="int-result">대기 중</strong></section>
+<section><code id="float-code">parseFloat</code><strong id="float-result">대기 중</strong></section>
+<section><code id="sign-code">Object.is</code><strong id="sign-result">대기 중</strong></section>
+<button id="next">다음 예제</button>
+</main>
+<script>
+const cases = [
+  ['111111111111', 30, '1.25e+2px', '-0'],
+  ['0xff', 16, '2.4703282292062328e-324', '0'],
+  ['101101', 2, '1.25e+', '-1e-999'],
+];
+let index = 0;
+function set(id, text) { document.getElementById(id).textContent = String(text); }
+function show() {
+  const [digits, radix, decimal, sign] = cases[index];
+  set('int-code', 'parseInt("' + digits + '", ' + radix + ')');
+  set('int-result', parseInt(digits, radix));
+  set('float-code', 'Number.parseFloat("' + decimal + '")');
+  set('float-result', Number.parseFloat(decimal));
+  set('sign-code', 'Object.is(parseFloat("' + sign + '"), -0)');
+  set('sign-result', Object.is(parseFloat(sign), -0));
+}
+document.getElementById('next').addEventListener('click', () => {
+  index = (index + 1) % cases.length;
+  show();
+});
+show();
+</script>
+</html>

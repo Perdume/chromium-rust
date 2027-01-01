@@ -1,4 +1,4 @@
-# Chromium Rust 0.6.0
+# Chromium Rust 0.7.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -9,6 +9,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.5.0에서는 Blink의 반응형 이미지 선택과 크기 계산 일부를 옮겼습니다. 창 크기와 페이지 확대율이 바뀌면 `<picture>`의 `<source>`, `srcset`, `sizes`를 다시 평가합니다. `examples/responsive.html`은 네트워크 연결 없이 CSS 너비 600픽셀을 기준으로 서로 다른 SVG를 보여 줍니다.
 
 0.6.0에서는 Blink의 둥근 모서리, 종횡비, 이미지 배치 계산을 그리기 단계에 연결했습니다. PNG와 SVG에 `border-radius`를 적용하고 테두리와 안쪽 여백을 제외한 영역에 이미지를 그립니다. `object-fit`의 다섯 가지 값과 `object-position`을 처리할 때 페이지 배율과 이미지 후보의 픽셀 밀도를 반영합니다.
+
+0.7.0에서는 V8의 정수 파서와 십진수 변환 코드를 Rust로 옮겨 `parseInt`와 `parseFloat`에 연결했습니다. `Number.parseInt`와 `Number.parseFloat`도 각각 같은 함수를 사용합니다. `examples/numbers.html`에서 큰 정수와 작은 소수, 음의 0을 처리하는 예제를 볼 수 있습니다.
 
 ## 실행 패키지
 
@@ -23,6 +25,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ```sh
 ./chromium-rust
 ./chromium-rust --temporary
+./chromium-rust --file examples/numbers.html
 ./chromium-rust --headless --file examples/sample.html
 ./chromium-rust --file examples/sample.html --screenshot page.png --width 1280 --height 800
 ./chromium-rust --no-script --headless --file examples/sample.html

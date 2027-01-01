@@ -1,11 +1,12 @@
 [package]
 name="chromium-rust-js"
-version = "0.6.0"
+version = "0.7.0"
 edition="2024"
 
 [dependencies]
 boa_engine = { version = "0.22", default-features = false }
 serde_json="1"
+num-bigint="0.5"
 rustix={version="1",features=["process"]}
 
 [profile.dev]

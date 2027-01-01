@@ -155,3 +155,40 @@ mod images;
 
 #[path = "scripts/paint.rs"]
 mod paint;
+
+#[test]
+fn page_uses_v8_numeric_conversions() {
+    let path =
+        std::env::temp_dir().join(format!("chromium-rust-numbers-{}.html", std::process::id()));
+    std::fs::write(
+        &path,
+        r#"<!doctype html><p id="result">pending</p>
+    <script>
+    const a=parseInt("111111111111",30);
+    document.title=[a, Number.parseInt('1'.repeat(37),3), parseInt===Number.parseInt].join(' ');
+    window.onload=()=>{
+        const tiny = Number.parseFloat('2.4703282292062328e-324x');
+        document.getElementById('result').textContent =
+             [tiny === Number.MIN_VALUE, Object.is(parseFloat('-0'),-0),
+              parseInt('0x12',4294967312), parseFloat('1.25e+')].join(' ');
+    };
+    </script>"#,
+    )
+    .unwrap();
+    let out = Command::new(binary())
+        .args(["--headless", "--file"])
+        .arg(&path)
+        .env("PATH", "")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text.trim(),
+        "18325551724137932 225141952945498700 true\ntrue true 18 1.25",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

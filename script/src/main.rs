@@ -1,3 +1,4 @@
+mod numbers;
 mod uri;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
@@ -107,6 +108,7 @@ impl Realm {
     fn new(data: &Value) -> JsResult<Self> {
         let mut cx = Context::default();
         uri::install(&mut cx)?;
+        numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
         cx.runtime_limits_mut().set_recursion_limit(96);
         let nodes = JsValue::from_json(&data["nodes"], &mut cx)?;
