@@ -11,6 +11,14 @@ pub(super) struct Paint {
     pub fill: Style,
     pub stroke: Style,
     pub line_width: f64,
+    pub miter_limit: f64,
+    #[unsafe_ignore_trace]
+    pub join: &'static str,
+    #[unsafe_ignore_trace]
+    pub cap: &'static str,
+    #[unsafe_ignore_trace]
+    pub dash: std::rc::Rc<[f64]>,
+    pub dash_offset: f64,
     pub alpha: f64,
     pub smooth: bool,
     #[unsafe_ignore_trace]
@@ -41,6 +49,11 @@ impl Paint {
             fill: Style::Solid([0, 0, 0, 255]),
             stroke: Style::Solid([0, 0, 0, 255]),
             line_width: 1.,
+            miter_limit: 10.,
+            join: "miter",
+            cap: "butt",
+            dash: Default::default(),
+            dash_offset: 0.,
             alpha: 1.,
             smooth: true,
             mode: "source-over",
@@ -63,14 +76,6 @@ impl Area {
             top: y.min(y + h),
             right: x.max(x + w),
             bottom: y.max(y + h),
-        }
-    }
-    fn expand(self, r: f64) -> Self {
-        Self {
-            left: self.left - r,
-            top: self.top - r,
-            right: self.right + r,
-            bottom: self.bottom + r,
         }
     }
     fn contains(self, x: f64, y: f64) -> bool {
@@ -183,14 +188,7 @@ impl Paint {
     }
     pub fn rectangle(mut self, dest: &mut RgbaImage, name: &str, [x, y, w, h]: [f64; 4]) {
         let area = Area::new(x, y, w, h);
-        if name == "strokeRect" {
-            let radius = self.line_width / 2.;
-            let inside = area.expand(-radius);
-            let brush = self.stroke.prepare(self.smooth);
-            self.render(dest, area.expand(radius), |x, y| {
-                (!inside.contains(x, y)).then(|| brush.sample(x, y))
-            });
-        } else if name == "clearRect" {
+        if name == "clearRect" {
             self.mode = "clear";
             self.render(dest, area, |_, _| Some(Rgba([0; 4])));
         } else {

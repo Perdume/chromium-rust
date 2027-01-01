@@ -1,6 +1,6 @@
 [package]
 name="chromium-rust-js"
-version = "0.49.0"
+version = "0.50.0"
 edition="2024"
 
 [dependencies]
@@ -19,6 +19,8 @@ html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 float16 = "0.1.7"
 color = "0.3.3"
+tiny-skia-path = "0.12.0"
+svgtypes = "0.16.2"
 roxmltree = "0.21.3"
 boa_engine = { version = "0.22", default-features = false, features = ["float16", "experimental"] }
 serde_json={version="1",features=["preserve_order"]}

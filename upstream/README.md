@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,036개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,539개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -88,9 +88,12 @@
 | Blink OffscreenCanvas, OffscreenCanvasModule, HTMLCanvasElementModule, OffscreenCanvasRenderingContext2D, V8ScriptValueSerializer | script/src/events/dom/canvas/{offscreen,paint}.rs, script/src/events/dom/canvas.rs, script/src/events/messaging/clone.rs | 2D 컨텍스트, 불투명 버퍼, 크기 변경, 비트맵 소유권 이전, 원래 요소에 표시, 전송 목록 검사와 분리 |
 | Blink WindowProperties::AnonymousNamedGetter, WindowNameCollection::ElementMatches | script/src/events/dom/{lists,bridge}.rs | 현재 문서의 id 및 form, img, embed, object의 name으로 창에서 요소를 조회하고 여러 요소가 일치할 때 실시간 HTMLCollection 반환 |
 | Blink Canvas2DRecorderContext::drawImage, CanvasRenderingContext::AdjustRectForCanvas, ClipRectsToImageRect, gfx::RectF | script/src/events/dom/canvas/draw.rs | 인자 변환 후 원본 복사, 음수 크기 정규화, 원본과 출력 사각형의 비례 자르기, 픽셀 샘플링 |
+| Blink CanvasPath, Path2D, DOMPointInit | script/src/events/dom/canvas/path/{bindings,curves}.rs | 경로 복사와 추가, 2차·3차 베지어, 타원, 둥근 사각형, 입력 변환과 예외 순서 |
+| Skia SkPathBuilder::arcTo, SkPoint::setLength, Blink FloatRoundedRect::ConstrainRadii | script/src/events/dom/canvas/path/curves.rs | 두 접점과 원뿔 곡선의 가중치, 반지름이 겹칠 때 공통 축소 비율 계산 |
+| Blink Canvas2DRecorderContext::stroke, IsPointInPathInternal, IsPointInStrokeInternal, StrokeData | script/src/events/dom/canvas/{path,paint}.rs, canvas/path/raster.rs | 사용자 좌표에서 점선과 외곽선 계산, 경로의 비영·홀짝 규칙, 클리핑과 점 포함 판정 |
 | Blink Canvas2DRecorderContext::createPattern, CanvasPattern, ImagePattern::CreateShader | script/src/events/dom/canvas/pattern.rs, canvas/draw.rs, canvas/gradient/mod.rs | 원본 스냅샷, 양방향·단방향 반복과 반복 해제, 변환 후 경계의 알파 보간 |
 | Blink DOMMatrixReadOnly::ValidateAndFixup2D, SetDictionaryMembers, CanvasPattern::setTransform | script/src/events/dom/canvas/matrix.rs, canvas.rs | 2차원 행렬의 기본값과 속성 별칭 검사, 이동·회전·크기 변경, 좌표 역변환 |
-| Blink CanvasPath::arc, CanonicalizeAngle, AdjustEndAngle | script/src/events/dom/canvas/path.rs | 원호 각도 정규화, 호의 방향과 연결선, 화면상의 반지름에 따라 구간 수 조정 |
+| Blink CanvasPath::arc, CanonicalizeAngle, AdjustEndAngle | script/src/events/dom/canvas/path.rs | 원호 각도 정규화, 호의 방향과 연결선 |
 | Blink Document::createElementNS, ImageLoader와 CanvasImageSource | script/src/events/dom/mod.rs, src/blink/images.rs, src/script.rs | 이름 공간이 있는 요소 생성 일부, 디코딩 실패와 아직 불러오지 않은 이미지 구분 |
 | Blink CanvasGradient, CanvasStyle, Gradient::SortStopsIfNecessary, Color::GetColorInterpolationSpace | script/src/events/dom/canvas/gradient/{mod,colors}.rs, canvas/paint.rs | 색상 위치 검증, 안정 정렬, 양 끝 색 연장, 알파를 곱하기 전 보간, 변경된 그라디언트 재사용 |
 | Blink Canvas2DRecorderContext::createLinearGradient, createRadialGradient, createConicGradient, Skia SkRasterPipeline_opts.h와 SkConicalGradient | script/src/events/dom/canvas/gradient/geometry.rs, canvas/path.rs | 그릴 때의 좌표 변환, 선형 투영, 원 두 개로 정한 방사형 영역, 회전각과 원뿔형 각도 계산 |
@@ -200,6 +203,7 @@ done
 ./upstream/compare-encode.sh ../reference
 ./upstream/compare-gradient.sh ../reference
 ./upstream/compare-pattern.sh ../reference
+./upstream/compare-path.sh ../reference
 ./upstream/compare-mutations.sh ../reference
 ./upstream/compare-module-credentials.sh ../reference
 ./upstream/compare-modules.sh ../reference
@@ -295,9 +299,12 @@ done
 - `tests/scripts/bitmap.rs`에서 Window용 Base64 WPT 380개, ImageData 생성과 배열 동작 27개, MIME이 잘못 지정된 Blob과 큰 좌표의 ImageBitmap 검사 8개를 실행합니다. Base64는 원본 JSON을 HTTP로 가져오며 캔버스 검사는 원본 HTML과 공용 JS 및 CSS를 사용합니다. 자체 검사는 배열의 오프셋, 분리된 버퍼, 전송 도중의 재진입, 늦게 도착한 결과의 폐기와 최종 PNG의 픽셀을 확인합니다.
 - `compare-bitmap.sh`가 고정 버전의 NormalizedCropRect와 ParseDstSize를 추출합니다. 폭과 높이의 부호 및 지정 여부를 바꾼 100,000건에서 정규화된 좌표와 크기를 비교합니다. C++ 참조 프로그램은 이 검사를 할 때만 빌드합니다. 디코딩, 보간 및 픽셀 합성 전체에 대한 일치 검사는 남아 있습니다.
 - ImageData는 Uint8ClampedArray, Float16Array, Float32Array를 유지합니다. 그리기와 비트맵 변환에는 8비트 RGBA를 사용하므로 원본의 부동소수점 정밀도나 광색역을 유지하지 않습니다. colorSpaceConversion은 입력값만 검증합니다. `image` 크레이트의 보간 방식은 Skia와 다르며 사각형과 경로는 픽셀 중심의 포함 여부로 그립니다.
+- `compare-path.sh`는 고정된 Skia에서 `SkPathBuilder::arcTo`, 벡터 길이 조절과 0에 가까운 값의 판정 코드를 추출합니다. 접선과 원뿔 곡선의 인자를 기록하는 테스트용 경로 객체로 10만 건을 생성합니다. Rust의 두 접점·가중치와 직선으로 대체하는 조건을 비교합니다. 점이 겹치거나 거의 일직선인 입력도 포함합니다.
+- 경로와 선 스타일에 대한 원본 Window WPT 473개를 HTTP로 실행합니다. 일반 Canvas의 경로 203개와 선 스타일 33개, OffscreenCanvas의 경로 204개와 선 스타일 33개입니다. 좌표 변환 뒤 클리핑은 두 종류의 Canvas에서 각각 원본 테스트 문서와 참조 문서의 전체 렌더링 픽셀을 비교합니다. Worker에서 실행하는 변형은 포함하지 않습니다.
+- 현재 경로는 명령을 호출할 때, 별도 `Path2D`는 그릴 때 좌표를 변환합니다. Rust의 `svgtypes`로 SVG 경로 명령을 읽고 `tiny-skia-path`로 점선과 외곽선을 생성합니다. 원호를 3차 베지어로 근사하고, 그리기와 점 판정에 같은 세분화 결과를 씁니다. 한 베지어 구간당 분할 깊이는 12단계로 제한합니다. 극단적인 배율에서 좌표 범위를 제한하며, 가장자리의 부분 픽셀과 모든 SVG 오류 처리에 대한 일치는 검증하지 않았습니다.
 - `compare-pattern.sh`는 Blink에서 반복 문자열 해석, 2D 행렬 사전 검증과 기본값 처리, 원호의 시작각과 끝각 보정 함수를 추출합니다. 반복 문자열 10개, 행렬 입력 10만 건, 시계 방향과 반시계 방향 각도 10만 쌍을 Rust와 대조합니다. 렌더링은 별도 검사합니다.
 - Chromium의 `2d.pattern.*` Window WPT 원본 92개를 HTTP로 실행합니다. 일반 Canvas 52개와 OffscreenCanvas 40개입니다. `tests/scripts/bitmap.rs`에서 닫힌 ImageBitmap의 픽셀 유지, 상태 저장 후 패턴 변경, 겹치는 별칭과 getter 호출 순서, 필터 경계, 원호, 단청 예제의 전환도 검사합니다. 3×2 타일의 축 교환과 반전, 이동, 반복 방식 조합 288개에 대해 픽셀 27,648개의 색과 알파를 별도로 확인합니다.
-- SVG 파일의 너비·높이가 0인 경우와 SVG image 요소로 외부 이미지를 읽는 경우를 다룬 나머지 5개 문서는 미검증입니다. `createElementNS`로 만든 SVG image의 초기 상태는 처리하지만 SVG 이미지 로딩과 XML 이름 검증 전반은 구현하지 않았습니다. 출처가 다른 픽셀 읽기는 계속 제한합니다. 원호를 최대 4,096개 직선으로 근사하며 Skia의 가장자리 처리, 보간 정밀도와 모든 픽셀이 일치하는지는 검증하지 않았습니다.
+- SVG 파일의 너비·높이가 0인 경우와 SVG image 요소로 외부 이미지를 읽는 경우를 다룬 나머지 5개 문서는 미검증입니다. `createElementNS`로 만든 SVG image의 초기 상태는 처리하지만 SVG 이미지 로딩과 XML 이름 검증 전반은 구현하지 않았습니다. 출처가 다른 픽셀 읽기는 계속 제한합니다. Skia의 가장자리 처리, 보간 정밀도와 모든 픽셀이 일치하는지는 검증하지 않았습니다.
 - `compare-gradient.sh`는 Blink의 색상 위치 추가·정렬 함수와 Skia의 단위 각도, 반지름, 같은 반지름을 갖는 두 원의 위치 계산 및 색상 구간 선택 코드를 추출합니다. 스칼라 연산으로 10만 건을 생성해 Rust와 대조합니다. 색상 구간 검사는 같은 위치를 반복해 넣고 해당 위치의 색상 인덱스를 대조합니다. 서로 다른 반지름의 비동심원은 Rust에서 이차방정식을 풀어 반지름이 양수인 마지막 원을 선택하며, 이 경우는 WPT와 별도 픽셀 검사로 확인합니다.
 - `tests/scripts/bitmap.rs`에서 Canvas 그라디언트 WPT 104개 문서를 변경 없이 실행합니다. HTML Canvas 53개와 Window의 OffscreenCanvas 51개입니다. 그라디언트 수정 후 상태 복원, 색상 변환 중 재진입, 경로를 만든 뒤 좌표계 변경, 90도 단위 회전과 예제의 색상 전환도 검사합니다. 일반 경로의 stroke, 글자, 보간 방식 선택 속성 및 Worker 검사는 포함하지 않았습니다.
 - 그라디언트의 기존 CSS 색은 sRGB에서, 지원하는 새 색 구문이 포함된 경우에는 Oklab에서 보간합니다. `color-mix`의 중첩 표현식, 상대 색상의 산술식과 광색역 출력은 지원하지 않습니다. 정밀도가 낮은 경계 사례와 디더링, Skia의 모든 렌더링 경로에 대한 픽셀 일치는 검증하지 않았습니다.
@@ -308,7 +315,7 @@ done
 - OffscreenCanvas는 현재 Window에서 실행합니다. 표시할 변경을 작업 하나에 합치므로 다른 스레드의 동기화 및 프레임 전달 순서까지 검증하지 않았습니다. WebP는 항상 무손실입니다. 창의 이름 조회는 같은 문서에 연결된 요소를 대상으로 하며 하위 탐색 컨텍스트, 다른 출처의 창과 이름 속성 열거는 미구현입니다.
 - `compare-draw.sh`는 Blink의 AdjustRectForCanvas와 ClipRectsToImageRect, gfx의 RectF::Contains, RectF::Intersect, SizeF의 작은 길이 처리 코드를 임시 참조 프로그램에 추출합니다. 100,000쌍의 입력 사각형에 대해 두 출력 사각형의 좌표와 크기, 빈 영역 처리를 Rust 결과와 비교합니다. 실제 Skia 그리기 단계는 이 비교에 포함되지 않습니다.
 - `tests/scripts/bitmap.rs`에서 고정한 원본 HTML 138개를 로컬 HTTP 서버로 제공하여 이미지 그리기 35개, 합성 74개, 좌표 변환 22개, 상태 저장과 복원 16개를 검사합니다. 원본 페이지의 PNG와 fetch, Blob, createImageBitmap 호출을 유지합니다. 통과 기준은 원본 스크립트의 단언입니다. 별도로 확대할 위치의 픽셀, 투명한 색의 보간, 같은 캔버스로 복사, 클리핑 교차와 재진입을 검사합니다.
-- Canvas의 숫자 여섯 개를 받는 행렬 변환과 초기화를 지원합니다. 행렬 객체, 필터 품질 단계, 혼합 모드와 곡선, 부분적으로 덮인 픽셀의 정밀도는 남아 있습니다. 경로는 명령 호출 시점의 좌표로 저장하며 상태를 복원해도 유지합니다. 크기를 바꾸면 경로와 저장된 클리핑 영역을 함께 초기화합니다.
+- Canvas의 숫자 여섯 개를 받는 행렬 변환과 초기화를 지원합니다. 3D 행렬, 필터 품질 단계, 혼합 모드, 부분적으로 덮인 픽셀의 정밀도는 남아 있습니다. 경로는 명령 호출 시점의 좌표로 저장하며 상태를 복원해도 유지합니다. 크기를 바꾸면 경로와 저장된 클리핑 영역을 함께 초기화합니다.
 - `tests/scripts/rejections.rs`는 Window용 WPT 9개 문서에서 빈 Blob을 디코딩하는 3건을 포함해 58개 모두 통과합니다. 두 번째 출처는 localhost이며 Python 응답 본문과 CORS 헤더를 Rust 서버에서 재현합니다. 문서 준비 단계, 애니메이션 프레임, Promise 20개씩의 일괄 처리와 지연된 예외 처리 순서를 확인합니다.
 - 별도 검사에서는 같은 URL을 CORS 설정을 바꾸어 두 번 실행하고 즉시 거부, 후속 콜백, 타이머에서 공개되는 이벤트를 확인합니다. 스트림의 내부 Promise, 이벤트 취소, 약한 참조의 수집과 개수 제한도 검사합니다. 다른 실행 영역 사이의 전파, Worker 전역, 개발자 도구의 콘솔 기록과 철회, 복합적인 교차 출처 콜백의 전체 일치 여부는 검증하지 않았습니다.
 - `tests/scripts/errors.rs`는 WPT의 창 환경 25개 문서에서 50개 항목을 검사합니다. 48개는 통과하며 `compile-error-same-origin-with-hash.html`과 `runtime-error-same-origin-with-hash.html`의 각 1건은 Chromium의 예상 실패 파일과 대조합니다. 오류 파일명에 빈 URL 조각이 남지 않아 발생하는 차이입니다. 테스트 서버는 www1 하위 도메인을 localhost로 대체하고 any.js를 창에서 실행합니다. 추가 검사에서 같은 URL의 공개·비공개 스크립트가 만든 콜백과 중첩 호출, eval, Function, MutationObserver, requestAnimationFrame에서 예외 정보가 노출되는지 확인합니다.

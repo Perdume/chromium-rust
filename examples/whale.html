@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>별을 따라가는 고래</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101c31;color:#fff4de;font:15px sans-serif}
+main{max-width:1040px;margin:auto;padding:26px 5vw}
+header,section,footer,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header,footer{color:#a9c7d7;font:12px monospace;letter-spacing:1px}
+header{border-bottom:1px solid #34445b;padding-bottom:13px}
+header b{color:#ffd2a5;letter-spacing:3px}
+section{margin:18px 0}
+h1{margin:0;font-size:30px;letter-spacing:-1px}
+nav{gap:7px}
+button{border:1px solid #42546c;color:#c5d8e8;background:transparent;border-radius:22px;padding:8px 17px;font:bold 14px sans-serif}
+button.on{background:#ffdaa3;color:#172141;border-color:#ffdaa3}
+canvas{display:block;width:100%;height:auto;border-radius:12px}
+footer{margin-top:16px}
+#caption{font:15px sans-serif;color:#e2e9ef;letter-spacing:0}
+</style>
+<main>
+<header><b>CELESTIAL SEA</b><span>CANVAS &nbsp; 050</span></header>
+<section><h1>별을 따라가는 고래</h1>
+<nav><button id="dusk" class="on">노을</button><button id="night">한밤</button><button id="dawn">새벽</button></nav></section>
+<canvas id="art" width="800" height="400"></canvas>
+<footer><span id="caption"></span><span>800 × 400 px</span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const screen2d=el('art').getContext('2d'), buf=new OffscreenCanvas(1600,800);
+const g=buf.getContext('2d');g.scale(2,2);g.lineCap='round';g.lineJoin='round';
+const colors={
+  dusk:['#20204b','#915387','#ff9980','#ffe1a6','#805075','살구빛 수평선'],
+  night:['#060d29','#172e63','#27819a','#b6faee','#244470','푸른 달빛'],
+  dawn:['#1a537c','#66adbf','#ffd1b0','#fff3cf','#8b8199','아침 안개']
+};
+const turn=Math.PI*2;
+const path=d=>new Path2D(d);
+function wash(y,h,...stops){
+  const grad=g.createLinearGradient(0,y,0,y+h);
+  stops.forEach((c,i)=>grad.addColorStop(i/(stops.length-1),c));
+  return grad;
+}
+function fill(p,c){g.fillStyle=c;g.fill(p)}
+function line(p,c,w){g.lineWidth=w;g.strokeStyle=c;g.stroke(p)}
+function dot(x,y,rx,ry,color,angle=0){
+  g.beginPath();g.ellipse(x,y,rx,ry,angle,0,turn);g.fillStyle=color;g.fill();
+}
+function draw(mode){
+  const [top,mid,haze,light,ridge,label]=colors[mode];
+  let seed=573;
+  const rnd=()=>{seed=(seed*48271)%2147483647;return seed/2147483647};
+  g.fillStyle=wash(0,320,top,mid,haze,light);g.fillRect(0,0,800,400);
+  const star=path('M0 -6 Q0 -1 4 0 Q0 1 0 6 Q0 1 -4 0 Q0 -1 0 -6Z');
+  for(let i=0;i<125;i++){
+    const x=rnd()*800,y=rnd()*213,r=rnd()+.25;
+    dot(x,y,r,r,'#fff7e3ae');
+    if(i%13===0){g.save();g.translate(x,y);fill(star,'#fff7e3');g.restore()}
+  }
+  const halo=g.createRadialGradient(605,132,72,605,132,179);
+  halo.addColorStop(0,'#ffe6af5c');halo.addColorStop(1,'#ffe6af00');
+  g.fillStyle=halo;g.fillRect(420,0,380,320);
+  dot(605,132,82,82,light);
+  dot(577,87,16,16,'#ffffff30');dot(640,128,21,21,'#ffffff27');
+  for(let i=0;i<12;i++){
+    const x=rnd()*920-60,y=rnd()*130+130;
+    dot(x,y,30+rnd()*98,1.5+rnd()*2.5,'#ffe4d738');
+  }
+  fill(path('M0 230 L51 247 Q88 233 142 263 L210 290 L235 325 H0 Z M800 207 L751 238 L726 230 L654 275 L620 261 L492 318 H800Z'),ridge);
+  fill(path('M0 259 L35 249 L132 289 L226 337 H0 Z M800 243 L769 252 L719 284 L692 276 L596 321 H800 Z'),'#26375b');
+  g.beginPath();g.moveTo(40,186);g.bezierCurveTo(182,12,347,236,548,61);
+  g.setLineDash([3,7]);g.strokeStyle='#fff3c58c';g.lineWidth=1.3;g.stroke();g.setLineDash([]);
+  const whale=path('M174 151 C205 111 344 130 431 182 C452 193 468 180 486 183 Q474 196 480 205 C511 223 542 234 579 202 C593 183 581 147 558 129 Q613 134 608 179 C632 155 665 165 690 141 Q684 193 607 198 C552 260 502 260 438 252 C377 246 313 273 244 239 C197 216 150 176 174 151Z');
+  fill(whale,wash(130,130,'#309eae','#115576','#102846'));
+  g.save();g.clip(whale);
+  fill(path('M159 174 C221 208 281 189 340 216 Q439 252 543 226 Q462 272 405 270 L327 287 L155 258 Z'),wash(188,76,'#b9e6cf','#5cabb2','#3085a0'));
+  for(let i=0;i<7;i++){
+    g.beginPath();g.moveTo(172,182+i*4);
+    g.bezierCurveTo(217,195+i*10,276,204+i*8,354,219+i*8);
+    g.quadraticCurveTo(374,223+i*8,414,259+i*7);
+    g.strokeStyle='#205773a6';g.lineWidth=1.4;g.stroke();
+  }
+  for(let i=0;i<90;i++){
+    const x=173+rnd()*405,y=134+rnd()*66;
+    dot(x,y,1+rnd()*2,.55+rnd(), '#a3f5e452',.2);
+  }
+  line(path('M166 160 C220 93 380 165 427 184 Q453 195 473 185 M551 135 Q595 127 606 174 M613 177 Q660 161 695 151'),'#86e6d9',6);
+  g.restore();
+  line(path('M174 177 Q211 197 268 200'),'#0e344e',2.8);
+  dot(286,193,7,6,'#7ac0c4');dot(286,192,6,6,'#0a1d33');dot(288,190,2,2,'#fff8d2');
+  fill(path('M331 207 C372 192 423 236 488 283 Q436 291 390 267 Q359 249 331 207Z'),wash(205,85,'#125370','#0b304e','#2b808f'));
+  line(path('M344 226 C379 275 436 298 487 283'),'#69baba',2);
+  for(let i=0;i<7;i++)dot(407+i*9,270+Math.sin(i/4)*9,2.5,1.3,'#9bdfd1ab',.4);
+  for(let i=0;i<14;i++){
+    const x=121+rnd()*62,y=117+rnd()*80;
+    dot(x,y,rnd()*3+1,1.5,'#f6f3dacc',-.5);
+  }
+  for(let j=0;j<4;j++){
+    const y=303+j*26;
+    g.beginPath();g.moveTo(-10,y);
+    for(let x=-10;x<810;x+=80)g.quadraticCurveTo(x+40,y+30*rnd()-15,x+80,y+6*rnd());
+    g.lineTo(810,420);g.lineTo(-10,420);g.closePath();
+    g.fillStyle=['#40718b','#21617a','#174566','#112b49'][j];g.fill();
+    for(let i=0;i<28;i++){
+      const x=rnd()*800;
+      dot(x,y+11+rnd()*13,2+rnd()*19,.8,'#a8e8eb55');
+    }
+    for(let i=0;i<9;i++)dot(605+(rnd()-.5)*(120-j*15),y+7+rnd()*18,7+rnd()*25,.9,light);
+  }
+  screen2d.drawImage(buf,0,0,800,400);
+  for(const key of Object.keys(colors))el(key).className=key===mode?'on':'';
+  el('caption').textContent=label;
+}
+for(const key of Object.keys(colors))el(key).onclick=()=>draw(key);
+draw('dusk');
+</script>
+</html>

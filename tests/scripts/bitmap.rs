@@ -100,6 +100,13 @@ fn group(dir: &str, prefix: &str, count: usize) {
         .unwrap()
         .map(|f| f.unwrap().file_name().into_string().unwrap())
         .filter(|name| name.starts_with(prefix) && name.ends_with(".html"))
+        // These two documents form a visual reftest in path_clip_scale.
+        .filter(|name| {
+            !matches!(
+                name.as_str(),
+                "2d.path.clip.scale.html" | "2d.path.clip.scale-expected.html"
+            )
+        })
         .collect::<Vec<_>>();
     files.sort();
     assert_eq!(files.len(), count);
@@ -1240,4 +1247,142 @@ fn pattern_axis_permutations() {
     },"All signed axis permutations, translations and repeat modes agree on 27648 pixel centers");
     "#.into()]);
     assert_eq!(results, json!({"status":0,"count":1,"failures":[]}));
+}
+
+#[test]
+fn path_element() {
+    group("/html/canvas/element/path-objects", "2d.path.", 203)
+}
+#[test]
+fn path_offscreen() {
+    group("/html/canvas/offscreen/path-objects", "2d.path.", 204)
+}
+#[test]
+fn path_element_lines() {
+    group("/html/canvas/element/line-styles", "2d.line.", 33)
+}
+#[test]
+fn path_offscreen_lines() {
+    group("/html/canvas/offscreen/line-styles", "2d.line.", 33)
+}
+#[test]
+fn path_clip_scale() {
+    for scope in ["element", "offscreen"] {
+        let base = format!("{ROOT}/html/canvas/{scope}/path-objects/2d.path.clip.scale");
+        let actual = screenshot(format!("{base}.html").as_ref(), "clip");
+        let expected = screenshot(format!("{base}-expected.html").as_ref(), "clip-reference");
+        assert!(
+            expected
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| **p == [0, 128, 0, 255])
+                .count()
+                >= 39900
+        );
+        assert_eq!(
+            actual.iter().zip(&expected).position(|(a, b)| a != b),
+            None,
+            "{scope}"
+        );
+    }
+}
+#[test]
+fn path_composition() {
+    let results=run(vec![r#"
+    const context=()=>new OffscreenCanvas(80,60).getContext('2d');
+    const pixel=(c,x,y)=>c.getImageData(x,y,1,1).data;
+    const red=[255,0,0,255],blue=[0,0,255,255],empty=[0,0,0,0];
+    test(()=>{
+        const c=context(), p=new Path2D('m2 2h10v10h-10z');
+        const q=new Path2D(p);
+        p.addPath(p,new DOMMatrix().translate(20,0));
+        p.addPath(q,{e:40});
+        p.addPath(q,{e:60,f:Infinity});
+        assert_throws_js(TypeError,()=>p.addPath(q,{e:5,m41:6}));
+        assert_true(c.isPointInPath(p,25,5));
+        assert_false(c.isPointInPath(q,25,5));
+        c.rect(0,40,80,20);
+        c.translate(2,2);c.fillStyle='red';c.fill(p);
+        for(const x of [5,25,45])assert_array_equals(pixel(c,x,5),red);
+        assert_array_equals(pixel(c,65,5),empty);
+        c.fillStyle='blue';c.fill();
+        assert_array_equals(pixel(c,1,41),blue);
+        assert_array_equals(pixel(c,1,39),empty);
+    },"Path2D copies, self-addition and transform-at-paint preserve the current path");
+    test(()=>{
+        const c=context();
+        c.setLineDash([3,2,1]);c.lineDashOffset=-1;
+        c.lineCap='square';c.lineJoin='round';c.miterLimit=2;c.save();
+        c.setLineDash([]);c.lineDashOffset=3;c.lineCap='round';c.lineJoin='bevel';c.miterLimit=8;
+        c.restore();
+        for(const list of [[1,-1],[3,NaN],[Infinity,4]])c.setLineDash(list);
+        c.getLineDash().push(9);
+        assert_array_equals(c.getLineDash(),[3,2,1,3,2,1]);
+        assert_equals(c.lineDashOffset,-1);assert_equals(c.lineCap,'square');
+        assert_equals(c.lineJoin,'round');assert_equals(c.miterLimit,2);
+        c.setLineDash([8,8]);c.lineDashOffset=0;c.lineCap='butt';c.lineWidth=4;
+        const line=new Path2D('M0 10L80 10');
+        c.strokeStyle='blue';c.stroke(line);
+        for(const x of [4,12,20,28]){
+            const inside=x%16<8;
+            assert_equals(c.isPointInStroke(line,x,10),inside);
+            assert_array_equals(pixel(c,x,10),inside?blue:empty);
+        }
+        c.lineDashOffset=8;
+        assert_false(c.isPointInStroke(line,4,10));
+        assert_true(c.isPointInStroke(line,12,10));
+    },"Dash arrays, offset, caps, joins and miter limits survive save and restore");
+    test(()=>{
+        const c=context(),p=new Path2D();
+        p.ellipse(40,30,20,5,Math.PI/2,0,2*Math.PI);
+        assert_true(c.isPointInPath(p,40,46));
+        assert_false(c.isPointInPath(p,52,30));
+        const q=new Path2D('M10,30 C10,0 70,0 70,30 Q40,70 10,30 Z');
+        c.clip(p);c.fillStyle='red';c.fill(q);
+        assert_array_equals(pixel(c,40,30),red);
+        assert_array_equals(pixel(c,55,30),empty);
+        assert_true(c.isPointInPath(q,55,30));
+        assert_throws_dom('IndexSizeError',()=>p.arcTo(1,1,0,0,-1));
+        assert_throws_dom('IndexSizeError',()=>p.ellipse(0,0,1,-1,0,0,0));
+        assert_throws_js(TypeError,()=>p.bezierCurveTo(1,2));
+    },"Rotated ellipses clip cubic and quadratic fills without changing hit detection");
+    test(()=>{
+        const c=context(),p=new Path2D();
+        const d=new DOMPoint(8,5);assert_equals(d.w,1);
+        p.roundRect(0,0,40,30,[d,{x:5,y:6},4]);
+        d.x=0;assert_false(c.isPointInPath(p,1,1));
+        assert_true(c.isPointInPath(p,10,5));
+        const calls=[];
+        const corner={get x(){calls.push('x');p.rect(60,4,10,10);return 5},get y(){calls.push('y');return 4}};
+        p.roundRect(0,40,30,10,corner);
+        assert_array_equals(calls,['x','y']);
+        assert_true(c.isPointInPath(p,65,8));
+        assert_true(c.isPointInPath(p,10,45));
+        assert_throws_js(RangeError,()=>p.roundRect(0,0,1,1,[]));
+        assert_throws_js(RangeError,()=>p.roundRect(0,0,1,1,{x:-1}));
+    },"RoundRect converts point dictionaries before mutating a reusable path");
+    "#.into()]);
+    assert_eq!(results, json!({"status":0,"count":4,"failures":[]}));
+}
+
+#[test]
+fn whale_palette() {
+    let html = include_str!("../../examples/whale.html").replace(
+        "</html>",
+        r#"<script>
+        const sample=()=>screen2d.getImageData(80,90,10,1).data.join(",");
+        const a=sample();
+        el("night").click();const b=sample();
+        el("dawn").click();const c=sample();
+        el("dusk").click();
+        if(a!==b && b!==c && a!==c && a===sample() &&
+           screen2d.getImageData(286,193,1,1).data[0]<40)document.title="whale-controls-ok";
+    </script></html>"#,
+    );
+    let text = super::parser::run("whale", &html);
+    assert!(
+        text.contains("whale-controls-ok") && text.contains("살구빛 수평선"),
+        "{text}"
+    );
 }

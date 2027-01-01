@@ -1,4 +1,4 @@
-# Chromium Rust 0.49.0
+# Chromium Rust 0.50.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -144,7 +144,11 @@ Canvas 2D의 `createLinearGradient`, `createRadialGradient`, `createConicGradien
 
 `repeat`, `repeat-x`, `repeat-y`, `no-repeat`을 지원하며 반복을 끈 축에서는 타일 밖을 투명하게 처리합니다. `getTransform()`으로 현재 좌표 변환의 사본을 얻고, `setTransform()`으로 2D 변환을 지정할 수 있습니다. `DOMMatrix`는 계수 6개, CSS `matrix()`와 기본 2D 이동·회전·확대에 한해 지원합니다. 3D 행렬과 일반 CSS 변환 목록은 지원하지 않습니다.
 
-베지어 곡선과 일반 경로의 테두리, 글자, `Path2D`, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
+0.50.0의 [별을 따라가는 고래](examples/whale.html)는 `Path2D`의 SVG 경로 문자열로 고래를 그리고, 몸통 모양으로 안쪽 무늬를 잘라 냅니다. 3차 베지어 곡선에 점선을 적용해 별자리를 잇고, 2차 베지어 곡선과 타원으로 파도와 달빛을 표현합니다. 노을·한밤·새벽 중 하나를 골라 색을 바꿀 수 있습니다.
+
+일반 Canvas와 현재 창의 OffscreenCanvas에서 `quadraticCurveTo()`, `bezierCurveTo()`, `ellipse()`, `arcTo()`, `roundRect()`와 `stroke()`를 지원합니다. 선 끝 모양, 모서리 연결, 마이터 한계, 점선의 간격과 시작 위치를 지정할 수 있습니다. `isPointInPath()`와 `isPointInStroke()`는 현재 경로와 별도로 만든 `Path2D`를 모두 받습니다. `DOMPoint`의 좌표 네 개와 `Path2D.addPath()`의 2D 변환을 지원합니다.
+
+경로를 그릴 때 곡선을 작은 구간으로 나누고 픽셀 중심을 기준으로 채웁니다. 가는 선과 곡선 경계, 극단적인 배율에서는 Chromium과 결과가 다를 수 있습니다. 글자, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
 
 ## 실행 패키지
 

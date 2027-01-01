@@ -230,6 +230,10 @@ fn get_style(key: &str, this: &JsValue) -> JsResult<JsValue> {
         "globalCompositeOperation" => JsString::from(p.mode).into(),
         "imageSmoothingEnabled" => p.smooth.into(),
         "lineWidth" => p.line_width.into(),
+        "lineCap" => JsString::from(p.cap).into(),
+        "lineJoin" => JsString::from(p.join).into(),
+        "lineDashOffset" => p.dash_offset.into(),
+        "miterLimit" => p.miter_limit.into(),
         _ => unreachable!(),
     })
 }
@@ -238,6 +242,34 @@ fn set_style(key: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> J
     let v = required(args, 0)?;
     // Convert first: user-provided valueOf/toString can re-enter the canvas.
     match key {
+        "lineCap" | "lineJoin" => {
+            let value = v.to_string(cx)?.to_std_string_lossy();
+            let mut st = obj.downcast_mut::<Context2D>().unwrap();
+            if key == "lineCap" {
+                if let Some(cap) = ["butt", "square", "round"]
+                    .into_iter()
+                    .find(|s| *s == value)
+                {
+                    st.paint.cap = cap;
+                }
+            } else if let Some(join) = ["miter", "bevel", "round"]
+                .into_iter()
+                .find(|s| *s == value)
+            {
+                st.paint.join = join;
+            }
+        }
+        "lineDashOffset" | "miterLimit" => {
+            let n = v.to_number(cx)?;
+            let mut st = obj.downcast_mut::<Context2D>().unwrap();
+            if n.is_finite() {
+                if key == "lineDashOffset" {
+                    st.paint.dash_offset = n;
+                } else if n > 0. {
+                    st.paint.miter_limit = n;
+                }
+            }
+        }
         "lineWidth" | "globalAlpha" => {
             let n = v.to_number(cx)?;
             let mut state = obj.downcast_mut::<Context2D>().unwrap();
@@ -307,7 +339,9 @@ fn transform(name: &str, obj: &JsObject, args: &[JsValue], cx: &mut Context) -> 
         if matches!(name, "resetTransform" | "setTransform") {
             state.paint.transform = matrix;
         } else {
-            state.paint.concat(matrix);
+            state
+                .paint
+                .concat(matrix.map(|n| n.clamp(f32::MIN as f64, f32::MAX as f64)));
         }
     }
     Ok(JsValue::undefined())
@@ -396,7 +430,10 @@ fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsR
         "createLinearGradient" | "createRadialGradient" | "createConicGradient" => {
             return gradient::create(name, args, cx);
         }
-        "arc" | "beginPath" | "moveTo" | "lineTo" | "closePath" | "rect" | "fill" | "clip" => {
+        "getLineDash" | "setLineDash" | "stroke" | "strokeRect" | "isPointInPath"
+        | "isPointInStroke" | "ellipse" | "arcTo" | "roundRect" | "quadraticCurveTo"
+        | "bezierCurveTo" | "arc" | "beginPath" | "moveTo" | "lineTo" | "closePath" | "rect"
+        | "fill" | "clip" => {
             return path::invoke(name, &obj, args, cx);
         }
         "save" | "restore" => {
@@ -412,12 +449,9 @@ fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsR
         "rotate" | "scale" | "translate" | "transform" | "setTransform" | "resetTransform" => {
             return transform(name, &obj, args, cx);
         }
-        "fillRect" | "strokeRect" | "clearRect" => {
+        "fillRect" | "clearRect" => {
             let values = numbers::<4>(args, cx)?;
-            if !values.iter().all(|v| v.is_finite())
-                || ((values[2] == 0. || values[3] == 0.)
-                    && (name != "strokeRect" || values[2] == values[3]))
-            {
+            if !values.iter().all(|v| v.is_finite()) || values[2] == 0. || values[3] == 0. {
                 return Ok(JsValue::undefined());
             }
             return with_pixels(&obj, cx, |p, dest| p.rectangle(dest, name, values));
@@ -552,6 +586,10 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
         "fillStyle",
         "strokeStyle",
         "lineWidth",
+        "lineJoin",
+        "lineCap",
+        "miterLimit",
+        "lineDashOffset",
         "globalAlpha",
         "globalCompositeOperation",
         "imageSmoothingEnabled",
@@ -572,6 +610,16 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     for (key, len) in [
         ("createPattern", 2),
         ("getTransform", 0),
+        ("stroke", 0),
+        ("setLineDash", 1),
+        ("getLineDash", 0),
+        ("isPointInPath", 2),
+        ("isPointInStroke", 2),
+        ("ellipse", 7),
+        ("arcTo", 5),
+        ("roundRect", 4),
+        ("quadraticCurveTo", 4),
+        ("bezierCurveTo", 6),
         ("arc", 5),
         ("createLinearGradient", 4),
         ("createRadialGradient", 6),
@@ -606,7 +654,13 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
                 let result = invoke(key, t, a, c)?;
                 if matches!(
                     key,
-                    "fillRect" | "clearRect" | "strokeRect" | "putImageData" | "drawImage" | "fill"
+                    "fillRect"
+                        | "clearRect"
+                        | "strokeRect"
+                        | "putImageData"
+                        | "drawImage"
+                        | "fill"
+                        | "stroke"
                 ) {
                     let canvas = receiver(t)?
                         .downcast_ref::<Context2D>()
@@ -622,6 +676,8 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     Ok(())
 }
 pub(super) fn install(host: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    cx.register_global_class::<path::Path2D>()?;
+    cx.register_global_class::<path::DomPoint>()?;
     cx.register_global_class::<pattern::Pattern>()?;
     cx.register_global_class::<matrix::Matrix>()?;
     cx.register_global_class::<gradient::Gradient>()?;
