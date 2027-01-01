@@ -59,7 +59,9 @@ fn serve(path: &str, respond: impl Fn(&str) -> Response + Send + 'static) -> (St
     // Some WPT cases deliberately throw. Their assertions check the
     // window error object identity, script events and order of delivery.
     let expected_exception = path.starts_with("/module/") && path.contains("error-")
-        || path == "/module/specifier-error.html";
+        || path == "/module/specifier-error.html"
+        || path == "/import-maps/multiple-import-maps/with-errors.html"
+        || path == "/import-maps/not-as-classic-script.html";
     let diagnostic = String::from_utf8_lossy(&run.stderr);
     assert!(
         run.status.success()
@@ -470,4 +472,257 @@ fn throwing_a_caught_fetch_rejection_is_an_execution_error() {
     }
     });
     assert_eq!(title, "true load");
+}
+
+#[test]
+fn upstream_url_bindings() {
+    super::events::run_wpt(
+        "url",
+        &[
+            ("url-statics-parse.any.js", 8),
+            ("url-statics-canparse.any.js", 8),
+            ("url-tojson.any.js", 1),
+            ("url-setters-stripping.any.js", 260),
+        ],
+        &[],
+        277,
+    );
+}
+
+fn import_map_resource(path: &str) -> Response {
+    if path.starts_with("/resources/") {
+        return upstream(path);
+    }
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    assert!(path.starts_with("/import-maps/") && !path.contains(".."));
+    let mut body = fs::read_to_string(format!("script/tests/upstream{path}")).unwrap();
+    let mime = if path.ends_with(".html") {
+        "text/html"
+    } else {
+        "text/javascript"
+    };
+    if let Some(name) = query.strip_prefix("pipe=sub&name=") {
+        assert!(name.bytes().all(|b| b.is_ascii_alphanumeric()));
+        body = body.replace("{{GET[name]}}", name);
+    } else if query == "pipe=trickle(d1)" {
+        thread::sleep(Duration::from_secs(1));
+    } else {
+        assert!(query.is_empty());
+    }
+    ("200 OK", mime, body)
+}
+
+#[test]
+fn upstream_import_maps() {
+    let cases = &[
+        ("acquiring/dynamic-import.html", 2),
+        ("acquiring/script-tag-inline.html", 1),
+        ("acquiring/script-tag.html", 1),
+        ("dynamic-module-map-key.html", 5),
+        ("external-import-map-errors.html", 3),
+        ("module-map-key.html", 1),
+        ("multiple-import-maps/basic.html", 1),
+        ("multiple-import-maps/conflict-first-persists.html", 3),
+        ("multiple-import-maps/exact-url-scope-immutability.html", 1),
+        ("multiple-import-maps/scope-ordering-reverse.html", 1),
+        ("multiple-import-maps/scope-ordering.html", 1),
+        ("multiple-import-maps/url-resolution-conflict.html", 1),
+        ("multiple-import-maps/with-errors.html", 1),
+        ("not-as-classic-script.html", 5),
+        ("script-supports-importmap.html", 2),
+        ("static-after-innerText.html", 1),
+        ("static-integrity.html", 5),
+    ];
+    let mut total = 0;
+    for &(name, count) in cases {
+        let (title, requests) = serve(&format!("/import-maps/{name}"), import_map_resource);
+        let result = serde_json::from_str::<serde_json::Value>(&title).ok();
+        assert_eq!(
+            result,
+            Some(serde_json::json!({"status":0,"count":count,"failures":[]})),
+            "{name}: {title} {requests:?}"
+        );
+        if name == "external-import-map-errors.html" {
+            assert_eq!(
+                requests.len(),
+                3,
+                "external import maps must not be fetched"
+            );
+        }
+        if name.contains("exact-url-scope") {
+            assert!(!requests.iter().any(|s| s.contains("evil")));
+        }
+        total += count;
+    }
+    assert_eq!(total, 35);
+}
+
+#[test]
+fn scope_prefix_json_and_normalized_cache_key() {
+    let (title, requests) = serve("/index.html", |path| {
+        let (mime, body) = match path {
+            "/index.html" => (
+                "text/html",
+                r#"<base href="/app/">
+            <script type="IMPORTMAP">{
+              "imports":{"lib/":"./lib/","config":"./common.json","./blocked.js":null,"escape":"https://example.invalid/test.js"},
+              "scopes":{"./lib/":{"config":"./lib/config.json"}}
+            }</script>
+            <script type=module>
+              import {version,path} from "lib/index.js";
+              const shared=await import("./lib/index.js");
+              const values=[version,path,shared.version,import.meta.resolve("config").endsWith("/app/common.json")];
+              for(const name of ["lib/../private.js","./blocked.js","escape"]) {
+                try{await import(name)}catch(e){values.push(e.name)}
+              }
+              document.title=values.join(" ");
+            </script>"#,
+            ),
+            "/app/lib/index.js" => (
+                "text/javascript",
+                r#"
+              import data from "config" with {type:"json"};
+              export const version=data.version;
+              export const path=new URL(import.meta.resolve("config")).pathname;"#,
+            ),
+            "/app/lib/config.json" => ("application/json", r#"{"version":7}"#),
+            _ => panic!("unexpected request {path}"),
+        };
+        ("200 OK", mime, body.into())
+    });
+    assert_eq!(
+        title,
+        "7 /app/lib/config.json 7 true TypeError TypeError TypeError"
+    );
+    assert_eq!(requests.len(), 3);
+}
+
+#[test]
+fn module_integrity_checks_final_url_and_element_override() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    use sha2::{Digest, Sha384};
+    let bytes = "log.push('ok')";
+    let hash = BASE64_STANDARD.encode(Sha384::digest(bytes.as_bytes()));
+    let (title, _) = serve("/index.html", move |path| match path {
+        "/index.html" => (
+            "200 OK",
+            "text/html",
+            format!(
+                r#"
+          <script>window.log=[];window.onload=()=>document.title=log.join(" ");</script>
+          <script type=importmap>{{
+            "imports":{{"pass":"./ok.js","fail":"./bad.js"}},
+            "integrity":{{"./ok.js":"sha384-{hash}","./bad.js":"sha384-foobar","./explicit.js":"sha384-foobar","./empty.js":"sha384-foobar","./dyn.js":"sha384-foobar"}}
+          }}</script>
+          <script type=module>
+          await import("pass");
+          try {{await import("fail")}} catch(e){{log.push(e.name)}}
+          </script>
+          <script type=module src="explicit.js" integrity="sha384-{hash}"></script>
+          <script type=module src="empty.js" integrity=""></script>
+          <script type=module src="reject.js" integrity="sha384-foobar" onerror="log.push('blocked')"></script>
+          <script type=module>
+          const s=document.createElement("script");
+          s.type="module";s.src="./dyn.js";s.integrity="sha384-{hash}";
+          s.onload=()=>log.push('load');document.head.appendChild(s);
+          </script>"#
+            ),
+        ),
+        "/ok.js" | "/bad.js" | "/explicit.js" | "/empty.js" | "/reject.js" | "/dyn.js" => {
+            ("200 OK", "text/javascript", bytes.into())
+        }
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "ok TypeError ok ok blocked ok load");
+}
+
+#[test]
+fn inline_static_imports_are_resolved_at_preparation() {
+    let (title, requests) = serve("/index.html", |path| {
+        match path {
+        "/index.html"=>("200 OK","text/html",r#"
+          <script>window.log=[];window.onload=()=>document.title=log.join(' ');</script>
+          <script type=module>import './original.js';log.push(document.readyState);</script>
+          <script type=importmap>{"imports":{"./original.js":"./replacement.js","extra":"./extra.js"}}</script>
+          <script type=module>import 'extra';</script>"#.into()),
+        "/original.js"|"/replacement.js"|"/extra.js"=>("200 OK","text/javascript",format!("log.push('{path}');")),
+        _=>panic!("unexpected request {path}"),
+    }
+    });
+    assert_eq!(title, "/original.js interactive /extra.js", "{requests:?}");
+}
+
+#[test]
+fn changing_base_only_affects_later_import_maps() {
+    let (title, paths) = serve("/index.html", |path| match path {
+        "/index.html" => (
+            "200 OK",
+            "text/html",
+            r#"
+            <base href="data:text/plain,not-allowed">
+            <base href="/ignored/">
+            <script type=importmap>{"imports":{"one":"./first.js"}}</script>
+            <script>
+            const initial=document.baseURI===document.documentURI;
+            const base=document.querySelector("base");
+            base.setAttribute("href","/next/");
+            const script=document.createElement("script");
+            script.type="importmap";
+            script.textContent=JSON.stringify({imports:{two:"./second.js"}});
+            document.head.appendChild(script);
+            const path=new URL(script.baseURI).pathname;
+            base.remove();
+            </script>
+            <script type=module>
+              import x from "one"; import y from "two";
+              document.title=[initial,path,new URL(document.baseURI).pathname,x,y].join(" ");
+            </script>"#
+                .into(),
+        ),
+        "/first.js" => ("200 OK", "text/javascript", "export default 1;".into()),
+        "/next/second.js" => ("200 OK", "text/javascript", "export default 2;".into()),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "true /next/ /ignored/ 1 2");
+    assert_eq!(paths.len(), 3);
+}
+
+#[test]
+fn classic_script_integrity_is_independent_of_import_maps() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    use sha2::{Digest, Sha256};
+    let code = "log.push('ran');";
+    let hash = BASE64_STANDARD.encode(Sha256::digest(code.as_bytes()));
+    let (title, requests) = serve("/index.html", move |path| match path {
+        "/index.html" => (
+            "200 OK",
+            "text/html",
+            format!(
+                r#"
+          <script>window.log=[];window.onload=()=>document.title=log.join(' ');</script>
+          <script type=importmap>{{"integrity":{{"./plain.js":"sha256-abc"}}}}</script>
+          <script src="plain.js"></script>
+          <script src="valid.js" integrity="sha256-{hash}" onload="log.push('load')"></script>
+          <script src="invalid.js" integrity="sha256-abc" onerror="log.push('blocked')"></script>
+          <script src="empty.js" onload="log.push('empty')"></script>
+          <script>
+          for (const [file,integrity] of [['ok.js','sha256-{hash}'],['fail.js','sha256-abc']]) {{
+            const s=document.createElement('script');
+            s.src=file;s.integrity=integrity;
+            s.onload=()=>log.push('dynamic');s.onerror=()=>log.push('error');
+            document.head.appendChild(s);
+          }}
+          </script>"#
+            ),
+        ),
+        "/plain.js" | "/valid.js" | "/invalid.js" | "/ok.js" | "/fail.js" => {
+            ("200 OK", "text/javascript", code.into())
+        }
+        "/empty.js" => ("200 OK", "text/javascript", String::new()),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(
+        title, "ran ran load blocked empty ran dynamic error",
+        "{requests:?}"
+    );
 }

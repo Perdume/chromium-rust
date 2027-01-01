@@ -5,6 +5,7 @@ mod media;
 mod numbers;
 mod timers;
 mod uri;
+mod web_url;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
     Context, JsResult, JsString, JsValue, js_string,
@@ -19,6 +20,7 @@ struct Realm {
     cx: Context,
     doc: JsObject,
     nodes: Vec<JsObject>,
+    inline: std::collections::HashMap<u64, modules::Inline>,
 }
 
 impl Realm {
@@ -27,6 +29,7 @@ impl Realm {
         events::install(&mut cx)?;
         media::install(&mut cx)?;
         uri::install(&mut cx)?;
+        web_url::install(&mut cx)?;
         numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
         cx.runtime_limits_mut().set_recursion_limit(96);
@@ -70,6 +73,7 @@ impl Realm {
             cx,
             doc,
             nodes: elements,
+            inline: Default::default(),
         })
     }
     fn execute(&mut self, data: &Value) -> JsResult<()> {
@@ -187,17 +191,47 @@ impl Realm {
                 let base = modules::base(&self.cx);
                 let line = item["line"].as_u64().unwrap_or(1) as u32;
                 let url = item["base"].as_str().unwrap_or(&base);
-                if item["module"] == true {
+                if let Some(id) = item["prepareInline"].as_u64() {
+                    let source = item["code"].as_str().unwrap_or_default();
+                    self.inline
+                        .insert(id, modules::prepare_inline(source, url, line, &mut self.cx));
+                } else if item["importmap"] == true {
+                    if let Some(source) = item["code"].as_str() {
+                        modules::register_map(source, url, &mut self.cx);
+                    } else if let Some(script) = script {
+                        modules::enqueue(
+                            &self.doc,
+                            script,
+                            modules::ScriptType::ImportMapError,
+                            String::new(),
+                            None,
+                            &self.cx,
+                        );
+                    }
+                } else if item["module"] == true {
                     if item["external"] == true {
                         modules::start(
                             None,
                             item["url"].as_str().unwrap_or_default(),
                             script,
-                            0,
+                            item["integrity"].as_str(),
                             &mut self.cx,
                         );
-                    } else if let Some(source) = item["code"].as_str() {
-                        modules::start(Some(source), url, script, line, &mut self.cx);
+                    } else if let Some(id) = item["inline"].as_u64()
+                        && let Some(prepared) = self.inline.remove(&id)
+                    {
+                        modules::start(Some(prepared), url, script, None, &mut self.cx);
+                    }
+                } else if item["external"] == true {
+                    let event = if let Some(code) = item["code"].as_str() {
+                        events::dom::execute(&self.doc, script, code, url, line, &mut self.cx);
+                        self.cx.run_jobs()?;
+                        "load"
+                    } else {
+                        "error"
+                    };
+                    if let Some(script) = script {
+                        dispatch(script, script, event, &mut self.cx)?;
                     }
                 } else if let Some(source) = item.as_str().or_else(|| item["code"].as_str()) {
                     events::dom::execute(&self.doc, script, source, url, line, &mut self.cx);

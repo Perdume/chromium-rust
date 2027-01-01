@@ -1,6 +1,6 @@
 // Blink ModuleTreeLinker::FindFirstParseError and V8 SourceTextModule's
 // FinishInstantiate / ResolveExport. See upstream/NOTICES and V8-LICENSE.
-use super::{Fault, Kind, Map, failure, resolve};
+use super::{Fault, Kind, Map, failure};
 use boa_ast::{
     ModuleItem, Statement, StatementListItem,
     declaration::{
@@ -53,7 +53,7 @@ struct Entries {
 }
 
 impl Entries {
-    fn read(ast: &boa_ast::Module, base: &str, names: &Interner) -> JsResult<Self> {
+    fn read(ast: &boa_ast::Module, base: &str, map: &Map, names: &Interner) -> JsResult<Self> {
         let mut entries = Self::default();
         let mut seen = HashSet::new();
         for item in ast.items().items() {
@@ -76,7 +76,7 @@ impl Entries {
             };
             if seen.insert(request) {
                 // Invalid specifiers make the entire record a parse error.
-                resolve(
+                map.resolve(
                     &String::from_utf16_lossy(names.resolve_expect(request.0).utf16()),
                     base,
                 )?;
@@ -138,7 +138,7 @@ pub(super) struct Record {
 }
 
 impl Record {
-    pub fn parse(text: &str, url: &str, cx: &mut Context) -> JsResult<Rc<Self>> {
+    pub fn parse(text: &str, url: &str, map: &Map, cx: &mut Context) -> JsResult<Rc<Self>> {
         // Boa keeps the request table private. Use a temporary scope for
         // the metadata pass and retain only interned names and source order.
         let parse = |text: &str, names: &mut Interner| {
@@ -173,7 +173,7 @@ impl Record {
             }
             Err(e) => return Err(e.into()),
         };
-        let entries = Entries::read(&ast, url, cx.interner())?;
+        let entries = Entries::read(&ast, url, map, cx.interner())?;
         drop(ast);
         let module = Module::parse(Source::from_bytes(text).with_path(Path::new(url)), None, cx)?;
         Ok(Rc::new(Self {
@@ -249,10 +249,12 @@ impl Graph {
         });
         for &request in &record.entries.requests {
             let spec = String::from_utf16_lossy(cx.interner().resolve_expect(request.0).utf16());
-            let url = resolve(&spec, record.file()).map_err(|error| Fault::Script {
-                file: record.file().into(),
-                error,
-            })?;
+            let url = map
+                .resolve(&spec, record.file())
+                .map_err(|error| Fault::Script {
+                    file: record.file().into(),
+                    error,
+                })?;
             match map.fetch(url, request.1, cx) {
                 Ok(child) => {
                     let target = self.visit(child, map, cx)?;
@@ -432,13 +434,14 @@ mod tests {
     #[test]
     fn automatic_semicolon_at_end_of_export_list() {
         let mut cx = Context::default();
+        let map = Map::default();
         for text in [
             "const n=1; export {n}",
             "export {} // end",
             "export {} /* end */",
         ] {
             assert!(
-                Record::parse(text, "https://example.test/a", &mut cx).is_ok(),
+                Record::parse(text, "https://example.test/a", &map, &mut cx).is_ok(),
                 "{text}"
             );
         }
@@ -450,7 +453,7 @@ mod tests {
             "export {}\nwhile(false)",
         ] {
             assert!(
-                Record::parse(text, "https://example.test/b", &mut cx).is_err(),
+                Record::parse(text, "https://example.test/b", &map, &mut cx).is_err(),
                 "{text}"
             );
         }
@@ -482,7 +485,7 @@ mod tests {
                 };
                 map.entries.borrow_mut().insert(
                     (url(id), Kind::JavaScript),
-                    Record::parse(&src, url(id).as_str(), &mut cx),
+                    Record::parse(&src, url(id).as_str(), &map, &mut cx),
                 );
             }
             for (root, expected) in v[8..].iter().copied().enumerate() {

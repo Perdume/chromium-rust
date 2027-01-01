@@ -2,3 +2,7 @@
 script/tests/upstream/** -text
 script/tests/upstream/dom-events/AddEventListenerOptions-passive.any.js whitespace=-blank-at-eof
 script/tests/upstream/dom-nodes/MutationObserver-childList.html whitespace=-blank-at-eof
+script/tests/upstream/import-maps/multiple-import-maps/scope-ordering.html whitespace=-blank-at-eof
+script/tests/upstream/import-maps/multiple-import-maps/scope-ordering-reverse.html whitespace=-blank-at-eof
+examples/modules/colors.json text eol=lf
+examples/modules/contrast.js text eol=lf

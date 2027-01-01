@@ -10,6 +10,8 @@ use std::{
 use url::Url;
 use web_atoms::LocalName;
 
+#[path = "base.rs"]
+mod base;
 #[path = "classic.rs"]
 mod classic;
 use super::tree;
@@ -68,17 +70,18 @@ fn resolve(origin: &Url, base: &Url, src: &str) -> Option<Url> {
 enum Script {
     Phase(&'static str),
     Ready(NodeId, String),
-    Module(Value),
+    Entry(Value),
     Pending(NodeId, Receiver<Option<String>>),
 }
 impl Script {
     fn ready(&mut self) -> bool {
         if let Self::Pending(id, rx) = self {
-            match rx.try_recv() {
-                Ok(code) => *self = Self::Ready(*id, code.unwrap_or_default()),
-                Err(TryRecvError::Disconnected) => *self = Self::Ready(*id, String::new()),
+            let code = match rx.try_recv() {
+                Ok(code) => code,
+                Err(TryRecvError::Disconnected) => None,
                 Err(TryRecvError::Empty) => return false,
-            }
+            };
+            *self = Self::Entry(json!({"at":id.as_u64(),"code":code,"external":true}));
         }
         true
     }
@@ -113,10 +116,20 @@ impl Queue {
     // Check every worker request against the original page, never an
     // origin supplied by JS, a <base> element or a previous response.
     pub fn fetch_module(&mut self, request: &Value) -> Option<Receiver<Option<String>>> {
+        let integrity = request["integrity"].as_str().unwrap_or_default().to_owned();
         let kind = match request["kind"].as_str()? {
-            "js" => ScriptKind::Module,
-            "classic" => ScriptKind::Classic(None),
-            "json" => ScriptKind::Json,
+            "js" => ScriptKind::Module {
+                json: false,
+                integrity,
+            },
+            "classic" => ScriptKind::Classic {
+                charset: None,
+                integrity,
+            },
+            "json" => ScriptKind::Module {
+                json: true,
+                integrity,
+            },
             _ => return None,
         };
         let raw = request["url"].as_str()?;
@@ -126,7 +139,7 @@ impl Queue {
         let origin = self.origin.as_ref()?;
         let mut url = resolve(origin, origin, Url::parse(raw).ok()?.as_str())?;
         url.set_fragment(None);
-        let left = if matches!(kind, ScriptKind::Classic(_)) {
+        let left = if matches!(kind, ScriptKind::Classic { .. }) {
             &mut self.remaining
         } else {
             &mut self.modules_left
@@ -144,7 +157,7 @@ impl Queue {
                     .element_data()?
                     .attr(LocalName::from("href"))
             })
-            .and_then(|href| origin.join(href).ok())
+            .and_then(|href| base::resolve(origin, href))
             .unwrap_or_else(|| origin.clone())
     }
     pub fn script_line(&self, id: NodeId) -> Option<u64> {
@@ -201,22 +214,41 @@ impl Queue {
             return;
         };
         let attr = |name: &str| el.attr(LocalName::from(name));
+        if attr("type").is_some_and(|s| s.eq_ignore_ascii_case("importmap")) {
+            let mut entry = json!({"at":id.as_u64(),"importmap":true});
+            if attr("src").is_none() {
+                let source = node.text_content();
+                if source.is_empty() {
+                    return;
+                }
+                entry["code"] = source.into();
+                entry["base"] = self.base(doc).as_str().into();
+            }
+            self.loading = true;
+            self.ordered.push_back(Script::Entry(entry));
+            return;
+        }
         if attr("type").is_some_and(|s| s.eq_ignore_ascii_case("module")) {
             let base = self.base(doc);
             let entry = if let Some(src) = attr("src") {
-                let allowed =
-                    attr("integrity").is_none_or(str::is_empty) && !src.trim_ascii().is_empty();
+                let allowed = attr("integrity").is_none_or(crate::blink::integrity::supported)
+                    && !src.trim_ascii().is_empty();
                 let url = allowed.then(|| base.join(src).ok()).flatten();
-                json!({"at":id.as_u64(),"module":true,"external":true,"url":url.as_ref().map(Url::as_str)})
+                json!({"at":id.as_u64(),"module":true,"external":true,"integrity":attr("integrity"),"url":url.as_ref().map(Url::as_str)})
             } else {
                 let source = node.text_content();
                 if source.is_empty() {
                     return;
                 }
-                json!({"at":id.as_u64(),"module":true,"line":line,"code":source,"base":base.as_str()})
+                // Resolve static specifiers when preparing the script, before
+                // a subsequent import map can change their interpretation.
+                self.ordered.push_back(Script::Entry(json!({
+                    "prepareInline":id.as_u64(),"line":line,"code":source,"base":base.as_str()
+                })));
+                json!({"at":id.as_u64(),"module":true,"inline":id.as_u64(),"base":base.as_str()})
             };
             self.loading = true;
-            let module = Script::Module(entry);
+            let module = Script::Entry(entry);
             if attr("async").is_some() {
                 self.asynchronous.push(module)
             } else {
@@ -239,7 +271,11 @@ impl Queue {
             }
             return;
         };
-        if self.remaining == 0 || attr("integrity").is_some_and(|s| !s.is_empty()) {
+        let integrity = attr("integrity").unwrap_or_default();
+        if self.remaining == 0 || !crate::blink::integrity::supported(integrity) {
+            self.loading = true;
+            self.ordered
+                .push_back(Script::Entry(json!({"at":id.as_u64(),"external":true})));
             return;
         }
         let Some(origin) = self.origin.as_ref() else {
@@ -253,10 +289,13 @@ impl Queue {
         self.loading = true;
         let pending = Script::Pending(
             id,
-            self.resources
-                .as_ref()
-                .unwrap()
-                .script(url, ScriptKind::Classic(attr("charset").map(str::to_owned))),
+            self.resources.as_ref().unwrap().script(
+                url,
+                ScriptKind::Classic {
+                    charset: attr("charset").map(str::to_owned),
+                    integrity: integrity.to_owned(),
+                },
+            ),
         );
         if attr("async").is_some() {
             self.asynchronous.push(pending)
@@ -273,7 +312,7 @@ impl Queue {
                 Some(Script::Ready(id, code)) if !code.is_empty() => {
                     batch.push(json!({"at":id.as_u64(),"code":code}))
                 }
-                Some(Script::Module(entry)) => batch.push(entry),
+                Some(Script::Entry(entry)) => batch.push(entry),
                 Some(Script::Phase(event)) => batch.push(json!({"phase":event})),
                 _ => {}
             }
@@ -282,7 +321,7 @@ impl Queue {
             if !script.ready() {
                 return true;
             }
-            if let Script::Module(entry) = script {
+            if let Script::Entry(entry) = script {
                 batch.push(entry.take());
             }
             if let Script::Ready(id, code) = script
@@ -420,7 +459,7 @@ mod tests {
         assert_eq!(
             q.drain_ready(true),
             [
-                json!({"at":1,"code":"first"}),
+                json!({"at":1,"code":"first","external":true}),
                 json!({"at":1,"code":"second"})
             ]
         );

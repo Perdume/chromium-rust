@@ -1,8 +1,26 @@
 // Blink ScriptLoader::DidNotifySubtreeInsertionsToDocument, ChildrenChanged,
 // PrepareScript and PendingScript::ExecuteScriptBlockInternal.
 use super::*;
+use crate::modules::ScriptType;
+#[path = "../../../../src/blink/base.rs"]
+mod base;
 #[path = "../../../../src/blink/classic.rs"]
 mod classic;
+
+// Script may change <base> and insert an import map in one JS turn,
+// before the browser receives the next DOM snapshot.
+pub(super) fn base_uri(doc: &JsObject, cx: &Context) -> String {
+    let document = crate::modules::document_url(cx);
+    let Ok(url) = url::Url::parse(&document) else {
+        return document;
+    };
+    descendants(doc)
+        .filter(|node| get(node, |n| n.name == "BASE" && n.kind == 1))
+        .find_map(|node| attr(&node, "href"))
+        .and_then(|href| base::resolve(&url, &href.to_std_string_lossy()))
+        .map(String::from)
+        .unwrap_or(document)
+}
 
 pub(super) fn text(o: &JsObject) -> JsString {
     let mut units = Vec::new();
@@ -98,7 +116,22 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
             continue;
         }
         update(&o, |n| n.started = true);
-        let base = crate::modules::base(cx);
+        let base = base_uri(&doc, cx);
+        if field("type").is_some_and(|t| t.eq_ignore_ascii_case("importmap")) {
+            if field("src").is_some() {
+                crate::modules::enqueue(
+                    &doc,
+                    &o,
+                    ScriptType::ImportMapError,
+                    String::new(),
+                    None,
+                    cx,
+                );
+            } else {
+                crate::modules::register_map(&source.to_std_string_lossy(), &base, cx);
+            }
+            continue;
+        }
         let module = field("type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
         if !module
             && (!classic
@@ -111,19 +144,23 @@ pub(super) fn inserted(p: &JsObject, incoming: &[JsObject], cx: &mut Context) {
             let url = url::Url::parse(&base)
                 .and_then(|b| b.join(&src))
                 .ok()
-                .filter(|_| {
-                    !src.trim_ascii().is_empty() && field("integrity").is_none_or(|v| v.is_empty())
-                });
+                .filter(|_| !src.trim_ascii().is_empty());
             crate::modules::enqueue(
                 &doc,
                 &o,
-                module,
+                if module {
+                    ScriptType::Module(field("integrity"))
+                } else {
+                    ScriptType::Classic(field("integrity"))
+                },
                 url.map(String::from).unwrap_or_default(),
                 None,
                 cx,
             );
         } else if module {
-            crate::modules::enqueue(&doc, &o, true, base, Some(source.to_std_string_lossy()), cx);
+            let prepared =
+                crate::modules::prepare_inline(&source.to_std_string_lossy(), &base, 0, cx);
+            crate::modules::enqueue(&doc, &o, ScriptType::Module(None), base, Some(prepared), cx);
         } else {
             execute(&doc, Some(&o), &source.to_std_string_lossy(), &base, 0, cx);
         }

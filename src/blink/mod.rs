@@ -1,6 +1,7 @@
 //! Rust ports from Chromium 156.0.8078.159. See upstream/ for revisions and notices.
 pub mod decoder;
 pub mod images;
+pub mod integrity;
 pub mod loader;
 mod meta;
 mod natural_sizing;

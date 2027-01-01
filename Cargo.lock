@@ -217,7 +217,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "blink-media"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "cssparser",
  "serde_json",
@@ -425,10 +425,11 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
+ "base64",
  "blink-media",
  "blitz-dom",
  "blitz-html",
@@ -443,6 +444,7 @@ dependencies = [
  "rustls-rustcrypto",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
  "url",
  "web_atoms",

@@ -1,6 +1,6 @@
 [package]
 name="chromium-rust-js"
-version = "0.17.0"
+version = "0.18.0"
 edition="2024"
 
 [dependencies]
@@ -13,7 +13,7 @@ boa_parser = "0.22"
 html5ever = "0.40.1"
 roxmltree = "0.21.3"
 boa_engine = { version = "0.22", default-features = false }
-serde_json="1"
+serde_json={version="1",features=["preserve_order"]}
 getrandom="0.4"
 chromium-number = { path = "number" }
 rustix={version="1",features=["process"]}

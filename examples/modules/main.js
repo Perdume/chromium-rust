@@ -1,5 +1,5 @@
-import colors from "./colors.json" with { type: "json" };
-import { contrast } from "./contrast.js";
+import colors from "palette" with { type: "json" };
+import { contrast } from "contrast";
 
 const byId = id => document.getElementById(id);
 const white = "#FFFFFF";

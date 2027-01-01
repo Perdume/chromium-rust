@@ -32,7 +32,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.17 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.18 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }
@@ -99,7 +99,7 @@ impl Client {
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff"));
         let mime = response.body().mime_type().unwrap_or("");
         let label = match &kind {
-            ScriptKind::Classic(charset) => {
+            ScriptKind::Classic { charset, .. } => {
                 if !crate::blink::loader::allowed_response(mime, nosniff) {
                     return None;
                 }
@@ -109,10 +109,10 @@ impl Client {
                     .map(str::to_owned)
                     .or_else(|| charset.clone())
             }
-            ScriptKind::Module | ScriptKind::Json => {
+            ScriptKind::Module { json, .. } => {
                 // ModuleScriptFetcher checks the actual Content-Type even
                 // without nosniff. A module is always decoded as UTF-8.
-                if !crate::blink::loader::module_mime(mime, matches!(kind, ScriptKind::Json)) {
+                if !crate::blink::loader::module_mime(mime, *json) {
                     return None;
                 }
                 None
@@ -124,7 +124,15 @@ impl Client {
             .limit(1_000_000)
             .read_to_vec()
             .ok()?;
-        if !matches!(kind, ScriptKind::Classic(_)) {
+        let integrity = match &kind {
+            ScriptKind::Module { integrity, .. } | ScriptKind::Classic { integrity, .. } => {
+                integrity
+            }
+        };
+        if !crate::blink::integrity::verify(integrity, &bytes) {
+            return None;
+        }
+        if matches!(kind, ScriptKind::Module { .. }) {
             return Some(
                 String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                     .into_owned(),
@@ -193,9 +201,14 @@ impl Tracker {
     }
 }
 pub enum ScriptKind {
-    Classic(Option<String>),
-    Module,
-    Json,
+    Classic {
+        charset: Option<String>,
+        integrity: String,
+    },
+    Module {
+        json: bool,
+        integrity: String,
+    },
 }
 enum Job {
     Render(Request, Box<dyn NetHandler>, Arc<Tracker>),

@@ -17,6 +17,7 @@ use std::{
 };
 use url::Url;
 mod graph;
+mod import_map;
 use graph::Record;
 type Cached = JsResult<Rc<Record>>;
 
@@ -56,6 +57,7 @@ fn resolve(spec: &str, base: &str) -> JsResult<Url> {
 pub struct Map {
     base: RefCell<String>,
     document: RefCell<Option<Url>>,
+    imports: RefCell<import_map::ImportMaps>,
     dynamic: RefCell<VecDeque<Pending>>,
     entries: RefCell<HashMap<(Url, Kind), Cached>>,
 }
@@ -70,6 +72,15 @@ pub fn init(data: &Value, cx: &Context) {
     }
 }
 
+pub fn document_url(cx: &Context) -> String {
+    cx.downcast_module_loader::<Map>()
+        .unwrap()
+        .document
+        .borrow()
+        .as_ref()
+        .map_or_else(|| "about:blank".into(), Url::to_string)
+}
+
 pub fn base(cx: &Context) -> String {
     cx.downcast_module_loader::<Map>()
         .unwrap()
@@ -78,8 +89,8 @@ pub fn base(cx: &Context) -> String {
         .clone()
 }
 
-fn request(url: &Url, kind: &str) -> JsResult<String> {
-    let message = json!({"fetchModule":{"url":url.as_str(),"kind":kind}});
+fn request(url: &Url, kind: &str, integrity: Option<&str>) -> JsResult<String> {
+    let message = json!({"fetchModule":{"url":url.as_str(),"kind":kind,"integrity":integrity}});
     let mut output = io::stdout().lock();
     writeln!(output, "{message}")
         .and_then(|_| output.flush())
@@ -95,6 +106,10 @@ fn request(url: &Url, kind: &str) -> JsResult<String> {
 }
 
 impl Map {
+    fn resolve(&self, spec: &str, base: &str) -> JsResult<Url> {
+        self.imports.borrow_mut().resolve(spec, base)
+    }
+
     fn check(&self, url: &Url) -> JsResult<()> {
         if url.as_str().len() > 8192
             || !matches!(url.scheme(), "http" | "https")
@@ -112,6 +127,16 @@ impl Map {
     }
 
     fn fetch(&self, url: Url, kind: Kind, cx: &mut Context) -> Result<Rc<Record>, Fault> {
+        self.fetch_with_integrity(url, kind, None, cx)
+    }
+
+    fn fetch_with_integrity(
+        &self,
+        url: Url,
+        kind: Kind,
+        integrity: Option<&str>,
+        cx: &mut Context,
+    ) -> Result<Rc<Record>, Fault> {
         self.check(&url).map_err(|_| Fault::Fetch)?;
         let key = (url, kind);
         let at_url = |error| Fault::Script {
@@ -126,10 +151,17 @@ impl Map {
         }
         // Network failures are retryable. Syntax errors belong to the
         // module record and are cached with its URL and expected type.
-        let text = request(&key.0, if kind == Kind::Json { "json" } else { "js" })
-            .map_err(|_| Fault::Fetch)?;
+        let rules = self.imports.borrow();
+        let integrity = integrity.or_else(|| rules.integrity(&key.0));
+        let text = request(
+            &key.0,
+            if kind == Kind::Json { "json" } else { "js" },
+            integrity,
+        )
+        .map_err(|_| Fault::Fetch)?;
+        drop(rules);
         let parsed = match kind {
-            Kind::JavaScript => Record::parse(&text, key.0.as_str(), cx),
+            Kind::JavaScript => Record::parse(&text, key.0.as_str(), self, cx),
             Kind::Json => Module::parse_json(JsString::from(text), cx).map(Record::json),
         }
         .map_err(|err| match err.into_opaque(cx) {
@@ -144,20 +176,50 @@ impl Map {
     }
 }
 
+pub fn register_map(source: &str, base: &str, cx: &mut Context) {
+    if source.is_empty() {
+        return;
+    }
+    let map = cx.downcast_module_loader::<Map>().unwrap();
+    match import_map::Rules::parse(source, base) {
+        Ok(rules) => map.imports.borrow_mut().merge(rules),
+        Err(error) => crate::events::report_at(error, base, 0, cx),
+    }
+}
+
+pub struct Inline {
+    record: Cached,
+    line: u32,
+}
+
+pub fn prepare_inline(source: &str, url: &str, line: u32, cx: &mut Context) -> Inline {
+    let map = cx.downcast_module_loader::<Map>().unwrap();
+    Inline {
+        record: Record::parse(source, url, &map, cx),
+        line: crate::events::source_line(source, line),
+    }
+}
+
+pub enum ScriptType {
+    Classic(Option<String>),
+    Module(Option<String>),
+    ImportMapError,
+}
+
 struct Pending {
     node: JsObject,
     doc: JsObject,
-    module: bool,
+    kind: ScriptType,
     url: String,
-    inline: Option<String>,
+    inline: Option<Inline>,
 }
 
 pub fn enqueue(
     doc: &JsObject,
     node: &JsObject,
-    module: bool,
+    kind: ScriptType,
     url: String,
-    inline: Option<String>,
+    inline: Option<Inline>,
     cx: &Context,
 ) {
     cx.downcast_module_loader::<Map>()
@@ -167,7 +229,7 @@ pub fn enqueue(
         .push_back(Pending {
             node: node.clone(),
             doc: doc.clone(),
-            module,
+            kind,
             url,
             inline,
         });
@@ -183,14 +245,22 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
             return Ok(());
         };
         let target = &script.node;
-        if script.module {
-            start(script.inline.as_deref(), &script.url, Some(target), 0, cx);
-        } else {
+        if let ScriptType::Module(integrity) = script.kind {
+            start(
+                script.inline,
+                &script.url,
+                Some(target),
+                integrity.as_deref(),
+                cx,
+            );
+        } else if matches!(script.kind, ScriptType::ImportMapError) {
+            crate::events::emit(target, target, "error", cx)?;
+        } else if let ScriptType::Classic(integrity) = script.kind {
             let code = Url::parse(&script.url)
                 .map_err(|_| failure())
                 .and_then(|url| {
                     map.check(&url)?;
-                    request(&url, "classic")
+                    request(&url, "classic", integrity.as_deref())
                 });
             let event = if let Ok(text) = code {
                 crate::events::dom::execute(&script.doc, Some(target), &text, &script.url, 1, cx);
@@ -218,7 +288,7 @@ impl ModuleLoader for Map {
         };
         let base = self.base.borrow();
         let from = referrer.path().and_then(Path::to_str).unwrap_or(&base);
-        let url = resolve(&request.specifier().to_std_string_lossy(), from)?;
+        let url = self.resolve(&request.specifier().to_std_string_lossy(), from)?;
         drop(base);
         let cx = &mut context.borrow_mut();
         self.fetch(url, kind, cx)
@@ -244,7 +314,10 @@ impl ModuleLoader for Map {
                         .get_or_undefined(0)
                         .to_string(cx)?
                         .to_std_string_lossy();
-                    let result = resolve(&spec, &base.to_std_string_lossy())?;
+                    let result = cx
+                        .downcast_module_loader::<Map>()
+                        .unwrap()
+                        .resolve(&spec, &base.to_std_string_lossy())?;
                     Ok(JsString::from(result.as_str()).into())
                 },
                 url.clone(),
@@ -261,23 +334,24 @@ impl ModuleLoader for Map {
 // A module never becomes document.currentScript. Inline scripts get a
 // fresh module record, while <script src> shares the document module map.
 pub fn start(
-    source: Option<&str>,
+    inline: Option<Inline>,
     url: &str,
     element: Option<&JsObject>,
-    line: u32,
+    integrity: Option<&str>,
     cx: &mut Context,
 ) {
     let map = cx.downcast_module_loader::<Map>().unwrap();
-    let external = source.is_none();
+    let external = inline.is_none();
+    let line = inline.as_ref().map_or(0, |item| item.line);
     let at_root = |error| Fault::Script {
         file: url.into(),
         error,
     };
-    let record = match source {
-        Some(text) => Record::parse(text, url, cx).map_err(at_root),
+    let record = match inline {
+        Some(item) => item.record.map_err(at_root),
         None => Url::parse(url)
             .map_err(|_| Fault::Fetch)
-            .and_then(|u| map.fetch(u, Kind::JavaScript, cx)),
+            .and_then(|u| map.fetch_with_integrity(u, Kind::JavaScript, integrity, cx)),
     };
     let result = record
         .and_then(|m| m.prepare(&map, cx))
@@ -288,9 +362,7 @@ pub fn start(
         Err(Fault::Script { file, error }) => {
             // Parse, link and execution failures are reported to the
             // global object. The external script itself still loaded.
-            let line = source
-                .filter(|_| file == url)
-                .map_or(0, |s| crate::events::source_line(s, line));
+            let line = if file == url { line } else { 0 };
             crate::events::report_at(error, &file, line, cx);
             "load"
         }

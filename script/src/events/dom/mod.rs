@@ -300,6 +300,12 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
     let k = kind(o);
     let data = matches!(k, 3 | 4 | 7 | 8);
     Ok(match key {
+        "baseURI" => JsString::from(owner(o).map_or_else(
+            || crate::modules::document_url(cx),
+            |doc| scripts::base_uri(&doc, cx),
+        ))
+        .into(),
+        "documentURI" | "URL" => JsString::from(crate::modules::document_url(cx)).into(),
         "nodeName" | "tagName" | "target" => get(o, |n| n.name.clone()).into(),
         "localName" => JsString::from(get(o, |n| {
             n.name.to_std_string_lossy().to_ascii_lowercase()
@@ -321,7 +327,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "text" => scripts::text(o).into(),
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
-        "src" | "language" | "charset" => attr(o, key).unwrap_or_default().into(),
+        "src" | "language" | "charset" | "integrity" => attr(o, key).unwrap_or_default().into(),
         "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
         "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),
         "body" | "head" => nullable(
@@ -478,7 +484,9 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         v.to_string(cx)?
     };
     match key {
-        "type" | "src" | "charset" | "language" => change_attr(o, key.into(), Some(text), cx)?,
+        "type" | "src" | "charset" | "language" | "integrity" => {
+            change_attr(o, key.into(), Some(text), cx)?
+        }
         "id" | "className" | "classList" => change_attr(
             o,
             if key == "id" { "id" } else { "class" }.into(),
@@ -727,6 +735,7 @@ fn bind(
                 | "type"
                 | "text"
                 | "src"
+                | "integrity"
                 | "noModule"
                 | "defer"
                 | "language"
@@ -785,7 +794,7 @@ fn prototype(
         b.static_method(
             NativeFunction::from_fn_ptr(|_, args, cx| {
                 let typ = required(args, 0)?.to_string(cx)?;
-                Ok((typ == "classic" || typ == "module").into())
+                Ok((typ == "classic" || typ == "module" || typ == "importmap").into())
             }),
             js_string!("supports"),
             1,
@@ -826,7 +835,15 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &script,
         &[],
-        &["text", "src", "noModule", "defer", "language", "charset"],
+        &[
+            "text",
+            "src",
+            "integrity",
+            "noModule",
+            "defer",
+            "language",
+            "charset",
+        ],
         cx,
     )?;
     let doc = prototype("Document", 9, &node, cx)?;
@@ -862,6 +879,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             ("hasChildNodes", 0),
         ],
         &[
+            "baseURI",
             "nodeName",
             "nodeType",
             "nodeValue",
@@ -960,6 +978,8 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             "body",
             "head",
             "documentElement",
+            "documentURI",
+            "URL",
             "doctype",
             "currentScript",
             "scripts",

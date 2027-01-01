@@ -151,6 +151,8 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
             "{name}: {result}"
         );
     }
-    fs::remove_file(file).unwrap();
+    if cases.iter().any(|(name, _)| !name.ends_with(".js")) {
+        fs::remove_file(file).unwrap();
+    }
     assert_eq!(cases.iter().map(|(_, n)| n).sum::<usize>(), expected);
 }

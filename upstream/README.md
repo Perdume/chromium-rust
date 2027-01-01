@@ -31,6 +31,10 @@
 | Blink html_script_element.cc, script_loader.cc, pending_script.cc, document.cc | script/src/events/dom/scripts.rs, bridge.rs, src/script.rs | PrepareScript의 빈 내용과 실행 이력 확인, 연결된 인라인 일반 스크립트 실행, currentScript 복원, 파서 삽입 기록 |
 | Blink module_pending_script.cc, module_script.cc, script_runner.cc, script_loader.cc | src/blink/loader.rs, script/src/main.rs, script/src/events/dom/scripts.rs, script/src/timers/mod.rs | GetScriptSchedulingTypePerSpec의 모듈 처리, 파서 스크립트의 지연 실행, 동적 삽입을 실행 대기열에서 처리 |
 | Blink parsed_specifier.cc, modulator_impl_base.cc, module_import_meta.cc, dynamic_module_resolver.cc | script/src/modules.rs | URL과 상대 경로 해석, 매핑되지 않은 이름 거부, 정적·동적 import 및 import.meta의 URL과 resolve |
+| Blink script/import_map.cc, pending_import_map.cc, document_modulator_impl.cc | script/src/modules/import_map.rs, script/src/modules.rs, script/src/modules/graph.rs | JSON 구조 검사, URL 정규화, 범위별 최장 일치, 경로 이탈 차단, 여러 맵 병합과 이미 해석한 이름 보호 |
+| Blink script_loader.cc, document.cc의 ProcessBaseElement | src/blink/loader.rs, src/blink/base.rs, script/src/events/dom/scripts.rs | 인라인 모듈 준비와 평가 분리, 삽입 시점에 맵 등록, 문서에서 첫 번째 base[href]의 주소 사용 |
+| Blink core/url/url.cc, url.idl, url_utils.cc, url_utils_read_only.cc | script/src/web_url.rs | URL 생성, parse, canParse, 문자열 변환, origin 및 주소 구성 요소. 실제 파싱과 변경은 rust-url 사용 |
+| Blink platform/loader/subresource_integrity.cc | src/blink/integrity.rs, src/network.rs | 해시 알고리즘 선택, 표준 및 URL용 Base64 처리, 내용 디코딩 전 가장 강한 알고리즘의 해시 중 하나와 일치하는지 확인 |
 | Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 최종 연결과 평가는 Boa의 Module로 실행 |
 | Blink module_tree_linker.cc의 FindFirstParseError | script/src/modules/graph.rs | 진입점별 깊이 우선 탐색, 구문 오류 객체 공유, 파일 요청 실패 우선 처리 |
 | V8 src/objects/source-text-module.cc의 FinishInstantiate, ResolveExport, ResolveExportUsingStarExports 및 src/common/message-template.h | script/src/modules/graph.rs | 의존 모듈부터 이름 확인, 별칭 추적, 순환 참조와 이름 누락 및 충돌 진단. V8의 셀은 모듈과 지역 이름 쌍으로 표현 |
@@ -94,6 +98,9 @@ done
 for file in script/tests/upstream/dom-events/*; do
     cmp "$file" "$wpt/dom/events/${file##*/}"
 done
+find script/tests/upstream/import-maps script/tests/upstream/url -type f | while read -r file; do
+    cmp "$file" "$wpt/${file#script/tests/upstream/}" || exit 1
+done
 scripts="$wpt/html/semantics/scripting-1/the-script-element"
 for file in script/tests/upstream/script-element/*.html; do
     cmp "$file" "$scripts/${file##*/}"
@@ -129,6 +136,9 @@ done
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
 - `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
+- `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
+- `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- 별도로 WPT url-statics-parse, url-statics-canparse, url-tojson, url-setters-stripping 원본 네 파일에서 277개 항목을 JS 실행 프로세스의 Window 환경에서 검사합니다. 추가 HTTP 테스트는 base 요소의 교체, JSON 모듈 매핑, 동적 스크립트의 해시와 이벤트, HTML의 명시적 integrity 속성이 맵보다 우선하는 경우를 확인합니다.
 - `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 41개 문서, 85개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
 - 0.16에서 실패한 `choice-of-error-1.html`과 `instantiation-error-3.html`부터 `instantiation-error-5.html`까지 4개 문서를 기본 검사로 옮겼습니다. 추가 회귀 검사는 경로가 다른 별칭으로 같은 변수를 공유하는 경우, 세미콜론 없이 끝나는 export 목록, 오류 파일과 메시지, 파일 요청 실패와 구문 오류가 함께 발생하는 경우, 동적 import 예외를 다시 던지는 경우를 다룹니다.
 - `compare-modules.sh`는 고정된 Blink에서 FindFirstParseError 함수를 추출합니다. 모듈 6개로 구성한 그래프 512개에 진입점 4개씩을 적용해 구문 오류가 없거나 두 오류 중 어느 것을 먼저 선택하는지 총 2,048건을 비교합니다. C++ 쪽에서는 URL을 정수로 나타내고 파일 요청은 모두 성공한 것으로 두며 오류 두 개를 미리 지정합니다. Rust 쪽은 import 문과 구문 오류가 있는 코드를 실제로 파싱합니다. 이 비교에는 V8의 모듈 연결 및 실행이 포함되지 않습니다.
@@ -170,7 +180,11 @@ MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽�
 
 Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기 이름을 얻기 위해 임시 스코프에서 한 번 더 파싱합니다. Rust에서 그래프를 검사한 뒤 Boa가 최종 연결과 실행을 담당합니다. 동일 모듈 안에서 오류가 여러 개일 때의 진단 순서, 모든 구문 오류 메시지 및 스택 추적의 일치는 검증하지 않았습니다.
 
-모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON은 같은 출처에서만 가져오며 리디렉션과 비어 있지 않은 integrity 속성이 있는 요청은 건너뜁니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, CORS 및 CSP, import map, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic과 module에만 참을 반환합니다.
+모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON은 같은 출처에서만 가져오며 리디렉션을 거부합니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, CORS 및 CSP, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic, module, importmap에 참을 반환합니다.
+
+import-maps에서 추가로 살펴본 `multiple-import-maps/already-resolved-dropped.html`은 기존 주소로 요청하지만 동적 가져오기가 너무 일찍 실행돼 기록 순서가 다릅니다. `resolution-consistency-in-module-tree*.html`에서 지연 응답 중 타이머로 맵을 등록하는 흐름은 구현하지 못했습니다. worker, iframe, 이미지 로드 이벤트, modulepreload에 의존하는 문서와 전체 dynamic-integrity 및 nonimport-integrity 문서는 통과 수에서 제외했습니다.
+
+import map의 integrity 항목은 요청할 모듈의 최종 URL에 적용합니다. 명시적인 스크립트 속성이 있는 경우 빈 문자열도 해당 속성을 우선합니다. 문서 모듈 캐시에서 재사용하는 레코드의 응답 바이트를 다시 검증하지 않습니다. 현재는 Ed25519 서명이나 지원하는 해시가 없는 비어 있지 않은 메타데이터를 거부합니다. 알 수 없는 무결성 메타데이터를 무시하는 Chromium과 동작이 다를 수 있습니다. URLSearchParams와 객체 URL, 모든 URL 파싱 경계 사례 및 문서 간 base URL 상속은 지원하거나 검증하지 않았습니다.
 
 오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 모듈 그래프 검사에서 발견한 구문 오류와 이름 연결 오류는 해당 소스 파일을 보고합니다. 여러 줄에 코드가 걸치거나 의존 모듈 실행 중에 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
 
