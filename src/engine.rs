@@ -347,6 +347,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn observer_demo_updates_range_pixels_and_record_list_on_click() {
+        let mut page = Page::parse(
+            include_str!("../examples/mutations.html"),
+            "https://example.test/",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(840, 590, 1., Default::default()),
+        );
+        let render = |p: &mut Page, color: [u8; 3]| {
+            let frame = p.render(840, 590, 1.);
+            frame
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, pixel)| pixel[..3] == color)
+                .map(|(i, _)| i % 840)
+                .min()
+                .expect("missing highlight")
+        };
+        let yellow = [255, 222, 131];
+        let mint = [158, 228, 203];
+        let initial = render(&mut page, yellow);
+        assert!(page.text().contains("누적 6건"));
+        page.click(225., 291.);
+        assert_eq!(render(&mut page, mint), initial);
+        assert!(page.text().contains("강조색을 민트색으로 변경"));
+        page.click(115., 291.);
+        assert!(render(&mut page, mint) < initial);
+        assert!(page.text().contains("‘창가에’에 강조 표시"));
+        page.click(713., 291.);
+        assert_eq!(render(&mut page, yellow), initial);
+        assert!(page.text().contains("누적 6건"));
+    }
+
+    #[test]
     fn dynamic_subtree_keeps_handlers_and_moves_pixels_between_parents() {
         let html = r#"<!doctype html><style>
           body{margin:0}section{height:60px}button{display:block;width:120px;height:50px;border:0}

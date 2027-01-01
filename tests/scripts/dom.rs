@@ -25,15 +25,44 @@ fn upstream_dom_nodes() {
         ("ParentNode-prepend.html", 22),
         ("ParentNode-properties.html", 12),
         ("ParentNode-querySelector-argument-stringification.html", 3),
+        ("DocumentFragment-getElementById.html", 5),
+        ("MutationObserver-attributes.html", 42),
+        ("MutationObserver-callback-arguments.html", 1),
+        ("MutationObserver-callback-tricky.html", 2),
+        ("MutationObserver-characterData.html", 23),
+        ("MutationObserver-childList.html", 40),
+        ("MutationObserver-disconnect.html", 2),
+        ("MutationObserver-inner-outer.html", 3),
+        ("MutationObserver-overlapping-registrations.html", 3),
+        ("MutationObserver-sanity.html", 16),
+        ("MutationObserver-takeRecords.html", 3),
+        ("MutationObserver-textContent.html", 4),
+        ("ParentNode-querySelector-attribute-change.html", 7),
+        ("ParentNode-querySelector-class-change.html", 6),
+        ("ParentNode-querySelector-dupe-id.html", 2),
+        ("ParentNode-querySelectorAll-removed-elements.html", 1),
+        ("ParentNode-replaceChildren.html", 31),
     ];
     run_wpt(
         "dom-nodes",
         cases,
         &[
+            "mutationobservers.js",
             "ChildNode-remove.js",
             "pre-insertion-validation-hierarchy.js",
             "pre-insertion-validation-notfound.js",
         ],
-        369,
+        560,
+    );
+}
+
+#[test]
+#[ignore = "Requires parser-blocking inline script execution and parser insertion records"]
+fn parser_insertion_mutations() {
+    super::events::run_cases(
+        "dom-nodes",
+        &[("MutationObserver-document.html", 4)],
+        &["mutationobservers.js"],
+        4,
     );
 }

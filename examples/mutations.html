@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>문장 편집실</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#1f293d;background:#f3f5fa;font:16px sans-serif}
+main{max-width:900px;padding:5vw 6vw;margin:auto}
+header,nav,footer,li{display:flex;align-items:center;gap:12px}
+header,footer{justify-content:space-between}
+small,code{font:bold 13px monospace;letter-spacing:1px}
+small{color:#3f52a1}
+code{color:#5c6783}
+h1{margin:18px 0 4px;font-size:32px;letter-spacing:-1px}
+p{color:#596583;margin:0;line-height:1.6}
+article{margin:25px 0 24px;padding:27px 30px;background:white;border:1px solid #d8deeb;border-radius:16px}
+blockquote{margin:0 0 25px;font-size:26px;line-height:1.6;font-weight:700;letter-spacing:-0.8px}
+mark{color:#1f293d;background:#ffde83;padding:3px 0}
+mark.mint{background:#9ee4cb}
+button{color:#344562;background:#eff2fa;border:0;border-radius:7px;font:bold 14px sans-serif;padding:11px 18px}
+#next{color:white;background:#334aaf}
+#reset{margin-left:auto}
+nav{flex-wrap:wrap}
+footer{padding:0 2px 12px;border-bottom:2px solid #293967}
+h2{font-size:17px;margin:0}
+#count{color:#354ea2;font-size:14px}
+ol{margin:0;padding:0}
+li{border-bottom:1px solid #d9dfec;line-height:1.5;padding:12px 0;font-size:15px}
+li code{color:#44599a;width:142px;letter-spacing:0;font-weight:400}
+b{font:12px monospace;color:#53689c;background:#e4e9f6;border-radius:5px;padding:4px 7px}
+</style>
+<main>
+<header><small>DOM  /  MUTATION OBSERVER</small><code>CHROMIUM RUST  0.14</code></header>
+<h1>문장 편집실</h1>
+<p>강조할 단어나 색을 바꾸면 아래에 최근 변경 세 건이 표시됩니다.</p>
+<article>
+<blockquote id="line"></blockquote>
+<nav><button id="next">다음 단어</button><button id="color">강조색 변경</button><button id="reset">처음으로</button></nav>
+</article>
+<footer><h2>변경 기록</h2><strong id="count"></strong></footer>
+<ol id="history"></ol>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const line = byId('line'), historyList = byId('history');
+let sequence = 0, index = 0, mint = false;
+const message = '창가에 앉아 따뜻한 차 한 잔을 마셨다.';
+const words = ['따뜻한','창가에','차 한 잔','마셨다'];
+const watcher = new MutationObserver(records => {
+    for(const change of records){
+        const li=document.createElement('li');
+        const number=document.createElement('b');
+        number.textContent=String(++sequence).padStart(2,'0');
+        const type=document.createElement('code');
+        type.textContent=change.type;
+        let note;
+        if(change.type==='attributes') note='강조색을 '+(mint?'민트색':'노란색')+'으로 변경';
+        else if(change.type==='characterData') note='문장을 두 텍스트 노드로 분리';
+        else if(change.addedNodes[0]?.tagName==='MARK') note='‘'+change.addedNodes[0].textContent+'’에 강조 표시';
+        else if(change.removedNodes.length) note='텍스트 노드 '+change.removedNodes.length+'개 제거';
+        else note='텍스트 노드 '+change.addedNodes.length+'개 추가';
+        li.append(number,type,note);
+        historyList.prepend(li);
+        if(historyList.childElementCount>3)historyList.lastChild.remove();
+    }
+    byId('count').textContent='누적 '+sequence+'건';
+});
+watcher.observe(line,{childList:true,subtree:true,characterData:true,attributeFilter:['class']});
+function highlight(){
+    line.textContent=message;
+    const start=message.indexOf(words[index]);
+    const selected=document.createRange();
+    selected.setStart(line.firstChild,start);
+    selected.setEnd(line.firstChild,start+words[index].length);
+    const mark=document.createElement('mark');
+    if(mint)mark.classList.add('mint');
+    selected.surroundContents(mark);
+}
+byId('next').onclick=()=>{index=(index+1)%words.length;highlight()};
+byId('color').onclick=()=>{mint=line.querySelector('mark').classList.toggle('mint')};
+byId('reset').onclick=()=>{sequence=0;index=0;mint=false;historyList.replaceChildren();highlight()};
+highlight();
+</script>
+</html>

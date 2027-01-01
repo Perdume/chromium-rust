@@ -1,11 +1,17 @@
 // Blink core/dom/{node,container_node,document_fragment,character_data}.cc.
 // See upstream/NOTICES. JS wrappers and dispatch share a single parent edge.
+mod attributes;
 mod bridge;
+use std::collections::BTreeMap;
 mod edit;
 mod lists;
+mod mutations;
+mod parser;
+mod range;
 use super::*;
 use boa_engine::object::ConstructorBuilder;
 pub use bridge::{connect, elements, snapshot};
+use mutations::Change;
 
 #[derive(Trace, Finalize)]
 pub(in crate::events) struct Node {
@@ -15,6 +21,11 @@ pub(in crate::events) struct Node {
     attrs: Vec<(String, JsString)>,
     children: Vec<JsObject>,
     lists: [Option<JsObject>; 2],
+    classes: Option<JsObject>,
+    attr_nodes: BTreeMap<String, JsObject>,
+    namespaced: BTreeMap<(String, String), JsString>,
+    content: Option<JsObject>,
+    registrations: Vec<boa_gc::Gc<mutations::Registration>>,
     owner: Option<JsObject>,
 }
 
@@ -125,6 +136,11 @@ fn target(
             attrs: vec![],
             children: vec![],
             lists: [None, None],
+            registrations: vec![],
+            content: None,
+            classes: None,
+            attr_nodes: BTreeMap::new(),
+            namespaced: BTreeMap::new(),
             owner,
         }),
         parent,
@@ -188,17 +204,29 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
         )
     });
     let new = make(kind(o), &name, text, owner(o), cx);
-    update(&new, |n| n.attrs = attrs);
+    let ns = get(o, |n| n.namespaced.clone());
+    update(&new, |n| {
+        n.attrs = attrs;
+        n.namespaced = ns
+    });
     new
 }
+#[allow(clippy::mutable_key_type)] // GC object identity remains stable.
 fn copy_node(o: &JsObject, deep: bool, cx: &mut Context) -> JsResult<JsValue> {
     if kind(o) == 9 {
         return Err(event::exception("NotSupportedError", 9, cx)?);
     }
     let result = shallow(o, cx);
     if deep {
+        let mut templates = std::collections::HashSet::new();
         let mut stack = vec![(o.clone(), result.clone())];
         while let Some((from, to)) = stack.pop() {
+            if let Some(content) = get(&from, |n| n.content.clone()) {
+                if !templates.insert(content.clone()) {
+                    return Err(event::exception("HierarchyRequestError", 3, cx)?);
+                }
+                stack.push((content, parser::contents(&to, cx)));
+            }
             for child in children(&from) {
                 let new = shallow(&child, cx);
                 edit::link(&to, &new);
@@ -266,6 +294,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             n.name.to_std_string_lossy().to_ascii_lowercase()
         }))
         .into(),
+        "length" => get(o, |n| n.text.len()).into(),
         "nodeType" => i32::from(k).into(),
         "isConnected" => (kind(&root(o)) == 9).into(),
         "ownerDocument" => nullable(get(o, |n| n.owner.clone())),
@@ -285,7 +314,9 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "childElementCount" => get(o, |n| n.children.iter().filter(|v| elem(v)).count()).into(),
         "childNodes" => lists::live(o, false, cx)?,
         "children" => lists::live(o, true, cx)?,
-        "innerHTML" => JsString::from(edit::markup(o)).into(),
+        "content" if get(o, |n| n.name == "TEMPLATE") => parser::contents(o, cx).into(),
+        "innerHTML" => JsString::from(edit::markup(&parser::contents(o, cx), false)).into(),
+        "outerHTML" => JsString::from(edit::markup(o, true)).into(),
         "data" | "nodeValue" | "textContent" | "innerText" if data => {
             get(o, |n| n.text.clone()).into()
         }
@@ -298,25 +329,126 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             }
             JsString::from(units.as_slice()).into()
         }
+        "classList" => attributes::classes(o, cx)?,
+        "attributes" => attributes::map(o, cx)?,
+        "type" => attr(o, "type").unwrap_or_default().into(),
         "id" | "className" => attr(o, if key == "id" { "id" } else { "class" })
             .unwrap_or_default()
             .into(),
         _ => JsValue::undefined(),
     })
 }
+fn change_attr(
+    o: &JsObject,
+    key: String,
+    value: Option<JsString>,
+    cx: &mut Context,
+) -> JsResult<()> {
+    let old = attr(o, &key);
+    if old.is_some() || value.is_some() {
+        Change {
+            attribute: Some(&key),
+            old,
+            ..Change::default()
+        }
+        .enqueue(o, cx)?;
+        if value.is_none() {
+            attributes::detach(o, &key);
+        }
+        set_attr(o, key, value);
+    }
+    Ok(())
+}
+fn change_text(o: &JsObject, text: JsString, cx: &mut Context) -> JsResult<()> {
+    range::text_edit(o, 0, get(o, |n| n.text.len()), text.len(), cx);
+    assign_text(o, text, cx)
+}
+fn replace_text(
+    o: &JsObject,
+    start: usize,
+    end: usize,
+    text: JsString,
+    cx: &mut Context,
+) -> JsResult<()> {
+    let mut data = get(o, |n| n.text.iter().collect::<Vec<_>>());
+    if start > end || end > data.len() {
+        return Err(event::exception("IndexSizeError", 1, cx)?);
+    }
+    range::text_edit(o, start, end - start, text.len(), cx);
+    data.splice(start..end, text.iter());
+    assign_text(o, JsString::from(data.as_slice()), cx)
+}
+fn assign_text(o: &JsObject, text: JsString, cx: &mut Context) -> JsResult<()> {
+    let old = Some(get(o, |n| n.text.clone()));
+    Change {
+        old,
+        ..Change::default()
+    }
+    .enqueue(o, cx)?;
+    update(o, |n| n.text = text);
+    Ok(())
+}
+fn character_data(
+    name: &str,
+    o: &JsObject,
+    args: &[JsValue],
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    if !matches!(kind(o), 3 | 4 | 7 | 8) {
+        return Err(invalid("Expected CharacterData"));
+    }
+    let offset = if name == "appendData" {
+        None
+    } else {
+        Some(required(args, 0)?.to_u32(cx)? as usize)
+    };
+    let count = if matches!(name, "replaceData" | "deleteData" | "substringData") {
+        required(args, 1)?.to_u32(cx)? as usize
+    } else {
+        0
+    };
+    let text = match name {
+        "appendData" => required(args, 0)?.to_string(cx)?,
+        "insertData" => required(args, 1)?.to_string(cx)?,
+        "replaceData" => required(args, 2)?.to_string(cx)?,
+        _ => JsString::default(),
+    };
+    let data = get(o, |n| n.text.iter().collect::<Vec<_>>());
+    let start = offset.unwrap_or(data.len());
+    if start > data.len() {
+        return Err(event::exception("IndexSizeError", 1, cx)?);
+    }
+    let end = start.saturating_add(count).min(data.len());
+    if name == "substringData" {
+        return Ok(JsString::from(&data[start..end]).into());
+    }
+    replace_text(o, start, end, text, cx)?;
+    Ok(JsValue::undefined())
+}
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    if matches!(key, "innerHTML" | "outerHTML") {
+        let text = if v.is_null() {
+            JsString::default()
+        } else {
+            v.to_string(cx)?
+        };
+        parser::replace(o, key == "outerHTML", &text, cx)?;
+        return Ok(JsValue::undefined());
+    }
     let text = if v.is_null_or_undefined() && matches!(key, "nodeValue" | "textContent") {
         JsString::default()
     } else {
         v.to_string(cx)?
     };
     match key {
-        "id" | "className" => set_attr(
+        "type" => change_attr(o, "type".into(), Some(text), cx)?,
+        "id" | "className" | "classList" => change_attr(
             o,
             if key == "id" { "id" } else { "class" }.into(),
             Some(text),
-        ),
-        _ if matches!(kind(o), 3 | 4 | 7 | 8) => update(o, |n| n.text = text),
+            cx,
+        )?,
+        _ if matches!(kind(o), 3 | 4 | 7 | 8) => change_text(o, text, cx)?,
         "textContent" | "innerText" if matches!(kind(o), 1 | 11) => {
             let nodes = if text.is_empty() {
                 vec![]
@@ -332,11 +464,20 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
 fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let first = args.get_or_undefined(0);
     match name {
+        "appendData" | "deleteData" | "insertData" | "replaceData" | "substringData" => {
+            character_data(name, o, args, cx)
+        }
         "contains" => {
             Ok((!required(args, 0)?.is_null_or_undefined() && contains(o, &node(first)?)).into())
         }
         "getRootNode" => Ok(root(o).into()),
         "hasChildNodes" => Ok(get(o, |n| !n.children.is_empty()).into()),
+        "createRange" => range::create(o, cx),
+        "splitText" => Ok(range::split(o, required(args, 0)?.to_u32(cx)? as usize, cx)?.into()),
+        "normalize" => {
+            edit::normalize(o, cx)?;
+            Ok(JsValue::undefined())
+        }
         "cloneNode" => copy_node(o, first.to_boolean(), cx),
         "createElement" => {
             let tag = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
@@ -366,6 +507,9 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             let data = required(args, 1)?.to_string(cx)?;
             Ok(make(7, &key, data, owner(o), cx).into())
         }
+        "getAttributeNS" | "hasAttributeNS" | "setAttributeNS" | "removeAttributeNS" => {
+            attributes::namespaced(name, o, args, cx)
+        }
         "setAttribute" | "removeAttribute" | "getAttribute" | "hasAttribute" => {
             let key = required(args, 0)?
                 .to_string(cx)?
@@ -388,7 +532,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             } else {
                 None
             };
-            set_attr(o, key, value);
+            change_attr(o, key, value, cx)?;
             Ok(JsValue::undefined())
         }
         "querySelector" | "getElementById" | "querySelectorAll" | "getElementsByTagName" => {
@@ -404,23 +548,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
                     return !query.is_empty()
                         && attr(item, "id").is_some_and(|s| s == query.as_str());
                 }
-                query.split(',').any(|q| {
-                    let q = q.trim();
-                    if let Some(id) = q.strip_prefix('#') {
-                        return attr(item, "id").is_some_and(|s| s == id);
-                    }
-                    if let Some(class) = q.strip_prefix('.') {
-                        return attr(item, "class").is_some_and(|s| {
-                            s.to_std_string_lossy()
-                                .split_ascii_whitespace()
-                                .any(|c| c == class)
-                        });
-                    }
-                    q == "*"
-                        || get(item, |n| {
-                            n.name.to_std_string_lossy().eq_ignore_ascii_case(q)
-                        })
-                })
+                query.split(',').any(|q| matches_selector(item, q.trim()))
             });
             if matches!(name, "querySelector" | "getElementById") {
                 Ok(nullable(results.next()))
@@ -430,6 +558,89 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         }
         _ => edit::mutate(name, o, args, cx),
     }
+}
+fn matches_selector(item: &JsObject, q: &str) -> bool {
+    let mut parts = q.split_ascii_whitespace().rev();
+    let Some(last) = parts.next() else {
+        return false;
+    };
+    if !matches_compound(item, last) {
+        return false;
+    }
+    let mut current = item.clone();
+    for part in parts {
+        loop {
+            let Some(ancestor) = parent(&current) else {
+                return false;
+            };
+            current = ancestor;
+            if kind(&current) == 1 && matches_compound(&current, part) {
+                break;
+            }
+        }
+    }
+    true
+}
+fn matches_compound(item: &JsObject, q: &str) -> bool {
+    let (q, invert) = if let Some(sub) = q.strip_prefix(":not(").and_then(|s| s.strip_suffix(')')) {
+        (sub.trim(), true)
+    } else {
+        (q, false)
+    };
+    let mut rest = q;
+    if q.is_empty() {
+        return false;
+    }
+    let tag_end = q.find(['.', '#', '[']).unwrap_or(q.len());
+    let tag = &q[..tag_end];
+    if !tag.is_empty()
+        && tag != "*"
+        && !get(item, |n| {
+            n.name.to_std_string_lossy().eq_ignore_ascii_case(tag)
+        })
+    {
+        return invert;
+    }
+    rest = &rest[tag_end..];
+    while !rest.is_empty() {
+        if let Some(s) = rest.strip_prefix('[') {
+            let Some((body, end)) = s.split_once(']') else {
+                return false;
+            };
+            let (key, value) = body
+                .split_once('=')
+                .map(|(k, v)| (k.trim(), Some(v.trim().trim_matches(['\'', '"']))))
+                .unwrap_or((body.trim(), None));
+            if !attr(item, &key.to_ascii_lowercase())
+                .is_some_and(|v| value.is_none_or(|expected| v == expected))
+            {
+                return invert;
+            }
+            rest = end;
+        } else {
+            let id = rest.starts_with('#');
+            if !id && !rest.starts_with('.') {
+                return false;
+            }
+            rest = &rest[1..];
+            let end = rest.find(['.', '#', '[']).unwrap_or(rest.len());
+            let value = &rest[..end];
+            let hit = if id {
+                attr(item, "id").is_some_and(|v| v == value)
+            } else {
+                attr(item, "class").is_some_and(|v| {
+                    v.to_std_string_lossy()
+                        .split_ascii_whitespace()
+                        .any(|c| c == value)
+                })
+            };
+            if !hit {
+                return invert;
+            }
+            rest = &rest[end..];
+        }
+    }
+    !invert
 }
 
 fn bind(
@@ -470,7 +681,16 @@ fn bind(
             .configurable(true);
         if matches!(
             key,
-            "textContent" | "innerText" | "nodeValue" | "data" | "id" | "className"
+            "textContent"
+                | "innerText"
+                | "nodeValue"
+                | "data"
+                | "id"
+                | "className"
+                | "type"
+                | "classList"
+                | "innerHTML"
+                | "outerHTML"
         ) {
             let setter = FunctionObjectBuilder::new(
                 cx.realm(),
@@ -521,6 +741,7 @@ fn prototype(
         for (key, num) in [
             ("ELEMENT_NODE", 1),
             ("TEXT_NODE", 3),
+            ("CDATA_SECTION_NODE", 4),
             ("PROCESSING_INSTRUCTION_NODE", 7),
             ("COMMENT_NODE", 8),
             ("DOCUMENT_NODE", 9),
@@ -541,12 +762,31 @@ fn prototype(
     Ok(class.prototype())
 }
 pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> {
+    mutations::install(cx)?;
+    parser::install(cx)?;
+    range::install(cx)?;
+    attributes::install(cx)?;
     let node = prototype("Node", 0, &host, cx)?;
     let element = prototype("Element", 1, &node, cx)?;
     let doc = prototype("Document", 9, &node, cx)?;
     let fragment = prototype("DocumentFragment", 11, &node, cx)?;
     let text = prototype("Text", 3, &node, cx)?;
     let comment = prototype("Comment", 8, &node, cx)?;
+    bind(&text, &[("splitText", 1)], &[], cx)?;
+    for p in [&text, &comment] {
+        bind(
+            p,
+            &[
+                ("appendData", 1),
+                ("deleteData", 2),
+                ("insertData", 2),
+                ("replaceData", 3),
+                ("substringData", 2),
+            ],
+            &["length"],
+            cx,
+        )?;
+    }
     bind(
         &node,
         &[
@@ -557,6 +797,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             ("contains", 1),
             ("getRootNode", 0),
             ("cloneNode", 0),
+            ("normalize", 0),
             ("hasChildNodes", 0),
         ],
         &[
@@ -620,6 +861,10 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &element,
         &[
+            ("getAttributeNS", 2),
+            ("hasAttributeNS", 2),
+            ("setAttributeNS", 3),
+            ("removeAttributeNS", 2),
             ("getAttribute", 1),
             ("setAttribute", 2),
             ("hasAttribute", 1),
@@ -630,8 +875,13 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             "localName",
             "id",
             "className",
+            "attributes",
+            "classList",
+            "type",
             "innerText",
             "innerHTML",
+            "outerHTML",
+            "content",
         ],
         cx,
     )?;
@@ -639,6 +889,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         &doc,
         &[
             ("createElement", 1),
+            ("createRange", 0),
             ("createTextNode", 1),
             ("createDocumentFragment", 0),
             ("createComment", 1),

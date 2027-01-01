@@ -258,3 +258,112 @@ fn failed_insertion_preserves_fragment_order_and_parents() {
     "#,
     );
 }
+
+#[test]
+fn observer_reentrancy_microtask_order_and_transient_registrations() {
+    let mut page = Realm::new(&json!({"virtualTime":true,"nodes":[{"tagName":"BODY"}]})).unwrap();
+    page.cx
+        .eval(Source::from_bytes(
+            r#"
+        const parentEl=document.body, leaf=document.createElement('a');
+        parentEl.append(leaf);
+        const order=[];
+        const a=new MutationObserver(records=>{
+            order.push("a"+records.length);
+            if(order.length===2)parentEl.id="second";
+        });
+        const b=new MutationObserver(records=>order.push("b"+records.length));
+        b.observe(parentEl,{attributes:true,subtree:true});
+        a.observe(parentEl,{attributeOldValue:true,subtree:true});
+        Promise.resolve().then(()=>order.push("before"));
+        leaf.remove();
+        leaf.id="removed";
+        queueMicrotask(()=>order.push("after"));
+    "#,
+        ))
+        .unwrap();
+    page.cx.run_jobs().unwrap();
+    let state = page
+        .cx
+        .eval(Source::from_bytes(
+            r#"
+        leaf.id="later";
+        order.join(",")+"/"+a.takeRecords().length+"/"+b.takeRecords().length
+    "#,
+        ))
+        .unwrap();
+    assert_eq!(state.as_string().unwrap(), "before,a1,b2,after,a1/0/0");
+}
+
+#[test]
+fn range_boundaries_track_utf16_splits_and_rejoins() {
+    verify(
+        r#"
+        const body=document.body;
+        body.innerHTML="<b>A😀B</b><em>XYZ</em>";
+        const r=document.createRange(), first=body.firstChild.firstChild;
+        r.setStart(first,1);
+        r.setEnd(first,4);
+        const tail=first.splitText(3);
+        check(r.startContainer===first && r.endContainer===tail && r.endOffset===1);
+        check(r.toString()==='😀B');
+        body.normalize();
+        check(r.endContainer===first && r.endOffset===4);
+        r.setEnd(body.lastChild.firstChild,2);
+        const clone=r.cloneContents();
+        check(clone.firstChild.outerHTML==='<b>😀B</b>' && clone.lastChild.outerHTML==='<em>XY</em>');
+        const fragment=r.extractContents();
+        check(fragment.textContent==='😀BXY' && body.innerHTML==='<b>A</b><em>Z</em>');
+        check(r.collapsed && r.startContainer===body && r.startOffset===1);
+        r.insertNode(fragment);
+        check(body.textContent==='A😀BXYZ' && r.toString()==='😀BXY');
+    "#,
+    );
+}
+
+#[test]
+fn template_cloning_table_context_and_inert_script() {
+    verify(
+        r#"
+        const template=document.createElement('template');
+        template.innerHTML='<b class="first">A &amp; B</b><script>throw Error("inert")<\/script>';
+        check(template.childNodes.length===0 && template.content.children.length===2);
+        const clone=template.cloneNode(true);
+        check(clone.content!==template.content && clone.content.firstChild.textContent==='A & B');
+        document.body.append(clone.content);
+        check(document.body.querySelector('b.first')!==null && !clone.content.firstChild);
+        const table=document.createElement('table');
+        table.innerHTML='<tr><td>x</td></tr>';
+        check(table.innerHTML==='<tbody><tr><td>x</td></tr></tbody>');
+        const old=table.firstChild;
+        old.outerHTML='<tbody><tr><td>y</td></tr></tbody>';
+        check(old.parentNode===null && table.textContent==='y');
+    "#,
+    );
+}
+
+#[test]
+fn class_tokens_namespace_filters_and_detached_attribute_nodes() {
+    verify(
+        r#"
+        const e=document.createElement("p"), list=e.classList;
+        const obs=new MutationObserver(()=>{});
+        obs.observe(e,{attributeFilter:["class"],attributeOldValue:true});
+        e.className="a b";
+        const first=e.attributes[0];
+        list.replace("a","b");
+        check(e.className==="b" && list.contains("b"));
+        try{list.add("ok","bad token"); check(false)}
+        catch(err){check(err.name==="InvalidCharacterError")}
+        check(!list.contains("ok"));
+        e.setAttributeNS("urn:demo","x:class","ns");
+        check(e.getAttributeNS("urn:demo","class")==="ns");
+        e.removeAttribute("class");
+        check(first.ownerElement===null && first.value==="b");
+        first.value="detached";
+        check(!e.hasAttribute("class"));
+        const records=obs.takeRecords();
+        check(records.length===3 && records[1].oldValue==="a b" && records[2].oldValue==="b");
+    "#,
+    );
+}

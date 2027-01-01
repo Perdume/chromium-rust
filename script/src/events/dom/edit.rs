@@ -25,7 +25,7 @@ pub(super) fn replace_all(p: &JsObject, nodes: Vec<JsObject>, cx: &mut Context) 
 // Build the final order before detaching any node. A reference which is
 // itself being inserted is advanced to the first surviving sibling.
 #[allow(clippy::mutable_key_type)] // JsObject equality and hashing use identity.
-fn splice(
+pub(super) fn splice(
     p: &JsObject,
     inputs: Vec<JsObject>,
     anchor: Option<JsObject>,
@@ -102,12 +102,59 @@ fn splice(
     }) {
         return hierarchy(cx);
     }
+    // Blink removes an incoming child before starting the replacement
+    // scope. Fragment contents are removed in a single operation. For
+    // replace-all, existing children belong to the combined record.
     for child in &moving {
-        if let Some(prev) = parent(child)
-            && prev != *p
-        {
-            update(&prev, |n| n.children.retain(|v| v != child));
+        let Some(prev) = parent(child) else { continue };
+        if prev == *p && clear {
+            continue;
         }
+        let list = children(&prev);
+        if fragments.contains(&prev) {
+            Change {
+                removed: &list,
+                ..Change::default()
+            }
+            .enqueue(&prev, cx)?;
+            range::child_edit(&prev, 0, &list, 0, cx);
+            update(&prev, |n| n.children.clear());
+            for c in list {
+                set_parent(&c, None)
+            }
+        } else {
+            let idx = list.iter().position(|v| v == child).expect("linked child");
+            Change {
+                removed: std::slice::from_ref(child),
+                previous: idx.checked_sub(1).map(|i| list[i].clone()),
+                next: list.get(idx + 1).cloned(),
+                ..Change::default()
+            }
+            .enqueue(&prev, cx)?;
+            range::child_edit(&prev, idx, std::slice::from_ref(child), 0, cx);
+            update(&prev, |n| n.children.remove(idx));
+            set_parent(child, None);
+        }
+    }
+    let removed = if clear {
+        old.as_slice()
+    } else {
+        remove
+            .as_ref()
+            .filter(|c| !seen.contains(*c))
+            .map(std::slice::from_ref)
+            .unwrap_or_default()
+    };
+    if !moving.is_empty() || !removed.is_empty() {
+        Change {
+            added: &moving,
+            removed,
+            previous: pos.checked_sub(1).map(|i| next[i].clone()),
+            next: next.get(pos + moving.len()).cloned(),
+            ..Change::default()
+        }
+        .enqueue(p, cx)?;
+        range::child_edit(p, pos, removed, moving.len(), cx);
     }
     for child in old {
         if clear || remove.as_ref() == Some(&child) {
@@ -190,9 +237,43 @@ pub(super) fn mutate(
     Ok(JsValue::undefined())
 }
 
-pub(super) fn markup(o: &JsObject) -> String {
+pub(super) fn merge_next(o: &JsObject, cx: &mut Context) -> JsResult<bool> {
+    if kind(o) != 3 {
+        return Ok(false);
+    }
+    let Some(next) = sibling(o, true, false).filter(|n| kind(n) == 3) else {
+        return Ok(false);
+    };
+    let text = get(&next, |n| n.text.clone());
+    if !text.is_empty() {
+        assign_text(
+            o,
+            get(o, |n| JsString::concat(n.text.as_str(), text.as_str())),
+            cx,
+        )?;
+    }
+    range::merge(o, &next, text.len(), cx);
+    mutate("remove", &next, &[], cx)?;
+    Ok(true)
+}
+pub(super) fn normalize(o: &JsObject, cx: &mut Context) -> JsResult<()> {
+    for t in descendants(o).filter(|n| kind(n) == 3).collect::<Vec<_>>() {
+        if parent(&t).is_none() {
+            continue;
+        }
+        if get(&t, |n| n.text.is_empty()) {
+            mutate("remove", &t, &[], cx)?;
+        } else {
+            while merge_next(&t, cx)? {}
+        }
+    }
+    Ok(())
+}
+#[allow(clippy::mutable_key_type)] // Template contents can reference a template again.
+pub(super) fn markup(o: &JsObject, outer: bool) -> String {
     let mut out = String::new();
-    let mut stack = children(o)
+    let mut templates = HashSet::new();
+    let mut stack = if outer { vec![o.clone()] } else { children(o) }
         .into_iter()
         .rev()
         .map(|c| (c, false))
@@ -236,7 +317,14 @@ pub(super) fn markup(o: &JsObject) -> String {
                             | "wbr"
                     ) {
                         stack.push((child.clone(), true));
-                        stack.extend(n.children.iter().rev().cloned().map(|c| (c, false)));
+                        if let Some(root) = &n.content {
+                            if !templates.insert(root.clone()) {
+                                return;
+                            }
+                            stack.extend(children(root).into_iter().rev().map(|c| (c, false)));
+                        } else {
+                            stack.extend(n.children.iter().rev().cloned().map(|c| (c, false)));
+                        }
                     }
                 }
                 8 => out.push_str(&format!("<!--{text}-->")),

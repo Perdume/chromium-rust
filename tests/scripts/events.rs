@@ -81,17 +81,35 @@ fn upstream_dom_events() {
 
 pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], expected: usize) {
     let dir = format!("script/tests/upstream/{suite}");
-    let file = std::env::temp_dir().join(format!("{suite}-{}.html", std::process::id()));
+    let tracked = if suite == "dom-nodes" { 1 } else { 0 }; // parser insertion regression, separate test
     assert_eq!(
         fs::read_dir(&dir).unwrap().count(),
-        cases.len() + helpers.len()
+        cases.len() + helpers.len() + tracked
     );
+    run_cases(suite, cases, helpers, expected)
+}
+
+pub(super) fn run_cases(suite: &str, cases: &[(&str, usize)], helpers: &[&str], expected: usize) {
+    let dir = format!("script/tests/upstream/{suite}");
+    let file = std::env::temp_dir().join(format!(
+        "{suite}-{}-{}.html",
+        std::process::id(),
+        cases[0].0
+    ));
     for &(name, count) in cases {
         let source = fs::read_to_string(format!("{dir}/{name}")).unwrap();
         let result = if name.ends_with(".js") {
             window_script(&source)
         } else {
             let mut html = source
+                .replace(
+                    "src=/resources/testharness.js>",
+                    r#"src="/resources/testharness.js">"#,
+                )
+                .replace(
+                    "src=/resources/testharnessreport.js>",
+                    r#"src="/resources/testharnessreport.js">"#,
+                )
                 .replace(
                     r#"<script src="/resources/testharness.js"></script>"#,
                     &format!("<script>{HARNESS}</script>"),

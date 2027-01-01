@@ -1,11 +1,13 @@
 [package]
 name="chromium-rust-js"
-version = "0.13.0"
+version = "0.14.0"
 edition="2024"
 
 [dependencies]
 blink-media = { path = "../media" }
 boa_gc = "0.22"
+html5ever = "0.40.1"
+roxmltree = "0.21.3"
 boa_engine = { version = "0.22", default-features = false }
 serde_json="1"
 getrandom="0.4"

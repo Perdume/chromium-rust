@@ -23,7 +23,7 @@ pub fn elements(data: &Value, cx: &mut Context) -> JsResult<Vec<JsObject>> {
                         )
                     }
                 }
-                "tagName" | "children" | "textContent" | "innerText" | "attrs" => (),
+                "template" | "tagName" | "children" | "textContent" | "innerText" | "attrs" => (),
                 _ => {
                     obj.create_data_property_or_throw(
                         JsString::from(k.as_str()),
@@ -50,6 +50,9 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
             edit::link(doc, o);
         }
         let value = &data["nodes"][i];
+        if let Some(markup) = value["template"].as_str() {
+            parser::replace(o, false, &JsString::from(markup), cx)?;
+        }
         if let Some(list) = value["children"].as_array() {
             for desc in list {
                 let child = if let Some(idx) = desc.as_u64() {
