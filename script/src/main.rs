@@ -364,6 +364,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     use io::Write;
     let mut realm: Option<Realm> = None;
+    let mut fonts = events::dom::fonts::Layout::default();
     loop {
         let mut line = String::new();
         if io::stdin().read_line(&mut line)? == 0 {
@@ -374,6 +375,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             realm = Some(Realm::new(&data).map_err(|e| e.to_string())?);
         }
         let page = realm.as_mut().unwrap();
+        fonts
+            .request(&data, &mut page.cx)
+            .map_err(|e| e.to_string())?;
         page.execute(&data).map_err(|e| e.to_string())?;
         let allowed = match data["click"].as_u64() {
             Some(index) => page.click(index as usize).map_err(|e| e.to_string())?,
@@ -383,6 +387,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timers::pump(&mut page.cx, budget.try_into()?).map_err(|e| e.to_string())?;
         }
         let mut output = page.snapshot().map_err(|e| e.to_string())?;
+        let files = fonts
+            .snapshot(&mut output, &mut page.cx)
+            .map_err(|e| e.to_string())?;
         output["clickAllowed"] = json!(allowed);
         let serialized = serde_json::to_vec(&output)?;
         if serialized.len() > 8_000_000 {
@@ -391,6 +398,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut stdout = io::stdout().lock();
         stdout.write_all(&serialized)?;
         stdout.write_all(b"\n")?;
+        for file in files {
+            stdout.write_all(&file.bytes)?;
+        }
         stdout.flush()?;
     }
     Ok(())

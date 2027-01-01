@@ -1,3 +1,4 @@
+pub(crate) mod fonts;
 mod tree;
 use crate::engine::Page;
 use serde_json::{Value, json};
@@ -166,6 +167,19 @@ pub fn resume_fetch(page: &mut Page) -> Result<bool> {
     page.worker = Some(worker);
     Ok(true)
 }
+pub fn request_fonts(page: &mut Page, usage: Value) {
+    let Some(mut worker) = page.worker.take() else {
+        return;
+    };
+    match worker.run(page, json!({"fontUsage":usage})) {
+        Ok(_) => page.worker = Some(worker),
+        Err(e) => {
+            page.disable_scripts();
+            eprintln!("JavaScript: {e}");
+        }
+    }
+}
+
 pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
     let Some(mut worker) = page.worker.take() else {
         return Ok(false);
@@ -375,6 +389,7 @@ impl Worker {
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
         input["networkEnabled"] = json!(true);
+        input["layoutFonts"] = json!(true);
         input["documentUrl"] = json!(page.doc.base_url().as_str());
         input["virtualTime"] = json!(page.scripts == Mode::Virtual);
         input["scripts"] = Value::Array(scripts);
@@ -485,6 +500,7 @@ impl Worker {
             }
             request = json!({"moduleResult":null});
         };
+        let fonts_changed = page.fonts.apply(&mut data, &mut self.reader)?;
         // Fetch can overlap other script turns. Drop abandoned responses on
         // abort or navigation without interrupting this document's event loop.
         let active = data["activeFetches"]
@@ -511,6 +527,7 @@ impl Worker {
             .as_u64()
             .and_then(|us| received.checked_add(Duration::from_micros(us)));
         let mut changed = tree::apply(page, &mut self.ids, &self.previous, &data["nodes"])?;
+        changed |= fonts_changed;
         self.global_click = data["globalClick"] == true;
         self.click_allowed = data["clickAllowed"] == true;
         self.clicks = data["clicks"]

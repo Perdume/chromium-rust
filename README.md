@@ -1,4 +1,4 @@
-# Chromium Rust 0.54.0
+# Chromium Rust 0.55.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -164,7 +164,9 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.54.0부터 단일 글꼴이 들어 있는 WOFF2 파일도 지원합니다. 브라우저에서 Rust로 Brotli 압축을 풀고 글자 윤곽과 간격을 복원합니다. 바다역 예제의 숫자 글꼴은 WOFF2로 612바이트이며, 840 × 600에서 그린 결과가 이전 WOFF 1 버전과 일치합니다.
 
-스크립트로 추가한 글꼴은 현재 Canvas에 적용됩니다. 일반 문서의 레이아웃과 다시 그리기는 동기화하지 않습니다. 외부 CSS 파일의 규칙을 Canvas로 전달하는 기능, 여러 글꼴이 든 WOFF2 컬렉션, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
+0.55.0에서는 문서의 글꼴 집합을 HTML 본문에도 연결했습니다. [한강 농구 리그](examples/scoreboard.html)의 숫자는 CSS로 지정한 WOFF2 글꼴입니다. 각 팀의 점수 버튼을 누르면 숫자와 점수 차가 바뀝니다. 글꼴을 추가하거나 이름을 바꾸거나 삭제하면 글자 폭과 줄바꿈을 다시 계산합니다.
+
+이 기능은 스크립트 실행을 허용한 문서에서 작동합니다. 별도의 JavaScript 코드가 없는 문서도 인라인 `@font-face` 규칙을 사용할 수 있습니다. 문서당 최대 64개, 압축 해제 후 합계 16,000,000바이트의 글꼴을 전달합니다. 외부 CSS 파일의 규칙을 Canvas로 전달하는 기능, 여러 글꼴이 든 WOFF2 컬렉션, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
 
 ## 실행 패키지
 
@@ -191,6 +193,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/events.html
+./chromium-rust --file examples/scoreboard.html --width 840 --height 600 --screenshot scoreboard.png
 ./chromium-rust --file examples/platform.html --width 840 --height 600 --screenshot platform.png
 ./chromium-rust --file examples/jeju.html --width 840 --height 600 --screenshot jeju.png
 ./chromium-rust --file examples/dom.html
@@ -211,7 +214,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 - `--virtual-time-budget`은 헤드리스 또는 스크린샷 모드에서 실행할 타이머와 프레임의 마감 시점을 밀리초로 지정합니다. 리소스 로딩을 기다린 뒤 가상 시간 0부터 마감 시점까지의 콜백을 순서대로 실행합니다. 기본값 0에서는 지연 시간이 0인 타이머만 대상입니다. 타이머 실행과 프레임 갱신 횟수를 합쳐 한 번에 4,096개를 넘기면 오류로 종료합니다.
 - `--device-scale-factor`는 웹 페이지의 기본 픽셀 배율을 0.5부터 4까지 지정합니다. 기본값은 1입니다. 너비 960픽셀에 배율 2를 지정하면 문서의 CSS 너비는 480픽셀입니다. 창의 도구 모음은 별도로 그립니다.
 - `--file`은 지정한 HTML 파일을 읽습니다. 상대 경로로 다른 로컬 파일을 읽는 기능은 없습니다.
-- 일반 문서의 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
+- 일반 문서의 기본 글꼴은 `/usr/share/fonts` 아래에서 읽습니다. Debian 계열에서는 `fonts-liberation2`, `fonts-dejavu-core`, 한글용 `fonts-noto-cjk`를 권장합니다. TLS 인증서 묶음은 `SSL_CERT_FILE` 또는 `/etc/ssl/certs/ca-certificates.crt`에서 읽습니다.
 - `./install.sh`를 실행하면 사용자 앱 메뉴에 등록하고 두 실행 파일을 `~/.local/bin`에 설치합니다. 라이선스 파일은 `$XDG_DATA_HOME/chromium-rust/licenses`에 복사하며 기본 경로는 `~/.local/share/chromium-rust/licenses`입니다. 같은 이름의 이전 버전을 덮어씁니다. 기본 브라우저 설정은 변경하지 않습니다.
 
 ## 탐색과 저장

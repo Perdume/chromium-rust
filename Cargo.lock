@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.54.0"
+version = "0.55.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -445,6 +445,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "stylo",
  "ureq",
  "url",
  "web_atoms",

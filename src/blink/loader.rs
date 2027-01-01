@@ -246,6 +246,21 @@ impl Queue {
             }
         } else {
             self.parser = None;
+            // Even a document without scripts may need the Rust font decoder.
+            if !self.loading && self.resources.is_some() {
+                self.loading = doc
+                    .query_selector_all("style")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|id| doc.get_node(id))
+                    .any(|style| {
+                        style
+                            .text_content()
+                            .as_bytes()
+                            .windows(10)
+                            .any(|word| word.eq_ignore_ascii_case(b"@font-face"))
+                    });
+            }
             if self.loading {
                 // PrepareToStopParsing precedes deferred classics and FinishedParsing.
                 self.ordered.push_back(Script::Phase("interactive"));

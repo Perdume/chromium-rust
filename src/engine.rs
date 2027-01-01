@@ -67,6 +67,7 @@ pub fn fonts() -> FontContext {
 pub struct Page {
     pub doc: BaseDocument,
     pub images: Images,
+    pub(crate) fonts: crate::script::fonts::DocumentFonts,
     pub title: String,
     pub internal: bool,
     pub doctype: Option<String>,
@@ -85,10 +86,14 @@ impl Page {
         policy: crate::network::Policy,
     ) -> Self {
         let internal = net.is_none();
+        // Share between this document's layout and script bridge only.
+        let mut fonts = fonts.clone();
+        fonts.collection.make_shared();
+        let page_fonts = crate::script::fonts::DocumentFonts::new(fonts.collection.clone());
         let cfg = DocumentConfig {
             viewport: Some(viewport),
             base_url: Some(url.into()),
-            font_ctx: Some(fonts.clone()),
+            font_ctx: Some(fonts),
             net_provider: net
                 .clone()
                 .map(|n| n as Arc<dyn blitz_traits::net::NetProvider>),
@@ -123,6 +128,7 @@ impl Page {
             internal,
             doctype,
             scripts,
+            fonts: page_fonts,
             worker: None,
             queue,
         };
@@ -227,7 +233,21 @@ impl Page {
         false
     }
     pub fn resolve(&mut self) {
+        let incremental = self.doc.incremental_layout();
+        let layout = self.fonts.invalidate(&mut self.doc);
+        if layout {
+            self.doc.set_incremental_layout(false);
+        }
         self.images.resolve(&mut self.doc);
+        if layout {
+            self.doc.set_incremental_layout(incremental);
+        }
+        if self.worker.is_some()
+            && !self.module_pending()
+            && let Some(usage) = self.fonts.usage(&self.doc)
+        {
+            crate::script::request_fonts(self, usage);
+        }
     }
     pub fn render(&mut self, w: u32, h: u32, zoom: f32) -> Vec<u8> {
         let mut viewport = Viewport::new(w, h, self.doc.viewport().hidpi_scale, Default::default());

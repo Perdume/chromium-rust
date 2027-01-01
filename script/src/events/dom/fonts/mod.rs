@@ -1,6 +1,8 @@
 // Blink CSS Font Loading. See upstream/NOTICES. The script worker never
 // opens font files or sockets. URL responses go through the host Fetch IPC.
 mod css;
+mod layout;
+pub(crate) use layout::Layout;
 mod set;
 mod sfnt;
 mod woff;
@@ -37,7 +39,7 @@ fn contains(ranges: &[cssparser::UnicodeRange], ch: char) -> bool {
         .iter()
         .any(|r| (r.start..=r.end).contains(&u32::from(ch)))
 }
-pub(super) struct File {
+pub(crate) struct File {
     pub bytes: Vec<u8>,
     pub shape: harfrust::Font,
 }
@@ -72,6 +74,7 @@ impl File {
 }
 #[derive(JsData, Trace, Finalize)]
 struct Face {
+    id: u64,
     family: String,
     #[unsafe_ignore_trace]
     descriptors: Descriptors,
@@ -91,7 +94,9 @@ pub(in crate::events) fn face(value: &JsValue) -> JsResult<JsObject> {
 }
 impl Face {
     fn new(family: String, descriptors: Descriptors, urls: Vec<String>) -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             family,
             descriptors,
             urls,

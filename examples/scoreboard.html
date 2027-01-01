@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>한강 농구 리그 · 결승전</title>
+<style>
+@font-face{font-family:Score;src:url(data:font/woff2;base64,d09GMgABAAAAAAJkAAoAAAAACEAAAAIbAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAANAqJBIYLATYCJAMwCxoABCAFglwHWBv8BSAehXHj02RljjlpeIgWD2tBVGvZs7t3D0QBBAmkEIRN+bgoYOHRCiBNLqOnJSxJRf7bPaSLj+f/vd397UxowANMEwokIAmiUHr//73Tv5aNOt55xwPMQhx7iYTd11zUN2pSx6dwgF811bkUYgiHcRFGV/Z46KEZ0aXkBIthzoIcJehtM9Dx/wScBnxAKvozVUCDKE1AlFEEhiFgIIG2JB8BAOAFkASdkA1yAwAwAMCmWCyGxaY52NS0R8ZsjvrQkLcMM3SIKtHqpDVtpmcCCJkeyFEyHU7QW4BUrKv9gdMtZGlPgOkto7aGzjGFD5VG24Pb7dT1e+u9vfVOZm7/uvpXP5ydbPUrvUf06RHvBy1JsC/K4Tp6OF8a/Wz96QgnHFvYbk9vq8bsVGYrftFg9ng2TAm/MGapYRMsjZ07Fr7rURATPHXf95DbDAx9O7V+B7ytP2/D+zX55UeXAU0FxnguU2oRBDUGNFbzVhauKyf/UGIjAODqemZcxObVwHFAsV/1ukIACA8QAIqDhwDQwsIEgBFRRQBYPHoJAFtYmCbDhYibmCLFbwlpVQ6QUeMYWeKeIjYt8PEz393xU7aA09rd0RxEvHj4X9K+b29pY94ieXR2lxXUrcOipvcuz72Kl7RUM6DUvGKz55rLbTTFBmrXoo1iL3khJVqMWGKLQ5ziErd4yFVta0Q70UF0El1EN9FD9Hb6VO0H) format("woff2");unicode-range:U+0030-003A}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f2e9;color:#172741;font:16px sans-serif}
+main{max-width:970px;margin:auto;padding:34px 5vw}
+header,footer,nav,section,.teams,.actions{display:flex;align-items:center;justify-content:space-between}
+header{margin-bottom:26px}
+h1{font-size:25px;letter-spacing:-1px;margin:0}
+label,b{font:bold 12px monospace;letter-spacing:1px}
+.ball{display:inline-block;width:27px;height:27px;background:#ff6940;border:2px solid #182637;border-radius:50%;vertical-align:-5px;margin-right:10px;overflow:hidden}
+.ball i{display:block;border:2px solid #182637;width:22px;height:26px;margin:-2px auto;border-radius:50%;transform:rotate(40deg) scaleX(.5)}
+article{background:#15243c;padding:22px 4vw 27px;color:#fffcf0;border-radius:18px}
+nav{padding-bottom:18px;border-bottom:1px solid #445266;font-size:14px}
+nav b{color:#8ee4cf}
+nav span{color:#c2cddd}
+.teams{margin-top:26px}
+.team,.actions div{width:38%;text-align:center}
+h2{margin:0;font-size:23px;letter-spacing:-1px}
+.home{color:#ff936f}
+.away{color:#81ddd3}
+.score{font:min(15vw,131px)/1.14 Score,monospace;padding-top:9px}
+#period{font-size:15px;letter-spacing:1px}
+.clock{text-align:center;color:#ffc86b}
+#time{letter-spacing:2px;font:min(4vw,38px)/1.7 Score,monospace}
+.actions{padding-top:13px}
+.actions div{display:flex;justify-content:center;gap:8px}
+button{font:bold 15px sans-serif;cursor:pointer;border:0;color:#14243b;border-radius:8px;padding:11px 0;width:65px;background:#ff9977}
+.away button{background:#81ddd3}
+section{margin-top:20px;border-bottom:1px solid #c9c9bd;padding-bottom:16px}
+#status{font-weight:bold}
+section button{background:transparent;border:1px solid #a9aca6;font-size:14px;width:86px;margin-left:5px}
+section #next{background:#172741;color:#fff;border-color:#172741;width:112px}
+footer{margin-top:18px;font-size:13px;color:#586171}
+@media(max-width:610px){
+ main{padding:25px 4vw}h1,h2{font-size:18px}label,footer b{display:none}
+ article{padding:18px 2vw}.actions div{gap:4px}.team,.actions div{width:39%}
+ #period{font-size:12px}.score{font-size:16vw}.actions button{font-size:13px}
+ section{align-items:flex-start;flex-direction:column;gap:16px}section button{margin:0 5px 0 0}
+}
+</style>
+<main>
+<header><h1><span class="ball"><i></i></span>한강 농구 리그</h1><label>RIVERSIDE &nbsp; / &nbsp; FINALS</label></header>
+<article>
+<nav><b>COURT 01</b><span>결승전 &nbsp; · &nbsp; 한강 체육관</span></nav>
+<div class="teams">
+<div class="team home"><h2>망원 여우</h2><div class="score" id="home">62</div></div>
+<div class="clock"><div id="period">3쿼터</div><div id="time">01:48</div></div>
+<div class="team away"><h2>잠실 수달</h2><div class="score" id="away">58</div></div>
+</div>
+<div class="actions">
+<div class="home"><button id="h1">+1</button><button id="h2">+2</button><button id="h3">+3</button></div>
+<div class="away"><button id="a1">+1</button><button id="a2">+2</button><button id="a3">+3</button></div>
+</div>
+</article>
+<section><span id="status">망원 여우가 4점 앞서고 있어요</span><div><button id="reset">초기화</button><button id="next">다음 쿼터</button></div></section>
+<footer><span>각 팀의 점수 버튼을 눌러 기록하세요.</span><b>GAME &nbsp; 07</b></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let home=62,away=58,quarter=3;
+function update(){
+  el("home").textContent=home;
+  el("away").textContent=away;
+  el("period").textContent=quarter+"쿼터";
+  el("time").textContent=quarter===3?"01:48":"10:00";
+  el("status").textContent=home===away?"동점입니다":(home>away?"망원 여우가 ":"잠실 수달이 ")+Math.abs(home-away)+"점 앞서고 있어요";
+}
+for(let n=1;n<=3;n++){
+  el("h"+n).onclick=()=>{home=Math.min(999,home+n);update()};
+  el("a"+n).onclick=()=>{away=Math.min(999,away+n);update()};
+}
+el("next").onclick=()=>{quarter=4;el("next").textContent="4쿼터 진행 중";update()};
+el("reset").onclick=()=>{home=62;away=58;quarter=3;el("next").textContent="다음 쿼터";update()};
+</script>
+</html>

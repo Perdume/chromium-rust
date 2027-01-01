@@ -1825,3 +1825,35 @@ fn webfont_woff2_binary_equivalence() {
     let result = run(vec![source]);
     assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
 }
+
+#[test]
+fn webfont_html_computed_style_requests() {
+    let page = r#"<!doctype html>
+<style>
+@font-face{font-family:Score;src:url(used.woff2) format("woff2");unicode-range:U+0030-0039}
+@font-face{font-family:Score;src:url(unused.woff2) format("woff2");unicode-range:U+0061-007a}
+@font-face{font-family:Other;src:url(hidden.woff2) format("woff2")}
+body{font:32px Score}aside{display:none;font-family:Other}
+</style>
+<title>pending</title><div>123</div><aside>abc</aside>
+<script>
+document.fonts.onloadingdone=()=>{
+    document.title=Array.from(document.fonts,f=>f.status).join(",");
+};
+</script>"#;
+    let (title, requests) = serve_raw("/index.html", move |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            page.as_bytes().to_vec(),
+        ),
+        "/used.woff2" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            fs::read("script/tests/woff2/Ahem-metrics.woff2").unwrap(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "loaded,unloaded,unloaded", "{requests:?}");
+    assert_eq!(requests, ["/index.html", "/used.woff2"]);
+}
