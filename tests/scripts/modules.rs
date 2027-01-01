@@ -128,6 +128,7 @@ fn upstream(path: &str) -> Response {
 #[test]
 fn upstream_module_scripts() {
     let cases = &[
+        ("module/choice-of-error-1.html", 1),
         ("module/choice-of-error-2.html", 1),
         ("module/choice-of-error-3.html", 1),
         ("module/compilation-error-1.html", 1),
@@ -142,6 +143,9 @@ fn upstream_module_scripts() {
         ("module/import-subgraph-404.html", 1),
         ("module/instantiation-error-1.html", 1),
         ("module/instantiation-error-2.html", 1),
+        ("module/instantiation-error-3.html", 1),
+        ("module/instantiation-error-4.html", 1),
+        ("module/instantiation-error-5.html", 1),
         ("module/instantiation-error-6.html", 1),
         ("module/instantiation-error-7.html", 1),
         ("module/instantiation-error-8.html", 1),
@@ -182,7 +186,7 @@ fn upstream_module_scripts() {
         }
         total += count;
     }
-    assert_eq!(total, 81);
+    assert_eq!(total, 85);
 }
 
 #[test]
@@ -289,26 +293,6 @@ fn dynamic_import_from_external_classic_and_timer() {
 }
 
 #[test]
-#[ignore = "Known differences in module diagnostics and error selection"]
-fn outstanding_module_errors() {
-    let cases = [
-        "module/choice-of-error-1.html",
-        "module/instantiation-error-3.html",
-        "module/instantiation-error-4.html",
-        "module/instantiation-error-5.html",
-    ];
-    let mut failures = Vec::new();
-    for file in cases {
-        let (result, _) = serve(&format!("/{file}"), upstream);
-        let status = serde_json::from_str::<serde_json::Value>(&result).ok();
-        if status != Some(serde_json::json!({"status":0,"count":1,"failures":[]})) {
-            failures.push((file, result))
-        }
-    }
-    assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
 fn example_updates_contrast_after_a_click() {
     let (title, requests) = serve("/index.html", |path| match path {
         "/index.html" => (
@@ -344,4 +328,146 @@ fn example_updates_contrast_after_a_click() {
     });
     assert_eq!(title, "8.31 : 1 / 귤빛 · 글자색 고르기 / AA 기준 미달");
     assert_eq!(requests.len(), 4);
+}
+
+#[test]
+fn module_failure_filename_identity_and_fetch_priority() {
+    let (title, paths) = serve("/module/error-order.html", |path| {
+        let source = match path {
+            "/module/error-order.html" => {
+                return (
+                    "200 OK",
+                    "text/html",
+                    r#"
+            <script>
+            window.log=[]; window.errors=[];
+            addEventListener('error',e=>{
+                log.push(e.filename.split('/').pop(),e.error.name);
+                errors.push(e.error);
+            });
+            window.onload=()=>document.title=log.join(" ");
+            </script>
+            <script type=module src="mixed.js" onerror="log.push('fetch')"></script>
+            <script type=module src="a.js"></script>
+            <script type=module src="b.js"></script>
+            <script type=module>
+            for(const [i,name] of ['./a.js','./b.js'].entries()){
+                try{await import(name)}catch(e){log.push(e===errors[i])}
+            }
+            </script>"#
+                        .into(),
+                );
+            }
+            "/module/mixed.js" => "import './bad.js?1'; import './404.js'",
+            "/module/404.js" => return ("404 Not Found", "text/javascript", String::new()),
+            "/module/a.js" => "import './b.js'; import './bad.js?1'",
+            "/module/b.js" => "import './a.js'; import './bad.js?2'",
+            "/module/bad.js?1" | "/module/bad.js?2" => "export const = 1;",
+            _ => panic!("unexpected request {path}"),
+        };
+        ("200 OK", "text/javascript", source.into())
+    });
+    assert_eq!(
+        title,
+        "fetch bad.js?2 SyntaxError bad.js?1 SyntaxError true true"
+    );
+    assert_eq!(paths.len(), 7, "{paths:?}");
+}
+
+#[test]
+fn named_import_and_reexport_diagnostics() {
+    let (title, _) = serve("/module/error-bindings.html", |path| {
+        let source = match path {
+            "/module/error-bindings.html" => {
+                return (
+                    "200 OK",
+                    "text/html",
+                    r#"
+            <script>
+            window.log=[];
+            addEventListener('error',e=>log.push(e.filename.split('/').pop(),e.error.message));
+            window.onload=()=>document.title=log.join(' | ');
+            </script>
+            <script type=module src="root.js"></script>
+            <script type=module>
+            for(const name of ['./a.js','./conflict.js','./default.js']){
+                try{await import(name)}catch(e){log.push(e.message)}
+            }
+            </script>"#
+                        .into(),
+                );
+            }
+            "/module/root.js" => "import './sub.js'; log.push('unexpected')",
+            "/module/sub.js" => "export {blue as green} from './x.js'",
+            "/module/a.js" => "export {bar as foo} from './b.js'",
+            "/module/b.js" => "export {foo as bar} from './a.js'",
+            "/module/conflict.js" => "import {x as y} from './star.js'",
+            "/module/default.js" => "import d from './star.js'",
+            "/module/star.js" => "export * from './x.js';export * from './other.js'",
+            "/module/x.js" | "/module/other.js" => "export const x = 1;export default 2;",
+            _ => panic!("unexpected request {path}"),
+        };
+        ("200 OK", "text/javascript", source.into())
+    });
+    assert_eq!(
+        title,
+        [
+            "sub.js",
+            "The requested module './x.js' does not provide an export named 'blue'",
+            "Detected cycle while resolving name 'bar' in './b.js'",
+            "The requested module './star.js' contains conflicting star exports for name 'x'",
+            "The requested module './star.js' does not provide an export named 'default'",
+        ]
+        .join(" | ")
+    );
+}
+
+#[test]
+fn multiple_star_paths_to_one_live_binding() {
+    let (title, paths) = serve("/index.html", |path| {
+        let source = match path {
+            "/index.html" => {
+                return (
+                    "200 OK",
+                    "text/html",
+                    r#"
+            <script type=module>
+            import {count,bump} from './both.js';
+            bump(); document.title=String(count);
+            </script>"#
+                        .into(),
+                );
+            }
+            "/both.js" => "export * from './left.js';export * from './right.js'",
+            "/left.js" => "export {n as count, bump} from './state.js'",
+            "/right.js" => {
+                "import {n as a, bump} from './sub/../state.js';export {a as count, bump}"
+            }
+            "/state.js" => "export let n = 40;export function bump(){n+=2}",
+            _ => panic!("unexpected request {path}"),
+        };
+        ("200 OK", "text/javascript", source.into())
+    });
+    assert_eq!(title, "42");
+    assert_eq!(paths.len(), 5, "{paths:?}");
+}
+
+#[test]
+fn throwing_a_caught_fetch_rejection_is_an_execution_error() {
+    let (title, _) = serve("/module/error-rethrow.html", |path| {
+        match path {
+        "/module/error-rethrow.html" => ("200 OK","text/html",r#"
+        <script>
+            window.log=[];
+            window.onerror=(m,f,l,c,e)=>log.push(e===window.caught);
+            window.onload=()=>document.title=log.join(" ");
+        </script>
+        <script type=module src="main.js" onerror="log.push('fetch')" onload="log.push('load')"></script>"#.into()),
+        "/module/main.js" => ("200 OK","text/javascript",
+            "try {await import('./404.js')} catch(e) {window.caught=e;throw e;}".into()),
+        "/module/404.js" => ("404 Not Found","text/javascript",String::new()),
+        _ => panic!("unexpected request {path}"),
+    }
+    });
+    assert_eq!(title, "true load");
 }

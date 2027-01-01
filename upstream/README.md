@@ -31,7 +31,9 @@
 | Blink html_script_element.cc, script_loader.cc, pending_script.cc, document.cc | script/src/events/dom/scripts.rs, bridge.rs, src/script.rs | PrepareScript의 빈 내용과 실행 이력 확인, 연결된 인라인 일반 스크립트 실행, currentScript 복원, 파서 삽입 기록 |
 | Blink module_pending_script.cc, module_script.cc, script_runner.cc, script_loader.cc | src/blink/loader.rs, script/src/main.rs, script/src/events/dom/scripts.rs, script/src/timers/mod.rs | GetScriptSchedulingTypePerSpec의 모듈 처리, 파서 스크립트의 지연 실행, 동적 삽입을 실행 대기열에서 처리 |
 | Blink parsed_specifier.cc, modulator_impl_base.cc, module_import_meta.cc, dynamic_module_resolver.cc | script/src/modules.rs | URL과 상대 경로 해석, 매핑되지 않은 이름 거부, 정적·동적 import 및 import.meta의 URL과 resolve |
-| Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 그래프 연결과 코드는 Boa의 Module로 실행 |
+| Blink module_map.cc, module_record_resolver_impl.cc, module_tree_linker.cc | script/src/modules.rs | 문서별 URL과 모듈 유형에 따라 레코드 재사용, 반복·순환 참조, 구문 오류 객체 보존. 최종 연결과 평가는 Boa의 Module로 실행 |
+| Blink module_tree_linker.cc의 FindFirstParseError | script/src/modules/graph.rs | 진입점별 깊이 우선 탐색, 구문 오류 객체 공유, 파일 요청 실패 우선 처리 |
+| V8 src/objects/source-text-module.cc의 FinishInstantiate, ResolveExport, ResolveExportUsingStarExports 및 src/common/message-template.h | script/src/modules/graph.rs | 의존 모듈부터 이름 확인, 별칭 추적, 순환 참조와 이름 누락 및 충돌 진단. V8의 셀은 모듈과 지역 이름 쌍으로 표현 |
 | Blink module_script_fetcher.cc, document_module_script_fetcher.cc, module_script_loader.cc | src/network.rs, src/blink/loader.rs, src/script.rs, src/engine.rs | HTTP 성공 상태와 JS·JSON MIME 확인, UTF-8 디코딩, 요청 중 문서별 실행 일시 정지. 동일 출처 검사는 Rust 호스트에서 시행 |
 | Blink pending_script.cc, document.cc | script/src/modules.rs, script/src/events/mod.rs, src/blink/tree/stream.rs | 네트워크 실패와 실행 예외의 이벤트 대상 구분, 파서가 기록한 인라인 스크립트 시작 줄 전달 |
 | Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
@@ -110,6 +112,7 @@ done
 ./upstream/compare-time.sh ../reference
 ./upstream/compare-events.sh ../reference
 ./upstream/compare-mutations.sh ../reference
+./upstream/compare-modules.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -126,7 +129,9 @@ done
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
 - `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
-- `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 37개 문서, 81개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
+- `tests/scripts/modules.rs`는 0.15에서 실패한 `nomodule-set-on-inline-module-script.html`을 포함한 WPT 41개 문서, 85개 항목을 루프백 HTTP 서버로 검사합니다. HTML과 모듈은 원본 그대로 제공합니다. testharnessreport.js는 결과 기록용 콜백으로 바꾸고, 두 Python 핸들러의 기본 지연·응답·HTTP 상태를 Rust에서 재현합니다. 원본 핸들러는 해시로 고정했습니다. 구문 오류와 실행 예외를 의도적으로 발생시키는 문서에서는 표준 오류에 기록된 예외와 별도로 WPT의 이벤트 대상, 순서, 객체 동일성 검사를 확인합니다.
+- 0.16에서 실패한 `choice-of-error-1.html`과 `instantiation-error-3.html`부터 `instantiation-error-5.html`까지 4개 문서를 기본 검사로 옮겼습니다. 추가 회귀 검사는 경로가 다른 별칭으로 같은 변수를 공유하는 경우, 세미콜론 없이 끝나는 export 목록, 오류 파일과 메시지, 파일 요청 실패와 구문 오류가 함께 발생하는 경우, 동적 import 예외를 다시 던지는 경우를 다룹니다.
+- `compare-modules.sh`는 고정된 Blink에서 FindFirstParseError 함수를 추출합니다. 모듈 6개로 구성한 그래프 512개에 진입점 4개씩을 적용해 구문 오류가 없거나 두 오류 중 어느 것을 먼저 선택하는지 총 2,048건을 비교합니다. C++ 쪽에서는 URL을 정수로 나타내고 파일 요청은 모두 성공한 것으로 두며 오류 두 개를 미리 지정합니다. Rust 쪽은 import 문과 구문 오류가 있는 코드를 실제로 파싱합니다. 이 비교에는 V8의 모듈 연결 및 실행이 포함되지 않습니다.
 - 추가 검사는 URL 정규화, 상대 경로, 캐시된 모듈의 공유 값, JSON, BOM과 UTF-8 처리, 다른 출처·리디렉션·잘못된 MIME 및 상태 코드 거부, 타이머에서 시작한 동적 import와 예제 버튼의 대비율 변경을 다룹니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
@@ -142,7 +147,7 @@ done
 - 한 문서에서 화면 너비와 배율을 6가지로 바꾸며 Stylo 스타일시트와 matchMedia 리스너가 각각 그린 띠의 색과 이벤트 횟수를 확인합니다. 별도 테스트에서 중복 등록과 해제, 한 번만 호출하는 옵션, 객체의 handleEvent, 콜백 순서, 숨겨진 탭에서의 프레임 처리를 검사합니다.
 - CSSOM View의 matchMedia.html, MediaQueryListEvent.html 및 MediaQueryList-addListener-removeListener.html에서 iframe을 사용하기 전 동기 검사 9개를 실행합니다. 원본 HTML을 저장하고 테스트할 때 첫 promise_test 이후와 iframe 생성 도우미를 제외합니다. 애니메이션 프레임 검사와 같은 원본 WPT 실행기를 사용합니다. 세 파일 전체의 통과를 의미하지 않습니다.
 - `compare-media.sh`는 미디어 조건 판정 중 HandleNegativeMediaFeatureValue, CompareValue, CompareDoubleValue와 LayoutUnit의 Epsilon을 추출합니다. 26.6 고정소수점 분모와 연산자 열거형을 제공하고 동일 입력 10만 쌍에 대해 정밀도 보정 전후의 판정 총 20만 건을 비교합니다. 일반 테스트에서 제외되는 compare_media를 이 스크립트가 별도로 실행합니다.
-- 선택적 비교 스크립트 여덟 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- 선택적 비교 스크립트 아홉 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
 - `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 및 전체 문자열 숫자 변환 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - `compare-format.sh`는 원본 V8의 다섯 문자열 출력 함수와 DoubleToAscii, FastDtoa, BignumDtoa, FastFixedDtoa, Dragonbox를 임시 실행 파일로 컴파일합니다. 메모리 복사와 해제, 정수 변환 및 나머지 계산에 표준 함수를 사용하고 비정규수를 유지합니다. 유한한 binary64 값 10만 건에 대해 10진수, 고정 소수점, 유효 자릿수, 자릿수를 지정하거나 생략한 지수 표기, 10진수 이외의 진법 출력을 비교합니다. 총 60만 문자열을 검사하며 일반 테스트에서 제외되는 `v8_format_differential`을 실행합니다.
@@ -160,14 +165,14 @@ MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽�
 | 문서 | 확인된 차이 |
 |---|---|
 | dom/nodes/Node-isConnected.html, dom/nodes/Node-parentNode.html | iframe 문서와 제거된 프레임의 수명 |
-| html/semantics/scripting-1/the-script-element/module/choice-of-error-1.html | 순환 참조 중 여러 구문 오류가 있을 때 시작 모듈에 따른 오류 선택 |
-| 같은 디렉터리의 instantiation-error-3.html, instantiation-error-4.html, instantiation-error-5.html | 내보내기 연결에 실패한 서로 다른 모듈에서 같은 오류 메시지가 반환됨 |
 
-`cargo test --frozen --test scripts modules::outstanding_module_errors -- --ignored --exact`로 모듈 문서 4개의 차이를 재현할 수 있습니다. 별도로 살펴본 concurrent-failed-imports.html은 공용 서버 로직과 Fetch API가 필요해 이 검사에 포함하지 않았습니다. 동시 실패 요청의 병합과 재시도 순서는 검증하지 못했습니다.
+별도로 살펴본 concurrent-failed-imports.html은 공용 서버 로직과 Fetch API가 필요해 이 검사에 포함하지 않았습니다. 동시 실패 요청의 병합과 재시도 순서는 검증하지 못했습니다.
+
+Boa가 공개하지 않는 모듈 요청 목록과 가져오기 및 내보내기 이름을 얻기 위해 임시 스코프에서 한 번 더 파싱합니다. Rust에서 그래프를 검사한 뒤 Boa가 최종 연결과 실행을 담당합니다. 동일 모듈 안에서 오류가 여러 개일 때의 진단 순서, 모든 구문 오류 메시지 및 스택 추적의 일치는 검증하지 않았습니다.
 
 모듈 스크립트는 Boa의 모듈 실행기를 사용합니다. 외부 JS와 JSON은 같은 출처에서만 가져오며 리디렉션과 비어 있지 않은 integrity 속성이 있는 요청은 건너뜁니다. 동적 외부 일반 스크립트는 파서가 요청하는 일반 스크립트와 문서당 16회 한도를 공유합니다. 모듈은 문서당 32회까지 요청합니다. 파일 접근은 허용하지 않습니다. 응답을 기다리는 동안 다른 탭은 계속 동작하지만 같은 문서의 JS 호출은 대기합니다. 이때 클릭은 보류하지 않고 무시합니다. 실제 Chromium의 모듈 병렬 로딩, async 실행 순서, 타이머와 최상위 await의 상호 작용, CORS 및 CSP, import map, CSS와 WebAssembly 모듈은 재현하지 못했습니다. HTMLScriptElement.supports는 classic과 module에만 참을 반환합니다.
 
-오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 여러 줄에 코드가 걸치거나 의존 모듈에서 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
+오류의 줄 번호는 한 줄에만 코드가 있는 인라인 스크립트에서 파서 위치로 계산합니다. 모듈 그래프 검사에서 발견한 구문 오류와 이름 연결 오류는 해당 소스 파일을 보고합니다. 여러 줄에 코드가 걸치거나 의존 모듈 실행 중에 발생한 예외의 파일명과 줄 번호는 부정확할 수 있습니다. 알 수 없는 위치와 열 번호는 0입니다.
 
 섀도 DOM, iframe, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOMException은 일부 이름과 코드에 한정됩니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
 

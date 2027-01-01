@@ -3,7 +3,7 @@
 // text with its parent, and never turns a URL into a filesystem operation.
 use boa_engine::{
     Context, JsArgs, JsError, JsNativeError, JsResult, JsString, JsValue, Module, NativeFunction,
-    Source, js_string,
+    js_string,
     module::{ModuleLoader, ModuleRequest, Referrer},
     object::{FunctionObjectBuilder, JsObject},
 };
@@ -16,6 +16,17 @@ use std::{
     rc::Rc,
 };
 use url::Url;
+mod graph;
+use graph::Record;
+type Cached = JsResult<Rc<Record>>;
+
+// Keep the stage separate from the JS exception. A script can catch and
+// rethrow a dynamic import rejection during evaluation of its own module.
+#[derive(Debug)]
+enum Fault {
+    Fetch,
+    Script { file: String, error: JsError },
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -46,8 +57,7 @@ pub struct Map {
     base: RefCell<String>,
     document: RefCell<Option<Url>>,
     dynamic: RefCell<VecDeque<Pending>>,
-    fetch_errors: RefCell<VecDeque<JsValue>>,
-    entries: RefCell<HashMap<(Url, Kind), JsResult<Module>>>,
+    entries: RefCell<HashMap<(Url, Kind), Cached>>,
 }
 
 pub fn init(data: &Value, cx: &Context) {
@@ -101,36 +111,26 @@ impl Map {
         Ok(())
     }
 
-    // Keep the rejection object itself. A user-thrown TypeError must
-    // never be mistaken for failure to fetch a module graph.
-    fn fetch_error(&self, cx: &mut Context) -> JsError {
-        let value = JsNativeError::typ()
-            .with_message("Module fetch failed")
-            .into_opaque(cx);
-        let mut recent = self.fetch_errors.borrow_mut();
-        if recent.len() == 64 {
-            recent.pop_front();
-        }
-        recent.push_back(value.clone().into());
-        JsError::from_opaque(value.into())
-    }
-
-    fn fetch(&self, url: Url, kind: Kind, cx: &mut Context) -> JsResult<Module> {
-        self.check(&url).map_err(|_| self.fetch_error(cx))?;
+    fn fetch(&self, url: Url, kind: Kind, cx: &mut Context) -> Result<Rc<Record>, Fault> {
+        self.check(&url).map_err(|_| Fault::Fetch)?;
         let key = (url, kind);
+        let at_url = |error| Fault::Script {
+            file: key.0.to_string(),
+            error,
+        };
         if let Some(cached) = self.entries.borrow().get(&key) {
-            return cached.clone();
+            return cached.clone().map_err(at_url);
         }
         if self.entries.borrow().len() >= 32 {
-            return Err(self.fetch_error(cx));
+            return Err(Fault::Fetch);
         }
         // Network failures are retryable. Syntax errors belong to the
         // module record and are cached with its URL and expected type.
         let text = request(&key.0, if kind == Kind::Json { "json" } else { "js" })
-            .map_err(|_| self.fetch_error(cx))?;
+            .map_err(|_| Fault::Fetch)?;
         let parsed = match kind {
-            Kind::JavaScript => parse(&text, key.0.as_str(), cx),
-            Kind::Json => Module::parse_json(JsString::from(text), cx),
+            Kind::JavaScript => Record::parse(&text, key.0.as_str(), cx),
+            Kind::Json => Module::parse_json(JsString::from(text), cx).map(Record::json),
         }
         .map_err(|err| match err.into_opaque(cx) {
             Ok(value) => JsError::from_opaque(value),
@@ -138,8 +138,9 @@ impl Map {
         });
         // Install the record before descending into dependencies so cycles
         // and diamond imports observe the same live export bindings.
-        self.entries.borrow_mut().insert(key, parsed.clone());
-        parsed
+        let result = parsed.clone().map_err(at_url);
+        self.entries.borrow_mut().insert(key, parsed);
+        result
     }
 }
 
@@ -203,14 +204,6 @@ pub fn checkpoint(cx: &mut Context) -> JsResult<()> {
     }
 }
 
-fn parse(source: &str, url: &str, cx: &mut Context) -> JsResult<Module> {
-    Module::parse(
-        Source::from_bytes(source).with_path(Path::new(url)),
-        None,
-        cx,
-    )
-}
-
 impl ModuleLoader for Map {
     async fn load_imported_module(
         self: Rc<Self>,
@@ -227,7 +220,15 @@ impl ModuleLoader for Map {
         let from = referrer.path().and_then(Path::to_str).unwrap_or(&base);
         let url = resolve(&request.specifier().to_std_string_lossy(), from)?;
         drop(base);
-        self.fetch(url, kind, &mut context.borrow_mut())
+        let cx = &mut context.borrow_mut();
+        self.fetch(url, kind, cx)
+            .and_then(|record| record.prepare(&self, cx))
+            .map_err(|fault| match fault {
+                Fault::Fetch => JsNativeError::typ()
+                    .with_message("Module fetch failed")
+                    .into(),
+                Fault::Script { error, .. } => error,
+            })
     }
 
     fn init_import_meta(self: Rc<Self>, meta: &JsObject, module: &Module, cx: &mut Context) {
@@ -268,29 +269,29 @@ pub fn start(
 ) {
     let map = cx.downcast_module_loader::<Map>().unwrap();
     let external = source.is_none();
+    let at_root = |error| Fault::Script {
+        file: url.into(),
+        error,
+    };
     let record = match source {
-        Some(text) => parse(text, url, cx),
+        Some(text) => Record::parse(text, url, cx).map_err(at_root),
         None => Url::parse(url)
-            .map_err(|_| map.fetch_error(cx))
+            .map_err(|_| Fault::Fetch)
             .and_then(|u| map.fetch(u, Kind::JavaScript, cx)),
     };
-    let event = match record.and_then(|m| evaluate(&m, cx)) {
+    let result = record
+        .and_then(|m| m.prepare(&map, cx))
+        .and_then(|m| evaluate(&m, cx).map_err(at_root));
+    let event = match result {
         Ok(()) => "load",
-        Err(e)
-            if e.as_opaque().is_some_and(|reason| {
-                map.fetch_errors
-                    .borrow()
-                    .iter()
-                    .any(|v| JsValue::same_value(v, reason))
-            }) =>
-        {
-            "error"
-        }
-        Err(e) => {
+        Err(Fault::Fetch) => "error",
+        Err(Fault::Script { file, error }) => {
             // Parse, link and execution failures are reported to the
             // global object. The external script itself still loaded.
-            let line = source.map_or(0, |s| crate::events::source_line(s, line));
-            crate::events::report_at(e, url, line, cx);
+            let line = source
+                .filter(|_| file == url)
+                .map_or(0, |s| crate::events::source_line(s, line));
+            crate::events::report_at(error, &file, line, cx);
             "load"
         }
     };
