@@ -1,7 +1,7 @@
 // Blink Blob::PopulateBlobData, NormalizeType and ClampSliceOffsets.
 // The backing store is private to this document, immutable and shared by slices.
 use super::*;
-use boa_engine::object::builtins::{JsDataView, JsTypedArray};
+use boa_engine::object::builtins::{JsDataView, JsSharedArrayBuffer, JsTypedArray};
 use std::{ops::Range, rc::Rc};
 
 #[derive(Clone)]
@@ -42,8 +42,16 @@ pub(super) enum Part {
     Buffer(JsArrayBuffer, Range<usize>),
 }
 
-pub(super) fn buffer(value: JsValue) -> JsResult<JsArrayBuffer> {
-    JsArrayBuffer::from_object(value.as_object().ok_or_else(invalid)?)
+// Blink's BufferSource conversion rejects shared backing stores for
+// these bindings, even if the view spans zero bytes.
+fn buffer(value: JsValue) -> JsResult<JsArrayBuffer> {
+    let obj = value.as_object().ok_or_else(invalid)?;
+    if JsSharedArrayBuffer::from_object(obj.clone()).is_ok() {
+        return Err(JsNativeError::typ()
+            .with_message("The provided ArrayBufferView value must not be shared.")
+            .into());
+    }
+    JsArrayBuffer::from_object(obj)
 }
 
 impl Part {

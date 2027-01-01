@@ -1,4 +1,4 @@
-# Chromium Rust 0.24.0
+# Chromium Rust 0.25.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -47,6 +47,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.23.0에서는 `pipeThrough()`와 `pipeTo()`로 스트림을 연결합니다. [시간별 강수량](examples/pipeline.html)은 메모리의 CSV 파일을 읽고 `TransformStream`에서 기준에 맞는 행을 고릅니다. `WritableStream`이 막대그래프와 합계를 갱신합니다. 필터를 바꾸면 `AbortController`로 이전 작업을 취소합니다.
 
 0.24.0에서는 `TextEncoderStream`과 `TextDecoderStream`을 지원합니다. 강수량 예제는 `file.stream().pipeThrough(new TextDecoderStream())`으로 바이트를 문자열로 바꿉니다. 한글이나 이모지가 두 입력에 나뉘어 들어오면 다음 입력을 기다려 한 글자로 복원합니다.
+
+0.25.0에서는 [메모리가 커지면](examples/memory.html) 예제처럼 `WebAssembly.Memory`로 64 KiB 단위의 메모리를 만들고 `grow()`로 확장할 수 있습니다. 일반 버퍼는 확장 시 이전 버퍼가 분리됩니다. 공유 버퍼는 이전에 만든 뷰에서도 그 범위 안의 변경을 계속 볼 수 있습니다. 메모리 하나의 상한은 64 MiB이며 WebAssembly 모듈의 컴파일과 실행은 아직 지원하지 않습니다.
 
 ## 실행 패키지
 
@@ -149,7 +151,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 정적 및 동적 모듈 가져오기와 `import.meta.resolve()`에 같은 규칙을 사용합니다. `imports`에서 개별 이름과 경로 접두사를 매핑하고 `scopes`에서 참조하는 스크립트 URL에 따라 규칙을 지정할 수 있습니다. `URL` 생성자와 `URL.parse()`, `URL.canParse()`, 주소 구성 요소의 조회와 변경을 지원합니다. `URLSearchParams`는 중복 키, 값으로 한정한 검색과 삭제, 정렬, 반복 중 변경, 폼 인코딩을 지원합니다. `FormData`에 문자열과 `Blob`, `File`을 넣고 읽을 수 있습니다. HTML 폼에서 값을 가져오거나 서버에 파일을 올리는 기능은 아직 없습니다.
 
-`Blob`과 `File`에서 `slice()`, `text()`, `arrayBuffer()`, `bytes()`를 지원합니다. 파일 이름은 데이터의 일부로만 취급하며 사용자 디스크의 경로로 열지 않습니다. `FileReader`의 읽기, 취소, 진행 이벤트와 `TextEncoder.encodeInto()`, `TextDecoder`의 연속 디코딩을 구현했습니다. 공유 메모리는 지원하지 않습니다.
+`Blob`과 `File`에서 `slice()`, `text()`, `arrayBuffer()`, `bytes()`를 지원합니다. 파일 이름은 데이터의 일부로만 취급하며 사용자 디스크의 경로로 열지 않습니다. `FileReader`의 읽기, 취소, 진행 이벤트와 `TextEncoder.encodeInto()`, `TextDecoder`의 연속 디코딩을 구현했습니다. 이 문자 변환 API에 공유 버퍼를 넘기면 고정한 Chromium 버전과 같이 TypeError가 발생합니다.
 
 `ReadableStream`의 기본 리더와 호출자가 버퍼를 넘기는 BYOB 리더, 비동기 반복, `tee()`를 지원합니다. 바이트 스트림의 읽기 요청에 넘긴 배열 버퍼는 분리되므로 결과의 `value`에서 새 뷰를 받아 사용하세요. `TransformStream`에서 변환한 데이터를 다른 스트림으로 전달할 때 목적지에 여유가 생기면 다음 읽기가 진행됩니다. 네트워크 응답 스트림과 문서 간 스트림 전송은 아직 지원하지 않습니다.
 

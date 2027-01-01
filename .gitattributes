@@ -19,3 +19,7 @@ script/tests/upstream/streams/transform-streams/errors.any-expected.txt whitespa
 script/tests/upstream/streams/transform-streams/general.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/streams/transform-streams/reentrant-strategies.any-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/encoding/streams/decode-utf8.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/encoding/textdecoder-copy.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/encoding/textdecoder-streaming.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/wasm/jsapi/memory/constructor-types.tentative.any-expected.txt whitespace=-blank-at-eof
+script/tests/upstream/wasm/jsapi/memory/type.tentative.any-expected.txt whitespace=-blank-at-eof

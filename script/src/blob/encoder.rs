@@ -21,7 +21,8 @@ fn encode_into(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<J
     }
     let text = args[0].to_string(cx)?;
     let view = JsUint8Array::from_object(args[1].as_object().ok_or_else(invalid)?)?;
-    let buffer = data::buffer(view.buffer(cx)?)?;
+    let buffer = JsArrayBuffer::from_object(view.buffer(cx)?.as_object().ok_or_else(invalid)?)
+        .map_err(|_| JsNativeError::typ().with_message("Failed to execute 'encodeInto' on 'TextEncoder': The provided Uint8Array value must not be shared."))?;
     let start = view.byte_offset(cx)?;
     let end = start + view.byte_length(cx)?;
     let (mut read, mut written) = (0usize, 0usize);

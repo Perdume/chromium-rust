@@ -32,6 +32,9 @@ pub struct SharedArrayBuffer {
     // Shared buffers cannot be detached.
     #[unsafe_ignore_trace]
     data: Arc<Inner>,
+    // A fixed-length WebAssembly memory buffer can expose just a prefix
+    // of the shared allocation. Old buffers retain their original length.
+    fixed_prefix: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -63,11 +66,26 @@ impl SharedArrayBuffer {
     pub fn empty() -> Self {
         Self {
             data: Arc::default(),
+            fixed_prefix: None,
         }
+    }
+
+    /// Alias a bounded prefix without exposing the rest of the allocation.
+    pub fn fixed_prefix(&self, len: usize) -> Option<Self> {
+        if !self.is_fixed_len() || len > self.len(Ordering::SeqCst) {
+            return None;
+        }
+        Some(Self {
+            data: self.data.clone(),
+            fixed_prefix: Some(len),
+        })
     }
 
     /// Gets the length of this `SharedArrayBuffer`.
     pub(crate) fn len(&self, ordering: Ordering) -> usize {
+        if let Some(len) = self.fixed_prefix {
+            return len;
+        }
         self.data
             .current_len
             .as_ref()
@@ -290,7 +308,7 @@ impl SharedArrayBuffer {
         // 5. Else,
         //     a. Let length be O.[[ArrayBufferMaxByteLength]].
         // 6. Return 𝔽(length).
-        Ok(buf.data.buffer.len().into())
+        Ok(buf.fixed_prefix.unwrap_or(buf.data.buffer.len()).into())
     }
 
     /// [`SharedArrayBuffer.prototype.grow ( newLength )`][spec].
@@ -540,6 +558,7 @@ impl SharedArrayBuffer {
             context.root_shape(),
             prototype,
             Self {
+                fixed_prefix: None,
                 data: Arc::new(Inner {
                     buffer: block,
                     current_len,

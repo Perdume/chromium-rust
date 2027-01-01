@@ -7,6 +7,7 @@ mod media;
 mod numbers;
 mod timers;
 mod uri;
+mod wasm_memory;
 mod web_url;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
@@ -59,6 +60,7 @@ impl Realm {
             navigator,
             Attribute::CONFIGURABLE | Attribute::ENUMERABLE,
         )?;
+        wasm_memory::install(&mut cx)?;
         blob::install(&mut cx)?;
         web_url::install(&mut cx)?;
         numbers::install(&mut cx)?;

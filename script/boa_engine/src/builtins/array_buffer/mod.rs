@@ -293,6 +293,17 @@ impl ArrayBuffer {
         Ok(())
     }
 
+    /// Set the host key on a newly allocated host-owned buffer. Only a
+    /// detach with the same key can subsequently take its byte block.
+    pub fn set_detach_key(&mut self, key: JsValue) {
+        self.detach_key = key;
+    }
+
+    /// Whether ordinary JavaScript transfer may detach this buffer.
+    pub fn is_transferable(&self) -> bool {
+        self.detach_key.is_undefined() && self.data.is_some()
+    }
+
     /// Detaches the inner data of this `ArrayBuffer`, returning the original buffer if still
     /// present.
     ///

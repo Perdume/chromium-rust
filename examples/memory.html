@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>메모리가 커지면</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f9;color:#182846;font:16px sans-serif}
+main{max-width:900px;margin:auto;padding:4.8vw 6vw}
+header,nav,section,footer{display:flex;align-items:center;justify-content:space-between}
+header,small,code{font:14px monospace}
+header{color:#566684;border-bottom:1px solid #ccd4e3;padding-bottom:16px}
+strong{letter-spacing:2px;color:#3054bc}
+h1{font-size:34px;letter-spacing:-1px;margin:22px 0 8px}
+p{color:#55657e;margin:0;line-height:1.6}
+nav{margin:22px 0 18px;gap:8px;flex-wrap:wrap}
+button{border:1px solid #b4c3db;border-radius:9px;color:#192d50;background:white;font:bold 16px sans-serif;padding:11px 20px}
+.on{border-color:#2649ad;background:#2649ad;color:white}
+#grow{margin-left:auto;background:#162744;color:white;border-color:#162744}
+article{background:white;border:1px solid #cad5e5;border-radius:16px;padding:24px 28px}
+small{color:#3252ab}
+section{margin:16px 0 22px;gap:8px}
+section div{flex:1;background:#edf0f6;border-radius:9px;height:78px;display:flex;justify-content:center;align-items:center;font:bold 17px monospace;color:#8391aa}
+div.used{background:#dce6ff;color:#1b44b5}
+div.first{background:#d3f1eb;color:#08654e}
+footer{border-top:1px solid #d7deec;padding-top:18px;flex-wrap:wrap;gap:12px;color:#596781}
+b{color:#192c54}
+#note{margin-top:18px;color:#32466a}
+</style>
+<main>
+<header><strong>MEMORY</strong><span>CHROMIUM RUST 0.25</span></header>
+<h1>메모리가 커지면</h1>
+<p>한 페이지씩 늘려 보세요. 처음 만든 버퍼의 크기와 첫 바이트 값이 어떻게 바뀌는지 확인할 수 있습니다.</p>
+<nav><button id="normal">일반</button><button id="shared">공유</button><button id="grow">한 페이지 추가</button></nav>
+<article>
+<small id="size"></small>
+<section><div id="p0"></div><div id="p1"></div><div id="p2"></div><div id="p3"></div></section>
+<footer><span>처음 만든 버퍼　<b id="old"></b></span><span>현재 첫 바이트　<b id="first"></b></span></footer>
+</article>
+<p id="note"></p>
+</main>
+<script>
+const el = id => document.getElementById(id);
+let memory, original, sharing;
+function show() {
+  const count = memory.buffer.byteLength / 65536;
+  el("normal").className = sharing ? "" : "on";
+  el("shared").className = sharing ? "on" : "";
+  el("size").textContent = count*64+" KiB  /  256 KiB";
+  for (let i=0; i<4; i++) {
+    const page=el("p"+i);
+    page.className=i===0?"first":i<count?"used":"";
+    page.textContent=i<count?"64 KiB":"–";
+  }
+  const bytes = new Uint8Array(memory.buffer);
+  el("old").textContent = original.byteLength ? "64 KiB · 첫 값 "+new Uint8Array(original)[0] : "분리됨";
+  el("first").textContent = bytes[0];
+  el("grow").textContent = count === 4 ? "처음부터" : "한 페이지 추가";
+  el("note").textContent = sharing ? "공유 버퍼는 확장한 뒤에도 처음 64 KiB를 함께 사용합니다." :
+    "일반 버퍼는 확장할 때 기존 데이터를 새 버퍼로 옮깁니다.";
+}
+function reset(shared) {
+  sharing=shared;
+  memory = new WebAssembly.Memory({initial:1,maximum:4,shared});
+  original=memory.buffer;
+  new Uint8Array(original)[0]=42;
+  show();
+}
+el("normal").addEventListener("click",()=>reset(false));
+el("shared").addEventListener("click",()=>reset(true));
+el("grow").addEventListener("click",()=>{
+  if (memory.buffer.byteLength===4*65536) return reset(sharing);
+  memory.grow(1);
+  new Uint8Array(memory.buffer)[0]++;
+  show();
+});
+reset(false);
+</script>
+</html>

@@ -241,26 +241,16 @@ fn known_file_api_differences() {
 }
 
 #[test]
-fn encoding_without_shared_memory() {
-    // WPT common/sab.js needs WebAssembly.Memory even to run the shared cases.
-    // Fail on any new mismatch, skipped test or change to these prerequisites.
-    for (name, total, known) in [
-        ("encodeInto", 111, 54),
-        ("textdecoder-copy", 2, 1),
-        ("textdecoder-streaming", 32, 16),
+fn encoding_shared_buffer_baselines() {
+    for (name, total) in [
+        ("encodeInto", 111),
+        ("textdecoder-copy", 2),
+        ("textdecoder-streaming", 32),
     ] {
         let result = fixture(&format!("encoding/{name}.any.js"), "");
-        assert_eq!(result["status"], 0);
-        assert_eq!(result["count"], total);
-        let failures = result["failures"].as_array().unwrap();
-        assert_eq!(failures.len(), known);
-        for failure in failures {
-            assert!(
-                failure[0].as_str().unwrap().contains("SharedArrayBuffer"),
-                "{failure}"
-            );
-            assert_eq!(failure[1], "not a constructor");
-        }
+        let expected =
+            fs::read_to_string(format!("{ROOT}/encoding/{name}.any-expected.txt")).unwrap();
+        super::events::check_result_baseline(&result, total, &expected);
     }
 }
 

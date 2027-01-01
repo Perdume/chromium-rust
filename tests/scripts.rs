@@ -21,7 +21,11 @@ fn binary() -> &'static PathBuf {
             return std::fs::canonicalize(exe).unwrap();
         }
         let dest = PathBuf::from(env!("CARGO_BIN_EXE_chromium-rust"));
-        std::fs::copy(support::worker(), dest.with_file_name("chromium-rust-js")).unwrap();
+        // Parallel test invocations may still have the previous worker
+        // running. Publish a complete executable by renaming a new inode.
+        let tmp = dest.with_file_name(format!(".chromium-rust-js-{}", std::process::id()));
+        std::fs::copy(support::worker(), &tmp).unwrap();
+        std::fs::rename(tmp, dest.with_file_name("chromium-rust-js")).unwrap();
         dest
     })
 }
@@ -158,6 +162,8 @@ mod parser;
 mod streams;
 #[path = "scripts/url.rs"]
 mod url;
+#[path = "scripts/wasm_memory.rs"]
+mod wasm_memory;
 
 #[test]
 fn page_uses_v8_numeric_conversions() {

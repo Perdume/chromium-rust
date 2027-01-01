@@ -84,7 +84,26 @@ fn decode(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValu
     let source = if first.is_undefined() {
         None
     } else {
-        Some(data::source(first.as_object().ok_or_else(invalid)?, cx)?.ok_or_else(invalid)?)
+        let obj = first.as_object().ok_or_else(invalid)?;
+        if boa_engine::object::builtins::JsSharedArrayBuffer::from_object(obj.clone()).is_ok() {
+            return Err(JsNativeError::typ().with_message("Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'.").into());
+        }
+        Some(
+            data::source(obj, cx)
+                .map_err(|e| {
+                    if let Some(native) = e.as_native() {
+                        return native
+                            .clone()
+                            .with_message(format!(
+                                "Failed to execute 'decode' on 'TextDecoder': {}",
+                                native.message()
+                            ))
+                            .into();
+                    }
+                    e
+                })?
+                .ok_or_else(invalid)?,
+        )
     };
     let stream = option(args.get_or_undefined(1), "stream", cx)?;
     let mut decoder = obj.downcast_mut::<TextDecoder>().unwrap();

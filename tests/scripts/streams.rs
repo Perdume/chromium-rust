@@ -60,23 +60,13 @@ fn stream_differences() {
             "../../script/tests/upstream/streams/readable-streams/general.any-expected.txt"
         ),
     );
-    let result = fixture(
-        "streams/readable-byte-streams/non-transferable-buffers.any.js",
-        "",
+    passing(
+        &[(
+            "streams/readable-byte-streams/non-transferable-buffers.any.js",
+            4,
+        )],
+        4,
     );
-    assert_eq!(result["status"], 0);
-    assert_eq!(result["count"], 4);
-    let failures = result["failures"].as_array().unwrap();
-    assert_eq!(failures.len(), 4);
-    for failure in failures {
-        assert!(
-            failure[1]
-                .as_str()
-                .unwrap()
-                .contains("WebAssembly is not defined"),
-            "{failure}"
-        );
-    }
 }
 
 #[test]
@@ -320,11 +310,10 @@ fn encoding_streams() {
         ],
         102,
     );
-    // common/sab.js needs WebAssembly.Memory. Registration stops after
-    // the five ArrayBuffer cases, before SAB and the two detached cases.
-    assert_eq!(
-        fixture("encoding/streams/decode-utf8.any.js", ""),
-        json!({"status":1,"count":5,"failures":[]})
+    super::events::check_result_baseline(
+        &fixture("encoding/streams/decode-utf8.any.js", ""),
+        12,
+        include_str!("../../script/tests/upstream/encoding/streams/decode-utf8.any-expected.txt"),
     );
 }
 

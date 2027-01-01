@@ -146,7 +146,7 @@ pub(super) fn serialize(
             graph.copies.insert(obj.clone(), fresh.clone());
             ports.push((obj, fresh));
         } else if let Ok(buffer) = JsArrayBuffer::from_object(obj.clone()) {
-            if buffer.data().is_none() || buffers.iter().any(|(o, _)| o == &obj) {
+            if !buffer.borrow().data().is_transferable() || buffers.iter().any(|(o, _)| o == &obj) {
                 return failed(cx);
             }
             buffers.push((obj, buffer));
@@ -163,7 +163,9 @@ pub(super) fn serialize(
     }
     // User getters can reenter the serializer. Revalidate every transferable
     // before changing any endpoint or detaching any backing store.
-    if buffers.iter().any(|(_, b)| b.data().is_none())
+    if buffers
+        .iter()
+        .any(|(_, b)| !b.borrow().data().is_transferable())
         || ports
             .iter()
             .any(|(p, _)| p.downcast_ref::<Port>().unwrap().detached)

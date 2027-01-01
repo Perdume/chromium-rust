@@ -170,6 +170,14 @@ pub(super) fn check_result_baseline(result: &serde_json::Value, count: usize, ex
     assert_eq!(result["status"], 0);
     assert_eq!(result["count"], count);
     let mut observed = String::from("This is a testharness.js-based test.\n");
+    if expected
+        .lines()
+        .nth(1)
+        .is_some_and(|s| s.starts_with("Found "))
+    {
+        let failures = result["failures"].as_array().unwrap().len();
+        writeln!(observed, "Found {failures} FAIL, 0 TIMEOUT, 0 NOTRUN.").unwrap();
+    }
     for failure in result["failures"].as_array().unwrap() {
         writeln!(
             observed,
