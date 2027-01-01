@@ -97,7 +97,7 @@ fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
         && url.len() <= 65536
     {
         let fields = req.headers.downcast_ref::<Headers>().unwrap().snapshot();
-        let mut frame = json!({"id":id,"mode":settings.mode,"credentials":settings.credentials,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity,"keepalive":settings.keepalive});
+        let mut frame = json!({"id":id,"mode":settings.mode,"cache":settings.cache,"credentials":settings.credentials,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity,"keepalive":settings.keepalive});
         let mut size = frame.to_string().len();
         if size > 131072 {
             complete(id, Err(failed()), cx)?;

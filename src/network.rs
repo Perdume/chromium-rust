@@ -13,6 +13,7 @@ use url::Url;
 #[derive(Clone)]
 pub struct Client {
     web: ureq::Agent,
+    preflights: Arc<Mutex<cors::Cache>>,
 }
 
 impl Client {
@@ -36,9 +37,12 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.34 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.35 (Linux; Blitz)")
             .build();
-        Self { web: config.into() }
+        Self {
+            web: config.into(),
+            preflights: Default::default(),
+        }
     }
     fn get(&self, url: &Url) -> Result<ureq::http::Response<ureq::Body>, String> {
         if !matches!(url.scheme(), "http" | "https")

@@ -1,5 +1,8 @@
 // services/network/{public/cpp/cors/cors,cors/preflight_controller,
 // cors/preflight_result}.cc. Only the host can authorize a network hop.
+mod cache;
+pub(super) use cache::{Cache, Mode};
+use std::time::Instant;
 #[path = "../../script/src/fetch/safelist.rs"]
 mod safelist;
 use std::collections::HashSet;
@@ -149,9 +152,24 @@ impl Cors {
         url: &Url,
         method: &str,
         headers: &HeaderMap,
+        mode: Mode,
     ) -> Option<()> {
         let names = unsafe_names(headers);
         if safelist::simple_method(method) && names.is_empty() {
+            return Some(());
+        }
+        let key = if mode == Mode::Disabled {
+            None
+        } else {
+            cache::Key::new(self, url)
+        };
+        // Release the lock before any network operation. Contemporaneous
+        // requests may independently preflight the same URL.
+        if mode == Mode::Normal
+            && let Some(key) = &key
+            && let Ok(mut cache) = client.preflights.lock()
+            && cache.permits(key, self, method, &names, Instant::now())
+        {
             return Some(());
         }
         let mut req = Request::builder()
@@ -176,19 +194,16 @@ impl Cors {
         }
         let h = response.headers();
         self.check(h)?;
-        let methods = tokens(h, "access-control-allow-methods", false)?;
-        let allowed = tokens(h, "access-control-allow-headers", true)?;
-        if !(safelist::simple_method(method)
-            || methods.contains(method)
-            || !self.include && methods.contains("*"))
-        {
+        let result = cache::Permission::parse(self, h, Instant::now())?;
+        if !result.allows(self, method, &names) {
             return None;
         }
-        let wildcard = !self.include && allowed.contains("*");
-        names
-            .iter()
-            .all(|&s| allowed.contains(s) || wildcard && s != "authorization")
-            .then_some(())
+        if let Some(key) = key
+            && let Ok(mut cache) = client.preflights.lock()
+        {
+            cache.insert(key, result);
+        }
+        Some(())
     }
 }
 

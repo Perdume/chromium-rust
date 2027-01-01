@@ -242,7 +242,10 @@ fn known_file_api_differences() {
         "{ROOT}/{dir}/filereader_readAsText_blob_type_charset.any-expected.txt"
     ))
     .unwrap();
-    super::events::check_baseline(&script, 3, &expected);
+    // Drive all three asynchronous loadend callbacks with the File API
+    // fixture's virtual clock, independent of time spent on other tests.
+    let report = run(vec![script]);
+    super::events::check_result_baseline(&report, 3, &expected);
 }
 
 #[test]

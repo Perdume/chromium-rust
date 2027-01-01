@@ -6,11 +6,7 @@ use super::{
     network_fetch::{fixture_page, header},
 };
 use serde_json::json;
-use std::{
-    collections::{HashMap, HashSet},
-    net::TcpListener,
-    sync::Mutex,
-};
+use std::{collections::HashMap, net::TcpListener, sync::Mutex};
 
 fn run(page: String) -> (String, Vec<String>) {
     let listeners: Vec<_> = (0..2)
@@ -25,7 +21,8 @@ fn run(page: String) -> (String, Vec<String>) {
         .replace("{{ports[http][0]}}", &ports[0])
         .replace("{{ports[http][1]}}", &ports[1]);
     let origin = format!("http://localhost:{}", ports[0]);
-    let preflights = Mutex::new(HashSet::new());
+    let preflights = Mutex::new(HashMap::new());
+    let counts = Mutex::new(HashMap::<String, u32>::new());
     serve_listeners(
         "/fetch/api/cors/test.html",
         "localhost",
@@ -76,6 +73,18 @@ fn run(page: String) -> (String, Vec<String>) {
                             {
                                 mime += &format!("\r\nAccess-Control-Allow-Origin: {value}");
                             }
+                            if params.contains_key("clear-stash") {
+                                let cleared = preflights.lock().unwrap().remove(&token).is_some();
+                                return (
+                                    status,
+                                    mime,
+                                    if cleared {
+                                        b"1".to_vec()
+                                    } else {
+                                        b"0".to_vec()
+                                    },
+                                );
+                            }
                             if params.contains_key("credentials") {
                                 mime += "\r\nAccess-Control-Allow-Credentials: true";
                             }
@@ -96,11 +105,46 @@ fn run(page: String) -> (String, Vec<String>) {
                                 if let Some(code) = params.get("preflight_status") {
                                     status = format!("{code} Status");
                                 }
-                                preflights.lock().unwrap().insert(token);
+                                let requested =
+                                    header(h, "access-control-request-headers").map(str::to_owned);
+                                let agent = header(h, "user-agent").unwrap().to_owned();
+                                preflights.lock().unwrap().insert(token, (requested, agent));
                             } else {
-                                let did = u8::from(preflights.lock().unwrap().contains(&token));
+                                let stash = preflights.lock().unwrap();
+                                let did = u8::from(stash.contains_key(&token));
+                                if params.contains_key("checkUserAgentHeaderInPreflight") {
+                                    assert_eq!(
+                                        header(h, "user-agent"),
+                                        Some(stash[&token].1.as_str())
+                                    );
+                                }
+                                if params.contains_key("control_request_headers")
+                                    && let Some((Some(names), _)) = stash.get(&token)
+                                {
+                                    mime += &format!("\r\nX-Control-Request-Headers: {names}");
+                                }
                                 mime += &format!(
-                                    "\r\nAccess-Control-Expose-Headers: x-did-preflight, x-origin\r\nx-origin: {origin}\r\nx-did-preflight: {did}"
+                                    "\r\nAccess-Control-Expose-Headers: x-did-preflight, x-origin, x-control-request-headers\r\nx-origin: {origin}\r\nx-did-preflight: {did}"
+                                );
+                            }
+                        }
+                        "/cache" => {
+                            let mut counts = counts.lock().unwrap();
+                            let count = counts.entry(path.to_string()).or_default();
+                            if method == "OPTIONS" {
+                                *count += 1;
+                                let age = if query == "zero" { "0" } else { "3600" };
+                                mime += &format!(
+                                    "\r\nAccess-Control-Max-Age: {age}\r\nAccess-Control-Allow-Headers: X-A, X-B\r\nAccess-Control-Allow-Methods: PUT, PATCH"
+                                );
+                            } else {
+                                data = count.to_string().into_bytes();
+                            }
+                            // An OPTIONS permission must never authorize reading a
+                            // subsequent response that lacks its own allow-origin.
+                            if header(h, "x-a") != Some("revoke") {
+                                mime += &format!(
+                                    "\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true"
                                 );
                             }
                         }
@@ -198,4 +242,44 @@ fn response_validation() {
 #[test]
 fn preflight_star() {
     fixture("preflight-star.any", 34)
+}
+#[test]
+fn preflight_cache() {
+    fixture("preflight-cache.any", 2)
+}
+#[test]
+fn preflight_methods_and_headers() {
+    fixture("preflight.any", 22)
+}
+
+#[test]
+fn cached_preflight_does_not_cache_responses() {
+    let (title,requests)=run(r##"<!doctype html><body><script>
+    async function run(){
+        const url="http://localhost:{{ports[http][1]}}/cache";
+        async function check(expected,options={},tail=""){
+            const r=await fetch(url+tail,{method:"PUT",headers:{"X-A":"one"},...options});
+            const seen=await r.text();
+            if(seen!==String(expected))throw new Error(tail+JSON.stringify(options)+": "+seen+" expected "+expected);
+        }
+        await check(1);
+        await check(1,{method:"PATCH",headers:{"X-B":"two"}},"#fragment");
+        await check(2,{credentials:"include"});
+        await check(2,{cache:"force-cache"});
+        await check(3,{cache:"no-cache"});
+        await check(4,{cache:"reload"});
+        await check(4);
+        await check(1,{cache:"no-store"},"?fresh");
+        await check(2,{},"?fresh");
+        await check(2,{},"?fresh");
+        await check(1,{},"?zero");
+        await check(2,{},"?zero");
+        const denied=await fetch(url,{method:"PUT",headers:{"X-A":"revoke"}}).catch(e=>e);
+        if(!(denied instanceof TypeError))throw new Error("exposed cached response");
+        return "passed";
+    }
+    run().then(v=>document.title=v,e=>document.title=String(e));
+    </script>"##.into());
+    assert_eq!(title, "passed", "{requests:?}");
+    assert_eq!(requests.len(), 1 + 13 + 8);
 }

@@ -1,7 +1,7 @@
 // Window.fetch IPC boundary. The document URL is owned by the browser.
 // Validate each redirect before opening a connection, including after a
 // same-origin first hop. Never use the navigation agent's cookie jar.
-use super::cors::Cors;
+use super::cors::{Cors, Mode};
 use crate::blink::integrity;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ use url::Url;
 
 pub struct Fetch {
     cors: Option<Cors>,
+    cache: Mode,
     url: Url,
     method: String,
     headers: HeaderMap,
@@ -71,6 +72,10 @@ impl Fetch {
             Some(Cors::new(origin, frame["credentials"].as_str()?)?)
         } else {
             None
+        };
+        let cache = match frame.get("cache") {
+            Some(value) => Mode::parse(value.as_str()?)?,
+            None => Mode::Normal,
         };
         let method = frame["method"].as_str()?;
         let redirect = frame["redirect"].as_str()?;
@@ -160,6 +165,7 @@ impl Fetch {
             .or_insert(HeaderValue::from_static("ko-KR,ko;q=0.9,en;q=0.8"));
         Some(Self {
             cors,
+            cache,
             url,
             method: method.into(),
             headers,
@@ -182,7 +188,7 @@ impl Fetch {
                 return None;
             }
             if let Some(cors) = &self.cors {
-                cors.preflight(client, &self.url, &self.method, &self.headers)?;
+                cors.preflight(client, &self.url, &self.method, &self.headers, self.cache)?;
                 if owner.strong_count() == 0 {
                     return None;
                 }
