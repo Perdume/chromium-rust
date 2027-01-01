@@ -123,6 +123,20 @@ impl Page {
         }
         page
     }
+    pub fn poll_tab(&mut self, visible: bool) -> bool {
+        use crate::script::Mode;
+        let mode = match (self.scripts, visible) {
+            (Mode::Live, false) => Mode::Background,
+            (Mode::Background, true) => Mode::Live,
+            _ => return self.poll_scripts(),
+        };
+        self.scripts = mode;
+        if self.worker.is_some() {
+            crate::script::evaluate(self, Vec::new(), None);
+        }
+        self.poll_scripts();
+        true
+    }
     pub fn poll_scripts(&mut self) -> bool {
         self.images.apply(&mut self.doc);
         let batch = self
@@ -132,12 +146,14 @@ impl Page {
             crate::script::evaluate(self, batch, None);
             return true;
         }
-        if self.scripts == crate::script::Mode::Live
-            && self
-                .worker
-                .as_ref()
-                .and_then(|w| w.delay())
-                .is_some_and(|d| d.is_zero())
+        if matches!(
+            self.scripts,
+            crate::script::Mode::Live | crate::script::Mode::Background
+        ) && self
+            .worker
+            .as_ref()
+            .and_then(|w| w.delay())
+            .is_some_and(|d| d.is_zero())
         {
             return crate::script::pump(self, 0).unwrap_or_else(|e| {
                 eprintln!("JavaScript: {e}");

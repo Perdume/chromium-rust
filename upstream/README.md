@@ -20,6 +20,10 @@
 | Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
 | Blink platform/timer.cc 및 .h | script/src/timers/mod.rs | TimerBase::RunInternal의 누락된 주기 건너뛰기와 AugmentRepeatInterval의 다음 실행 시점 보정 |
 | Blink frame/universal_global_scope.cc, timing/performance.cc | script/src/timers/mod.rs, src/script.rs, src/window.rs | queueMicrotask의 콜백 실행과 예외 처리, performance.now와 timeOrigin 일부, 창의 타이머 대기 시간 연동 |
+| Blink frame/window.idl, local_dom_window.cc, dom/frame_request_callback_collection.cc 및 .h, scripted_animation_controller.cc | script/src/timers/frames.rs | 웹에 노출되는 콜백의 ID, 취소, 프레임별 실행 목록 확정, 표준 및 webkit 접두사 API |
+| Blink page/page_animator.cc, animation/document_timeline.cc, Viz begin_frame_args.h | script/src/timers/frames.rs, src/engine.rs, src/browser.rs | 문서의 상대 시각과 기존 방식의 절대 시각, 기본 60Hz 간격, 비활성 탭의 프레임 보류 |
+| Blink timing/time_clamper.cc 및 .h | script/src/timers/clock.rs | ClampTimeResolution, ThresholdFor, ToDouble, MurmurHash3, 부호 및 오버플로 처리 |
+| Blink dom/document.cc, execution_context/execution_context.cc | script/src/main.rs | hidden과 visibilityState, visibilitychange 전송, 콜백 예외에 대한 error 이벤트 일부 |
 | Blink html_srcset_parser.cc | src/blink/srcset.rs | 후보 구분, w·h·x 유효성 검사, 밀도 정규화와 중복 제거, 일반 및 구형 선택 방식, 고밀도 후보 재사용 |
 | Blink sizes_attribute_parser.cc, sizes_math_function_parser.cc | src/blink/sizes.rs | 조건에 따른 길이 선택, 스칼라와 길이 구분, calc·min·max·clamp 계산 |
 | Blink html_image_element.cc | src/blink/images.rs, src/blink/tree.rs | FindBestFitImageFromPictureParent, SelectSourceURL, SetBestFitURLAndDPRFromImageCandidate 일부와 DOM 연결 |
@@ -51,6 +55,12 @@ git diff --exit-code -- tests/upstream script/tests/upstream script/src/numbers/
 cmp script/tests/upstream/parse-int-float.js ../reference/v8/test/mjsunit/parse-int-float.js
 cmp script/tests/upstream/hex-parsing.js ../reference/v8/test/mjsunit/hex-parsing.js
 cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
+wpt=../reference/third_party/blink/web_tests/external/wpt
+cmp script/tests/upstream/testharness.js "$wpt/resources/testharness.js"
+for file in script/tests/upstream/animation-frames/*.html; do
+    cmp "$file" "$wpt/html/webappapis/animation-frames/${file##*/}"
+done
+./upstream/compare-time.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -64,16 +74,21 @@ cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
 - V8의 원본 mjsunit/uri.js를 수정 없이 읽고 두 가지 검증 함수를 제공해 실행합니다. 별도 테스트는 잘못된 UTF-8, 홀로 남은 서로게이트와 모든 UTF-16 코드 단위의 escape 왕복을 확인합니다.
 - V8의 mjsunit/parse-int-float.js 원본을 실행해 진법, 접두사, 형 변환 중 예외 순서, Number와 전역 함수의 동일성을 확인합니다. hex-parsing.js에서는 16진수 리터럴 6개의 입력과 기대값을 추출해 parseInt로 검사합니다. 별도 테스트는 유한한 binary64 지수 2,047개마다 가수 4개를 골라 총 8,188개 값을 십진수로 바꾼 뒤 복원합니다.
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
-- 선택적 비교 스크립트 세 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
+- 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
+- `compare-time.sh`는 검증된 Blink 파일에서 TimeClamper 메서드 본문을 추출해 C++20으로 컴파일합니다. time-reference.cc로 동일한 시드와 정수 시간 10만 쌍을 공급해 100µs와 5µs 해상도의 결과 20만 건을 비교합니다. 정수 최솟값과 최댓값, 부호, 100억µs 경계가 포함됩니다. 일반 테스트에서 제외되는 compare_time_clamper를 별도로 실행합니다.
+- 선택적 비교 스크립트 네 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
 - `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
 
 ## 현재 차이
 
-창에서는 탭마다 별도 JS 프로세스가 타이머를 관리합니다. 브라우저가 다음 실행 시점에 해당 프로세스를 호출하고, 한 번에 콜백 64개 또는 약 4ms를 처리한 후 제어를 돌려받습니다. 콜백 하나를 실행하는 도중에는 중단하지 않습니다. 탭 가시성이나 절전 상태에 따른 스케줄링과 입력 우선순위, 전역 작업 큐는 Blink와 차이가 있습니다. performance.now는 JS 환경 생성 시각부터 100µs 단위로 계산하며 Chromium의 시간 정밀도 조정 전체를 구현하지 않았습니다. 문자열 타이머에는 CSP와 Trusted Types 정책을 적용하지 않습니다.
+창에서 문서마다 별도 JS 프로세스가 타이머와 프레임 콜백을 관리합니다. 한 번에 타이머 콜백 64개 또는 약 4ms까지 처리하고, 한 프레임의 콜백을 실행한 직후에는 브라우저에 제어를 돌려줍니다. 개별 콜백이나 한 프레임의 실행 목록을 도중에 중단하지 않습니다. 탭을 전환하면 비활성 탭의 프레임만 보류합니다. 창 최소화와 가림 상태, 백그라운드 타이머 제한, 절전 상태와 입력 우선순위는 반영하지 않습니다. 문자열 타이머에는 CSP와 Trusted Types 정책을 적용하지 않습니다.
 
-헤드리스에서는 가상 시간에 맞춰 Date와 performance.now를 함께 진행합니다. 문서 로드 중에는 가상 시간을 멈추고, 로딩을 기다린 후 각 타이머의 만료 시점으로 이동합니다. Chromium의 가상 시간 제어와 네트워크 연동 전체를 재현하지 못합니다. 단일 출력의 타이머 실행 횟수를 4,096개로 제한하며 문서별 CPU와 메모리 제한도 적용합니다.
+프레임 간격은 Viz의 기본값 16,666µs로 고정합니다. 실제 디스플레이와의 동기화, 내부 콜백 큐, 비디오 콜백과 전체 애니메이션 생명주기는 구현하지 않았습니다. JS 환경을 만든 시각을 기준으로 프레임 시각과 performance.now에 문서별 100µs 보정을 적용합니다. 독립된 프로세스에서 무작위 시드를 설정하므로 같은 가상 시각에서도 표시값이 한 단계 달라질 수 있습니다. 5µs 경로는 비교 검사에서만 사용합니다. document.timeline.currentTime은 프레임 콜백 실행 때만 갱신합니다. 오류 이벤트의 소스 위치, 취소와 전파 방식은 제한적입니다.
+
+헤드리스에서는 가상 시간에 맞춰 Date와 performance.now를 함께 진행합니다. 문서 로드 중에는 가상 시간을 멈추고, 로딩을 기다린 뒤 타이머나 프레임의 다음 실행 시점으로 이동합니다. 두 시점이 같으면 프레임을 먼저 실행합니다. Chromium의 가상 시간 제어와 네트워크 연동 전체를 재현하지 못합니다. 단일 출력에서 타이머 실행과 프레임 갱신은 합계 4,096회까지 허용하고 문서별 CPU와 메모리 제한도 적용합니다.
 
 자바스크립트 숫자 리터럴 파싱, 일반 Number 생성자와 암시적 형 변환에는 Boa가 관여합니다. V8의 parseFloat는 fast_float를 호출합니다. Rust 실행기는 유효한 접두사를 직접 읽은 뒤 이식한 Strtod를 사용합니다. 큰 수의 정수 연산에는 num-bigint를 사용합니다. QNaN 비트 패턴, JIT 최적화 및 GC 동작은 비교 대상에서 제외했습니다.
 

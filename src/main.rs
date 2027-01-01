@@ -30,7 +30,7 @@ struct Options {
     /// 문서 영역을 PNG 파일에 그린 뒤 종료합니다.
     #[arg(long)]
     screenshot: Option<PathBuf>,
-    /// 헤드리스 출력 전 가상 타이머를 진행할 밀리초 수 (기본값 0).
+    /// 헤드리스 출력 전 가상 타이머와 애니메이션 프레임을 진행할 밀리초 수 (기본값 0).
     #[arg(long, value_name = "MS")]
     virtual_time_budget: Option<u32>,
     /// 로컬 HTML 파일을 임시 프로필로 엽니다.
@@ -112,7 +112,7 @@ impl Engine {
             Viewport::new(1200, 720, 1., Default::default()),
         )
     }
-    fn web(&self, url: &str, source: &str, zoom: f32) -> Page {
+    fn web(&self, url: &str, source: &str, zoom: f32, visible: bool) -> Page {
         let mut viewport = self.viewport.clone();
         viewport.zoom = zoom;
         Page::parse(
@@ -120,7 +120,11 @@ impl Engine {
             url,
             &self.fonts,
             Some(self.resources.clone()),
-            self.scripts,
+            if self.scripts == script::Mode::Live && !visible {
+                script::Mode::Background
+            } else {
+                self.scripts
+            },
             viewport,
         )
     }
@@ -145,10 +149,10 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
         return Err("한 번에 한 페이지만 렌더링할 수 있습니다.".into());
     }
     let mut page = if let Some(path) = opts.file {
-        engine.web("about:blank", &blink::decoder::file(path)?, 1.)
+        engine.web("about:blank", &blink::decoder::file(path)?, 1., true)
     } else if let Some(url) = opts.urls.first() {
         let (dest, source) = engine.client.page(url)?;
-        engine.web(&dest, &source, 1.)
+        engine.web(&dest, &source, 1., true)
     } else {
         engine.internal(&home::home(None, false, 0, &[]))
     };

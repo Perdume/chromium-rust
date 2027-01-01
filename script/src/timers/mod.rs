@@ -1,13 +1,16 @@
 // Rust translation of Blink DOMTimer, ScheduledAction, TimerBase::RunInternal
 // and UniversalGlobalScope::queueMicrotask. See upstream/NOTICES and LGPL-2.1.
+mod clock;
+pub mod frames;
 use boa_engine::{
     Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source,
-    context::time::{Clock, FixedClock, StdClock},
+    context::time::{Clock, StdClock},
     job::PromiseJob,
     js_string,
     object::{JsObject, ObjectInitializer},
     property::Attribute,
 };
+use clock::{TimeClamper, VirtualClock};
 use std::{
     collections::{BTreeMap, HashMap},
     rc::Rc,
@@ -39,9 +42,11 @@ struct Timer {
 
 // A separate sequence keeps FIFO ordering even when IDs wrap or are reused.
 type Key = (u64, u64);
-#[derive(Default)]
 struct Coordinator {
-    clock: Option<Rc<FixedClock>>,
+    clock: Option<Rc<VirtualClock>>,
+    wall_origin_ms: i64,
+    clamper: TimeClamper,
+    frames: frames::Frames,
     origin_us: u64,
     last_id: i32,
     sequence: u64,
@@ -93,6 +98,13 @@ impl Coordinator {
 
     fn deadline(&self) -> Option<u64> {
         self.tasks.first_key_value().map(|(&(due, _), _)| due)
+    }
+
+    fn next_wake(&self) -> Option<u64> {
+        self.deadline()
+            .into_iter()
+            .chain(self.frames.deadline)
+            .min()
     }
 
     fn take_ready(&mut self, now: u64) -> Option<Rc<Action>> {
@@ -161,7 +173,7 @@ fn microtask(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValu
     cx.enqueue_job(
         PromiseJob::new(move |cx| {
             if let Err(e) = callback.call(&JsValue::undefined(), &[], cx) {
-                eprintln!("queueMicrotask: {e}");
+                crate::report_exception(e, cx);
             }
             Ok(JsValue::undefined())
         })
@@ -176,7 +188,7 @@ fn elapsed(cx: &Context) -> u64 {
 }
 
 pub fn next_delay(cx: &Context) -> Option<u64> {
-    let due = cx.get_data::<Coordinator>()?.deadline()?;
+    let due = cx.get_data::<Coordinator>()?.next_wake()?;
     Some(due.saturating_sub(elapsed(cx)))
 }
 
@@ -191,7 +203,7 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
     };
     let limit = if clock.is_some() { 4096 } else { 64 };
     for _ in 0..limit {
-        let Some(due) = Coordinator::get(cx).deadline() else {
+        let Some(due) = Coordinator::get(cx).next_wake() else {
             return Ok(());
         };
         if due > end {
@@ -199,16 +211,27 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
         }
         let mut now = elapsed(cx);
         if let Some(clock) = &clock {
-            clock.forward(due.saturating_sub(now) / 1000);
+            clock.advance_to(due);
             now = elapsed(cx);
         } else if now > end {
             return Ok(());
+        }
+        if due > now {
+            return Ok(());
+        }
+        if Coordinator::get(cx).frames.deadline == Some(due) {
+            frames::service(cx, now)?;
+            if clock.is_none() {
+                // Ship this frame to the compositor before running more tasks.
+                return Ok(());
+            }
+            continue;
         }
         let Some(action) = Coordinator::get(cx).take_ready(now) else {
             return Ok(());
         };
         if let Err(e) = action.execute(cx) {
-            eprintln!("timer: {e}");
+            crate::report_exception(e, cx);
         }
         let jobs = cx.run_jobs();
         Coordinator::get(cx).level = 0;
@@ -216,19 +239,19 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
     }
     if clock.is_some()
         && Coordinator::get(cx)
-            .deadline()
+            .next_wake()
             .is_some_and(|due| due <= end)
     {
         return Err(JsNativeError::range()
-            .with_message("Virtual timer task limit exceeded")
+            .with_message("Virtual task limit exceeded")
             .into());
     }
     Ok(())
 }
 
 pub fn context(virtual_time: bool) -> JsResult<Context> {
-    let origin = StdClock::new().system_time_millis() as u64;
-    let clock = virtual_time.then(|| Rc::new(FixedClock::from_millis(origin)));
+    let origin = StdClock::new().system_time_millis();
+    let clock = virtual_time.then(|| Rc::new(VirtualClock::new(origin)));
     let mut cx = if let Some(clock) = &clock {
         Context::builder().clock(clock.clone()).build()?
     } else {
@@ -237,11 +260,29 @@ pub fn context(virtual_time: bool) -> JsResult<Context> {
     cx.insert_data(Coordinator {
         clock,
         origin_us: (cx.clock().now().nanos_since_epoch() / 1000) as u64,
-        ..Default::default()
+        wall_origin_ms: origin,
+        clamper: TimeClamper(
+            getrandom::u64()
+                .map_err(|_| JsNativeError::error().with_message("Could not initialize clock"))?,
+        ),
+        frames: Default::default(),
+        last_id: 0,
+        sequence: 0,
+        level: 0,
+        clamp_zero_interval: false,
+        tasks: BTreeMap::new(),
+        ids: HashMap::new(),
     });
     let performance = ObjectInitializer::new(&mut cx)
         .function(
-            NativeFunction::from_fn_ptr(|_, _, cx| Ok(((elapsed(cx) / 100) as f64 / 10.).into())),
+            NativeFunction::from_fn_ptr(|_, _, cx| {
+                Ok(cx
+                    .get_data::<Coordinator>()
+                    .unwrap()
+                    .clamper
+                    .milliseconds(elapsed(cx))
+                    .into())
+            }),
             js_string!("now"),
             0,
         )
@@ -274,8 +315,12 @@ pub fn context(virtual_time: bool) -> JsResult<Context> {
         1,
         NativeFunction::from_fn_ptr(microtask),
     )?;
+    frames::install(&mut cx)?;
     Ok(cx)
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod frame_tests;

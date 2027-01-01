@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>프레임마다 달라지는 속도</title>
+<style>
+body { margin:0; background:#f6f6ef; color:#163637; font:16px sans-serif }
+main { max-width:740px; margin:0 auto; padding:5vw 6vw }
+small { color:#116756; font:14px monospace; letter-spacing:2px }
+h1 { font-size:32px; margin:10px 0 }
+p { color:#456561; line-height:1.55; margin:0 0 22px }
+section { margin-bottom:22px }
+header, footer { display:flex; align-items:center; justify-content:space-between }
+header { margin-bottom:8px }
+strong { font-size:17px }
+code { font:17px monospace; color:#314e4d }
+div { height:13px; background:#dfe7df; border-radius:10px }
+i { display:block; height:100%; width:0%; border-radius:10px; background:#117663 }
+#slow { background:#d57142 }
+#fast { background:#4861bf }
+footer { border-top:1px solid #c9d5ce; padding-top:20px; margin-top:30px }
+button { font:16px sans-serif; color:white; background:#175748; border:0; border-radius:8px; padding:12px 20px }
+</style>
+<main>
+<small>CHROMIUM RUST / ANIMATION FRAMES</small>
+<h1>프레임마다 달라지는 속도</h1>
+<p>세 막대는 동시에 출발해 2초 후에 도착합니다.<br>각 프레임에서 같은 시각을 받아 이동 거리를 다르게 계산합니다.</p>
+<section><header><strong>일정한 속도</strong><code id="linear-value">0%</code></header><div><i id="linear"></i></div></section>
+<section><header><strong>점점 빠르게</strong><code id="slow-value">0%</code></header><div><i id="slow"></i></div></section>
+<section><header><strong>점점 느리게</strong><code id="fast-value">0%</code></header><div><i id="fast"></i></div></section>
+<footer><button id="replay">다시 실행</button><code id="clock">0 / 2000 ms</code></footer>
+</main>
+<script>
+const node = id => document.getElementById(id);
+let frame;
+function show(id, ratio) {
+  const width = Math.round(ratio * 100) + '%';
+  node(id).style.width = width;
+  node(id + '-value').textContent = width;
+}
+function start() {
+  if (frame !== undefined) cancelAnimationFrame(frame);
+  const origin = performance.now();
+  function step(time) {
+    const elapsed = Math.max(0, Math.min(2000, Math.round(time - origin)));
+    const t = elapsed / 2000;
+    show('linear', t);
+    show('slow', t * t);
+    show('fast', 1 - (1 - t) * (1 - t));
+    node('clock').textContent = elapsed + ' / 2000 ms';
+    if (elapsed < 2000) frame = requestAnimationFrame(step);
+  }
+  frame = requestAnimationFrame(step);
+}
+node('replay').addEventListener('click', start);
+start();
+</script>
+</html>

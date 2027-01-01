@@ -184,6 +184,7 @@ impl Browser {
                     "about:blank",
                     self.local.as_deref().unwrap_or(""),
                     self.current().zoom,
+                    true,
                 ))
             }
             "rust:bookmarks" | "rust:history" => {
@@ -215,7 +216,7 @@ impl Browser {
             }
         }
     }
-    pub fn next_timer_delay(&self) -> Option<std::time::Duration> {
+    pub fn next_script_delay(&self) -> Option<std::time::Duration> {
         self.tabs
             .iter()
             .filter_map(|tab| tab.page.as_ref()?.worker.as_ref()?.delay())
@@ -224,7 +225,7 @@ impl Browser {
     pub fn poll(&mut self) {
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
             if let Some(page) = tab.page.as_mut()
-                && page.poll_scripts()
+                && page.poll_tab(idx == self.active)
             {
                 self.dirty |= idx == self.active;
                 if let Some((title, _)) = self
@@ -241,7 +242,9 @@ impl Browser {
                 tab.fetch = None;
                 tab.page = Some(match result {
                     Ok((dest, source)) => {
-                        let page = self.engine.web(&dest, &source, tab.zoom);
+                        let page = self
+                            .engine
+                            .web(&dest, &source, tab.zoom, idx == self.active);
                         tab.items[tab.index] = dest.clone();
                         let history = &mut self.profile.data.history;
                         history.retain(|(_, url)| url != &dest);
@@ -583,6 +586,37 @@ mod tests {
         assert!(destination("javascript:alert(1)", 0).is_none());
     }
     #[test]
+    fn inactive_tab_suspends_frames_until_reactivated() {
+        use std::time::{Duration, Instant};
+        let opts = <Options as clap::Parser>::parse_from(["app", "--temporary"]);
+        let mut app = Browser::new(Engine::new(&opts), opts).unwrap();
+        app.local = Some(r#"<title>start</title><script>
+            document.addEventListener('visibilitychange', () => document.title += '/' + document.visibilityState);
+            requestAnimationFrame(() => document.title += '/frame');
+        </script>"#.into());
+        app.new_tab("rust:local".into());
+        app.action("new");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(45));
+        app.poll();
+        assert_eq!(app.tabs[1].title(), "start/hidden");
+        assert!(app.next_script_delay().is_none());
+        app.action("prev");
+        let start = Instant::now();
+        while !app.current().title().ends_with("/frame") {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "{}",
+                app.current().title()
+            );
+            app.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(app.current().title(), "start/hidden/visible/frame");
+        assert!(app.next_script_delay().is_none());
+    }
+
+    #[test]
     fn live_timers_end_on_navigation_and_tab_close() {
         use std::time::{Duration, Instant};
         let opts = <Options as clap::Parser>::parse_from(["app", "--temporary"]);
@@ -626,7 +660,7 @@ mod tests {
                 .text()
                 .contains("after")
         );
-        assert!(app.next_timer_delay().is_some());
+        assert!(app.next_script_delay().is_some());
         app.action("history");
         assert!(!running(second));
         assert!(running(first));
@@ -634,7 +668,7 @@ mod tests {
         assert_eq!(pid(&app), first);
         app.action("close");
         assert!(!running(first));
-        assert!(app.next_timer_delay().is_none());
+        assert!(app.next_script_delay().is_none());
     }
 
     #[test]

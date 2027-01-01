@@ -13,6 +13,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub enum Mode {
     Disabled,
     Live,
+    Background,
     Virtual,
 }
 
@@ -114,7 +115,7 @@ impl Worker {
             }
             let idx = ids.len();
             let key = el.attr(web_atoms::LocalName::from("id")).unwrap_or("");
-            selectors.entry(tag).or_insert(json!(idx));
+            selectors.entry(&tag).or_insert(json!(idx));
             if !key.is_empty() {
                 selectors.insert(format!("#{key}"), json!(idx));
             }
@@ -130,7 +131,7 @@ impl Worker {
                 break;
             };
             remaining = left;
-            let mut item = json!({"id":key,"textContent":text,"innerText":text,"style":{}});
+            let mut item = json!({"id":key,"tagName":tag.to_ascii_uppercase(),"textContent":text,"innerText":text,"style":{}});
             if el.is_html_img() {
                 for name in ["srcset", "sizes"] {
                     let value = el.attr(web_atoms::LocalName::from(name)).unwrap_or("");
@@ -170,6 +171,7 @@ impl Worker {
     fn run(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
         let viewport = page.doc.viewport();
         let (width, height) = viewport.logical_size();
+        request["visible"] = json!(page.scripts != Mode::Background);
         request["viewport"] = json!([width.round(), height.round(), viewport.scale()]);
         let mut images = Vec::new();
         let mut remaining = 1_000_000usize;
@@ -194,7 +196,7 @@ impl Worker {
         }
         let received = Instant::now();
         let mut data: Value = serde_json::from_str(&line)?;
-        self.wake_at = data["nextTimerUs"]
+        self.wake_at = data["nextWakeUs"]
             .as_u64()
             .and_then(|us| received.checked_add(Duration::from_micros(us)));
         let mut changed = false;

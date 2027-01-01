@@ -29,6 +29,32 @@ fn lookup(this: &JsValue, args: &[JsValue], cx: &mut Context, by_id: bool) -> Js
         .get(n as u32, cx)
 }
 
+// The worker currently mirrors a bounded, static list of elements.
+fn by_tag(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let name = args
+        .first()
+        .ok_or_else(|| boa_engine::JsNativeError::typ().with_message("Missing tag name"))?
+        .to_string(cx)?
+        .to_std_string_escaped()
+        .to_ascii_uppercase();
+    let all = name == "*";
+    let key = JsString::from(name);
+    let nodes = JsArray::from_object(
+        this.to_object(cx)?
+            .get(js_string!("_nodes"), cx)?
+            .to_object(cx)?,
+    )?;
+    let result = JsArray::new(cx)?;
+    for i in 0..nodes.length(cx)?.min(2048) {
+        if let Some(node) = nodes.get(i as u32, cx)?.as_object()
+            && (all || node.get(js_string!("tagName"), cx)?.as_string().as_ref() == Some(&key))
+        {
+            result.push(node, cx)?;
+        }
+    }
+    Ok(result.into())
+}
+
 fn add_listener(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     if let [event, callback, ..] = args
         && event.as_string() == Some(js_string!("click"))
@@ -45,17 +71,21 @@ fn add_listener(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<
 
 // Document::SetReadyState and FinishedParsing dispatch synchronously.
 // Each collection is per document or per window, not shared across tabs.
+const EVENTS: &[&str] = &[
+    "DOMContentLoaded",
+    "readystatechange",
+    "load",
+    "error",
+    "visibilitychange",
+    "webkitvisibilitychange",
+];
+
 fn on_lifecycle(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let [event, f, ..] = args else {
         return Ok(JsValue::undefined());
     };
     let name = event.to_string(cx)?.to_std_string_escaped();
-    if f.is_callable()
-        && matches!(
-            name.as_str(),
-            "DOMContentLoaded" | "readystatechange" | "load"
-        )
-    {
+    if f.is_callable() && EVENTS.contains(&name.as_str()) {
         let target = this.as_object().unwrap_or_else(|| cx.global_object());
         let key = JsString::from(format!("_events_{name}"));
         if let Some(list) = target.get(key, cx)?.as_object() {
@@ -66,6 +96,26 @@ fn on_lifecycle(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<
 }
 
 fn dispatch(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context) -> JsResult<()> {
+    dispatch_event(target, receiver, name, None, cx)
+}
+
+fn report_exception(error: boa_engine::JsError, cx: &mut Context) {
+    eprintln!("script: {error}");
+    let window = cx.global_object();
+    if let Ok(value) = error.into_opaque(cx)
+        && let Err(e) = dispatch_event(&window, &window, "error", Some(value), cx)
+    {
+        eprintln!("error event: {e}");
+    }
+}
+
+fn dispatch_event(
+    target: &JsObject,
+    receiver: &JsObject,
+    name: &str,
+    error: Option<JsValue>,
+    cx: &mut Context,
+) -> JsResult<()> {
     let events = receiver
         .get(JsString::from(format!("_events_{name}")), cx)?
         .to_object(cx)?;
@@ -80,6 +130,21 @@ fn dispatch(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context
         )
         .property(js_string!("type"), JsString::from(name), Attribute::empty())
         .build();
+    let mut handler_args = None;
+    if let Some(error) = error {
+        let message = error
+            .to_string(cx)
+            .unwrap_or(js_string!("Uncaught exception"));
+        event.create_data_property_or_throw(js_string!("error"), error.clone(), cx)?;
+        event.create_data_property_or_throw(js_string!("message"), message.clone(), cx)?;
+        handler_args = Some([
+            message.into(),
+            js_string!("").into(),
+            0.into(),
+            0.into(),
+            error,
+        ]);
+    }
     let args = [JsValue::from(event)];
     let this = JsValue::from(receiver.clone());
     let handler = receiver.get(JsString::from(format!("on{name}")), cx)?;
@@ -89,8 +154,15 @@ fn dispatch(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context
         } else {
             events.get(i as u32, cx)?
         };
+        let params: &[JsValue] = if i == count
+            && let Some(values) = &handler_args
+        {
+            values
+        } else {
+            &args
+        };
         if let Some(f) = value.as_callable()
-            && let Err(e) = f.call(&this, &args, cx)
+            && let Err(e) = f.call(&this, params, cx)
         {
             eprintln!("event: {e}");
         }
@@ -135,7 +207,26 @@ impl Realm {
         }
         let selectors = JsValue::from_json(&data["selectors"], &mut cx)?;
         let title = JsString::from(data["title"].as_str().unwrap_or_default());
+        let timeline = timers::frames::timeline(&mut cx);
+        let visible = data["visible"] != false;
+        timers::frames::set_visible(&mut cx, visible);
         let doc = ObjectInitializer::new(&mut cx)
+            .property(js_string!("timeline"), timeline, Attribute::ENUMERABLE)
+            .function(
+                NativeFunction::from_fn_ptr(by_tag),
+                js_string!("getElementsByTagName"),
+                1,
+            )
+            .property(js_string!("hidden"), !visible, Attribute::CONFIGURABLE)
+            .property(
+                js_string!("visibilityState"),
+                if visible {
+                    js_string!("visible")
+                } else {
+                    js_string!("hidden")
+                },
+                Attribute::CONFIGURABLE,
+            )
             .property(js_string!("title"), title, Attribute::all())
             .property(js_string!("_nodes"), nodes.clone(), Attribute::empty())
             .property(js_string!("_selectors"), selectors, Attribute::empty())
@@ -164,7 +255,7 @@ impl Realm {
                     .writable(true),
                 &mut cx,
             )?;
-            for name in ["DOMContentLoaded", "readystatechange", "load"] {
+            for name in EVENTS {
                 receiver.define_property_or_throw(
                     JsString::from(format!("_events_{name}")),
                     PropertyDescriptor::builder().value(JsArray::new(&mut cx)?),
@@ -180,7 +271,14 @@ impl Realm {
             &mut cx,
         )?;
         cx.register_global_property(js_string!("document"), doc.clone(), Attribute::empty())?;
-        cx.register_global_property(js_string!("window"), cx.global_object(), Attribute::empty())?;
+        for name in [
+            js_string!("window"),
+            js_string!("self"),
+            js_string!("parent"),
+            js_string!("top"),
+        ] {
+            cx.register_global_property(name, cx.global_object(), Attribute::empty())?;
+        }
         Ok(Self {
             cx,
             doc,
@@ -191,6 +289,33 @@ impl Realm {
         // Refresh the host's viewport and current image candidates before
         // dispatching callbacks so a zoom/resize preserves element identity.
         let cx = &mut self.cx;
+        if let Some(visible) = data["visible"].as_bool()
+            && timers::frames::set_visible(cx, visible)
+        {
+            let state = if visible {
+                js_string!("visible")
+            } else {
+                js_string!("hidden")
+            };
+            for (key, value) in [
+                (js_string!("hidden"), JsValue::from(!visible)),
+                (js_string!("visibilityState"), state.into()),
+            ] {
+                self.doc.define_property_or_throw(
+                    key,
+                    PropertyDescriptor::builder()
+                        .value(value)
+                        .configurable(true),
+                    cx,
+                )?;
+            }
+            let window = cx.global_object();
+            for name in ["visibilitychange", "webkitvisibilitychange"] {
+                dispatch(&self.doc, &self.doc, name, cx)?;
+                dispatch(&self.doc, &window, name, cx)?;
+            }
+            cx.run_jobs()?;
+        }
         if let Some(view) = data["viewport"].as_array() {
             for (name, n) in ["innerWidth", "innerHeight", "devicePixelRatio"]
                 .into_iter()
@@ -255,7 +380,7 @@ impl Realm {
             } else if let Some(source) = item.as_str()
                 && let Err(e) = self.cx.eval(Source::from_bytes(source))
             {
-                eprintln!("script: {e}");
+                report_exception(e, &mut self.cx);
             }
             self.cx.run_jobs()?;
         }
@@ -320,9 +445,7 @@ impl Realm {
             }
             nodes.push(item);
         }
-        Ok(
-            json!({"title":title,"nodes":nodes,"clicks":clicks,"nextTimerUs":timers::next_delay(cx)}),
-        )
+        Ok(json!({"title":title,"nodes":nodes,"clicks":clicks,"nextWakeUs":timers::next_delay(cx)}))
     }
 }
 
@@ -411,7 +534,7 @@ mod tests {
         for i in 1..=2 {
             page.click(0, "").unwrap();
             let snapshot = page.snapshot().unwrap();
-            assert_eq!(snapshot["nextTimerUs"], 10_000);
+            assert_eq!(snapshot["nextWakeUs"], 10_000);
             assert_eq!(snapshot["nodes"][0]["textContent"], (i - 1).to_string());
             timers::pump(&mut page.cx, i * 10).unwrap();
             assert_eq!(
