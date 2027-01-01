@@ -119,6 +119,10 @@ fn child(ids: &[NodeId], value: NodeOrText<Handle>) -> NodeOrText<NodeId> {
     }
 }
 impl Stream {
+    pub(crate) fn quirks(&self) -> bool {
+        self.parser.tokenizer.sink.sink.mode.get() == QuirksMode::Quirks
+    }
+
     pub fn new(doc: &BaseDocument, source: &str) -> Self {
         let mut opts = ParseOpts::default();
         opts.tree_builder.drop_doctype = false;

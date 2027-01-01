@@ -90,6 +90,7 @@ pub struct Queue {
     asynchronous: Vec<Script>,
     deferred: VecDeque<Script>,
     loading: bool,
+    pub(crate) quirks: bool,
     parser: Option<Box<tree::Stream>>,
     origin: Option<Url>,
     resources: Option<Arc<Resources>>,
@@ -232,6 +233,7 @@ impl Queue {
         }
         let parser = self.parser.as_mut().unwrap();
         let script = parser.advance(doc, doctype, order);
+        self.quirks = parser.quirks();
         // Process newly inserted, connected HTML meta elements in parser order
         // before the next script runs. Template contents are detached.
         for id in parser.meta.drain(..) {

@@ -88,7 +88,13 @@ impl TreeSink for Sink<'_> {
         &h.name
     }
     fn parse_error(&self, _: Cow<'static, str>) {}
-    fn set_quirks_mode(&self, _: QuirksMode) {}
+    fn set_quirks_mode(&self, mode: QuirksMode) {
+        if kind(&self.document.node) == 9 {
+            update(&self.document.node, |n| {
+                n.quirks = mode == QuirksMode::Quirks
+            });
+        }
+    }
     fn create_element(&self, name: QualName, attrs: Vec<Attr>, _: ElementFlags) -> Handle {
         let node = element(
             &name.local,

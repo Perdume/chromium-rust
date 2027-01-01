@@ -180,6 +180,7 @@ pub fn resume(
 }
 
 pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Context) -> JsResult<()> {
+    update(doc, |n| n.quirks = data["quirks"] == true);
     if let Some(name) = data["doctype"].as_str() {
         edit::link(
             doc,

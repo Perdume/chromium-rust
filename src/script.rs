@@ -398,6 +398,7 @@ impl Worker {
         input["virtualTime"] = json!(page.scripts == Mode::Virtual);
         input["scripts"] = Value::Array(scripts);
         input["doctype"] = json!(page.doctype);
+        input["quirks"] = json!(page.queue.quirks);
         input["title"] = json!(page.title);
         Ok((
             Self {

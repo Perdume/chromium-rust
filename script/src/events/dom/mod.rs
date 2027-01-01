@@ -3,6 +3,7 @@
 mod attributes;
 mod bridge;
 pub(super) mod canvas;
+mod tokens;
 use std::collections::BTreeMap;
 mod edit;
 pub(crate) mod fonts;
@@ -28,6 +29,7 @@ pub(in crate::events) struct Node {
     children: Vec<JsObject>,
     lists: [Option<JsObject>; 2],
     classes: Option<JsObject>,
+    quirks: bool,
     started: bool,
     image: Option<Box<pictures::Image>>,
     canvas_context: Option<JsObject>,
@@ -170,6 +172,7 @@ fn target(
             registrations: vec![],
             content: None,
             classes: None,
+            quirks: false,
             started: false,
             image: (kind == 1 && name == "IMG").then(Box::default),
             canvas_context: None,
@@ -428,6 +431,12 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
                 .into()
         }
         "src" | "language" | "charset" | "integrity" => attr(o, key).unwrap_or_default().into(),
+        "compatMode" => JsString::from(if get(o, |n| n.quirks) {
+            "BackCompat"
+        } else {
+            "CSS1Compat"
+        })
+        .into(),
         "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
         "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),
         "body" | "head" => nullable(
@@ -459,7 +468,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             }
             JsString::from(units.as_slice()).into()
         }
-        "classList" => attributes::classes(o, cx)?,
+        "classList" => tokens::classes(o, cx)?,
         "attributes" => attributes::map(o, cx)?,
         "type" => attr(o, "type").unwrap_or_default().into(),
         "id" | "className" => attr(o, if key == "id" { "id" } else { "class" })
@@ -771,6 +780,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             change_attr(o, key, value, cx)?;
             Ok(JsValue::undefined())
         }
+        "getElementsByClassName" => lists::by_class(o, required(args, 0)?.to_string(cx)?, cx),
         "querySelector" | "getElementById" | "querySelectorAll" | "getElementsByTagName" => {
             let query = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
             if name == "getElementsByTagName" {
@@ -1225,7 +1235,12 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         bind(p, &[("getElementById", 1)], &[], cx)?;
     }
     for p in [&element, &doc] {
-        bind(p, &[("getElementsByTagName", 1)], &[], cx)?;
+        bind(
+            p,
+            &[("getElementsByTagName", 1), ("getElementsByClassName", 1)],
+            &[],
+            cx,
+        )?;
     }
     bind(
         &node,
@@ -1288,6 +1303,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             "documentElement",
             "documentURI",
             "URL",
+            "compatMode",
             "doctype",
             "currentScript",
             "scripts",

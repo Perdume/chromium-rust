@@ -7,6 +7,7 @@ use boa_engine::{JsSymbol, object::builtins::JsProxy, property::PropertyKey};
 enum Source {
     Children(JsObject, bool),
     Tags(JsObject, String),
+    Classes(JsObject, Vec<JsString>, bool),
     Window(JsObject, JsString),
     Static(Vec<JsObject>),
 }
@@ -24,6 +25,16 @@ impl Source {
                             || get(n, |v| v.name.to_std_string_lossy().eq_ignore_ascii_case(q)))
                 })
                 .collect(),
+            Self::Classes(_, names, _) if names.is_empty() => vec![],
+            Self::Classes(root, names, quirks) => descendants(root)
+                .filter(|node| {
+                    kind(node) == 1
+                        && attr(node, "class").is_some_and(|raw| {
+                            let classes = tokens::split(&raw, *quirks);
+                            names.iter().all(|name| classes.contains(name))
+                        })
+                })
+                .collect(),
             Self::Window(doc, name) => descendants(doc).filter(|n| matches_name(n, name)).collect(),
             Self::Static(items) => items.clone(),
         }
@@ -31,7 +42,9 @@ impl Source {
     fn wrap(self, cx: &mut Context) -> JsResult<JsObject> {
         let proto = &cx.get_data::<State>().unwrap().prototypes;
         let proto = match self {
-            Self::Children(_, true) | Self::Tags(..) | Self::Window(..) => &proto.html_collection,
+            Self::Children(_, true) | Self::Tags(..) | Self::Classes(..) | Self::Window(..) => {
+                &proto.html_collection
+            }
             _ => &proto.node_list,
         }
         .clone();
@@ -111,6 +124,14 @@ pub(super) fn live(o: &JsObject, elements: bool, cx: &mut Context) -> JsResult<J
     let value = Source::Children(o.clone(), elements).wrap(cx)?;
     update(o, |n| n.lists[slot] = Some(value.clone()));
     Ok(value.into())
+}
+// ClassCollection captures the document mode at creation. The descendants
+// and their attributes remain live, including on disconnected subtrees.
+pub(super) fn by_class(root: &JsObject, raw: JsString, cx: &mut Context) -> JsResult<JsValue> {
+    let quirks = owner(root).is_some_and(|doc| get(&doc, |n| n.quirks));
+    Source::Classes(root.clone(), tokens::split(&raw, quirks), quirks)
+        .wrap(cx)
+        .map(Into::into)
 }
 pub(super) fn tags(o: &JsObject, q: String, cx: &mut Context) -> JsResult<JsValue> {
     Ok(Source::Tags(o.clone(), q).wrap(cx)?.into())
