@@ -14,7 +14,7 @@ strong{letter-spacing:2px;color:#3054bc}
 h1{font-size:34px;letter-spacing:-1px;margin:22px 0 8px}
 p{color:#55657e;margin:0;line-height:1.6}
 nav{margin:22px 0 18px;gap:8px;flex-wrap:wrap}
-button{border:1px solid #b4c3db;border-radius:9px;color:#192d50;background:white;font:bold 16px sans-serif;padding:11px 20px}
+button{border:1px solid #b4c3db;border-radius:9px;color:#192d50;background:white;font:bold 16px sans-serif;padding:11px 16px}
 .on{border-color:#2649ad;background:#2649ad;color:white}
 #grow{margin-left:auto;background:#162744;color:white;border-color:#162744}
 article{background:white;border:1px solid #cad5e5;border-radius:16px;padding:24px 28px}
@@ -28,10 +28,16 @@ b{color:#192c54}
 #note{margin-top:18px;color:#32466a}
 </style>
 <main>
-<header><strong>MEMORY</strong><span>CHROMIUM RUST 0.25</span></header>
+<header><strong>MEMORY</strong><span>CHROMIUM RUST 0.26</span></header>
 <h1>메모리가 커지면</h1>
 <p>한 페이지씩 늘려 보세요. 처음 만든 버퍼의 크기와 첫 바이트 값이 어떻게 바뀌는지 확인할 수 있습니다.</p>
-<nav><button id="normal">일반</button><button id="shared">공유</button><button id="grow">한 페이지 추가</button></nav>
+<nav>
+<button id="normal">일반 고정</button>
+<button id="variable">일반 가변</button>
+<button id="shared">공유 고정</button>
+<button id="growing">공유 가변</button>
+<button id="grow">한 페이지 추가</button>
+</nav>
 <article>
 <small id="size"></small>
 <section><div id="p0"></div><div id="p1"></div><div id="p2"></div><div id="p3"></div></section>
@@ -41,11 +47,11 @@ b{color:#192c54}
 </main>
 <script>
 const el = id => document.getElementById(id);
-let memory, original, sharing;
+const modes=["normal","variable","shared","growing"];
+let memory, original, mode;
 function show() {
   const count = memory.buffer.byteLength / 65536;
-  el("normal").className = sharing ? "" : "on";
-  el("shared").className = sharing ? "on" : "";
+  for(const id of modes) el(id).className = id===mode ? "on" : "";
   el("size").textContent = count*64+" KiB  /  256 KiB";
   for (let i=0; i<4; i++) {
     const page=el("p"+i);
@@ -53,27 +59,35 @@ function show() {
     page.textContent=i<count?"64 KiB":"–";
   }
   const bytes = new Uint8Array(memory.buffer);
-  el("old").textContent = original.byteLength ? "64 KiB · 첫 값 "+new Uint8Array(original)[0] : "분리됨";
+  el("old").textContent = original.byteLength ? original.byteLength/1024+" KiB · 첫 값 "+new Uint8Array(original)[0] : "분리됨";
   el("first").textContent = bytes[0];
   el("grow").textContent = count === 4 ? "처음부터" : "한 페이지 추가";
-  el("note").textContent = sharing ? "공유 버퍼는 확장한 뒤에도 처음 64 KiB를 함께 사용합니다." :
-    "일반 버퍼는 확장할 때 기존 데이터를 새 버퍼로 옮깁니다.";
+  el("note").textContent = {
+    normal:"일반 고정 버퍼는 확장할 때 기존 데이터를 새 버퍼로 옮깁니다.",
+    variable:"일반 가변 버퍼는 처음 만든 버퍼의 크기가 메모리와 함께 늘어납니다.",
+    shared:"공유 고정 버퍼는 확장한 뒤에도 처음 64 KiB를 함께 사용합니다.",
+    growing:"공유 가변 버퍼는 처음 만든 버퍼에서도 새 페이지를 읽고 쓸 수 있습니다."
+  }[mode];
 }
-function reset(shared) {
-  sharing=shared;
+function reset(id) {
+  mode=id;
+  const shared = id==="shared" || id==="growing";
   memory = new WebAssembly.Memory({initial:1,maximum:4,shared});
-  original=memory.buffer;
+  original = id==="variable" || id==="growing" ?
+    memory.toResizableBuffer() : memory.toFixedLengthBuffer();
   new Uint8Array(original)[0]=42;
   show();
 }
-el("normal").addEventListener("click",()=>reset(false));
-el("shared").addEventListener("click",()=>reset(true));
+for(const id of modes) el(id).addEventListener("click",()=>reset(id));
 el("grow").addEventListener("click",()=>{
-  if (memory.buffer.byteLength===4*65536) return reset(sharing);
-  memory.grow(1);
+  const next = memory.buffer.byteLength+65536;
+  if (next>4*65536) return reset(mode);
+  if (mode==="variable") original.resize(next);
+  else if (mode==="growing") original.grow(next);
+  else memory.grow(1);
   new Uint8Array(memory.buffer)[0]++;
   show();
 });
-reset(false);
+reset("normal");
 </script>
 </html>

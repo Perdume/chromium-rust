@@ -1,4 +1,4 @@
-# Chromium Rust 0.25.0
+# Chromium Rust 0.26.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -48,7 +48,9 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.24.0에서는 `TextEncoderStream`과 `TextDecoderStream`을 지원합니다. 강수량 예제는 `file.stream().pipeThrough(new TextDecoderStream())`으로 바이트를 문자열로 바꿉니다. 한글이나 이모지가 두 입력에 나뉘어 들어오면 다음 입력을 기다려 한 글자로 복원합니다.
 
-0.25.0에서는 [메모리가 커지면](examples/memory.html) 예제처럼 `WebAssembly.Memory`로 64 KiB 단위의 메모리를 만들고 `grow()`로 확장할 수 있습니다. 일반 버퍼는 확장 시 이전 버퍼가 분리됩니다. 공유 버퍼는 이전에 만든 뷰에서도 그 범위 안의 변경을 계속 볼 수 있습니다. 메모리 하나의 상한은 64 MiB이며 WebAssembly 모듈의 컴파일과 실행은 아직 지원하지 않습니다.
+0.25.0에서는 [메모리가 커지면](examples/memory.html) 예제처럼 `WebAssembly.Memory`로 64 KiB 단위의 메모리를 만들고 `grow()`로 확장할 수 있습니다. 일반 고정 버퍼는 확장 시 이전 버퍼가 분리됩니다. 공유 고정 버퍼는 이전에 만든 뷰에서도 그 범위 안의 변경을 계속 볼 수 있습니다. 메모리 하나의 상한은 64 MiB이며 WebAssembly 모듈의 컴파일과 실행은 아직 지원하지 않습니다.
+
+0.26.0에서는 `toResizableBuffer()`와 `toFixedLengthBuffer()`로 메모리의 버퍼 형식을 전환합니다. `maximum`을 지정한 메모리를 가변 버퍼로 전환하면 일반 버퍼는 `resize()`로, 공유 버퍼는 `grow()`로 크기를 늘릴 수 있습니다. [메모리 예제](examples/memory.html)에서 네 가지 형식으로 페이지를 추가하고 처음 만든 버퍼의 크기와 첫 바이트 값을 비교할 수 있습니다.
 
 ## 실행 패키지
 

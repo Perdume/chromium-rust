@@ -209,6 +209,20 @@ pub struct ArrayBuffer {
 
     /// The `[[ArrayBufferDetachKey]]` internal slot.
     detach_key: JsValue,
+    // A worker can have less address space than the declared memory maximum.
+    wasm_limit: Option<u64>,
+}
+
+/// A WebAssembly page contains 64 KiB, even for memory64.
+pub const WASM_PAGE_SIZE: u64 = 65536;
+
+fn check_wasm_resize(old: usize, new: u64, limit: u64) -> JsResult<()> {
+    if new < old as u64 || new > limit || !new.is_multiple_of(WASM_PAGE_SIZE) {
+        return Err(JsNativeError::range()
+            .with_message("Invalid WebAssembly memory growth")
+            .into());
+    }
+    Ok(())
 }
 
 impl ArrayBuffer {
@@ -217,6 +231,7 @@ impl ArrayBuffer {
             data: Some(data),
             max_byte_len: None,
             detach_key,
+            wasm_limit: None,
         }
     }
 
@@ -275,6 +290,7 @@ impl ArrayBuffer {
                 .into());
         };
 
+        let wasm_limit = self.wasm_limit;
         let Some(buf) = self.vec_mut() else {
             return Err(JsNativeError::typ()
                 .with_message("ArrayBuffer.resize: cannot resize a detached buffer")
@@ -289,14 +305,23 @@ impl ArrayBuffer {
                 .into());
         }
 
+        if let Some(limit) = wasm_limit {
+            check_wasm_resize(buf.len(), new_byte_length, limit)?;
+            buf.try_reserve_exact(new_byte_length as usize - buf.len())
+                .map_err(|_| {
+                    JsNativeError::range().with_message("Cannot grow WebAssembly memory")
+                })?;
+        }
         buf.resize(new_byte_length as usize, 0);
         Ok(())
     }
 
-    /// Set the host key on a newly allocated host-owned buffer. Only a
-    /// detach with the same key can subsequently take its byte block.
-    pub fn set_detach_key(&mut self, key: JsValue) {
-        self.detach_key = key;
+    /// Bind a new buffer to WebAssembly memory. JavaScript cannot transfer
+    /// the buffer. With a maximum, resize can only grow it by whole pages.
+    pub fn bind_wasm_memory(&mut self, maximum: Option<u64>, limit: u64) {
+        self.detach_key = true.into();
+        self.max_byte_len = maximum;
+        self.wasm_limit = Some(limit);
     }
 
     /// Whether ordinary JavaScript transfer may detach this buffer.
@@ -332,7 +357,9 @@ impl ArrayBuffer {
         self.data.is_none()
     }
 
-    pub(crate) fn is_fixed_len(&self) -> bool {
+    /// Whether this is a fixed-length buffer, independent of the public
+    /// resizable property on the JavaScript wrapper.
+    pub fn is_fixed_len(&self) -> bool {
         self.max_byte_len.is_none()
     }
 }
@@ -624,6 +651,12 @@ impl ArrayBuffer {
                     .with_message("ArrayBuffer.prototype.resize called with invalid `this`")
             })?;
 
+        if buf.borrow().data().is_fixed_len() {
+            return Err(JsNativeError::typ()
+                .with_message("ArrayBuffer.resize: cannot resize a fixed-length buffer")
+                .into());
+        }
+
         // 4. Let newByteLength be ? ToIndex(newLength).
         let new_byte_length = args.get_or_undefined(0).to_index(context)?;
 
@@ -631,10 +664,7 @@ impl ArrayBuffer {
         // 5. If IsDetachedBuffer(O) is true, throw a TypeError exception.
         // 6. If newByteLength > O.[[ArrayBufferMaxByteLength]], throw a RangeError exception.
 
-        // TODO: 7. Let hostHandled be ? HostResizeArrayBuffer(O, newByteLength).
-        // 8. If hostHandled is handled, return undefined.
-        // Used in engines to handle Wasm buffers in a special way, but we don't
-        // have a Wasm interpreter in place yet.
+        // 7-8. WebAssembly host limits are checked in Self::resize.
 
         // 9. Let oldBlock be O.[[ArrayBufferData]].
         // 10. Let newBlock be ? CreateByteDataBlock(newByteLength).
@@ -865,6 +895,7 @@ impl ArrayBuffer {
                 data: Some(bytes),
                 max_byte_len: new_max_len,
                 detach_key: JsValue::undefined(),
+                wasm_limit: None,
             },
         )
         .into())
@@ -920,6 +951,7 @@ impl ArrayBuffer {
                 //    c. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
                 max_byte_len,
                 detach_key: JsValue::undefined(),
+                wasm_limit: None,
             },
         );
 

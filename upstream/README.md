@@ -16,8 +16,8 @@
 
 | 원본 파일 및 함수 | Rust 구현 | 확인한 범위 |
 | --- | --- | --- |
-| V8 wasm/wasm-js.cc, wasm/wasm-limits.h, wasm/wasm-objects.cc, objects/backing-store.cc | script/src/wasm_memory.rs, script/boa_engine/src/builtins/array_buffer/{mod,shared}.rs | Memory 생성, i32·i64 주소 단위 변환, 페이지 확장, 일반 버퍼의 분리 키와 공유 버퍼의 길이·별칭 유지 |
-| Blink bindings/core/v8/native_value_traits_impl.{cc,h} | script/src/blob/{data,decoder,encoder}.rs | 공유 버퍼 및 뷰 입력에서 인코딩 API의 예외 처리 |
+| V8 wasm/wasm-js.cc, wasm/wasm-limits.h, wasm/wasm-objects.cc, wasm/wasm-constants.h, objects/backing-store.cc, builtins/builtins-arraybuffer.cc | script/src/wasm_memory.rs, script/boa_engine/src/builtins/array_buffer/{mod,shared}.rs | Memory 생성, i32·i64 주소 단위 변환, 페이지 확장, 일반 버퍼의 분리 키, 고정·가변 버퍼 간 전환, 공유 버퍼의 길이·별칭 유지와 페이지 단위 확장 |
+| Blink bindings/core/v8/native_value_traits_impl.{cc,h}, native_value_traits_buffer_sources.cc, platform/bindings/exception_messages.cc | script/src/blob/{data,decoder,encoder}.rs | 공유·가변 버퍼와 뷰를 넘겼을 때 인코딩 API의 예외 처리. Blob과 바이트 스트림에서도 가변 버퍼 거부 |
 | Blink html_parser_idioms.cc, html_meta_charset_parser.cc | src/blink/meta.rs | ExtractCharset, 메타 속성 우선순위, head와 최초 1024바이트 검사, 원시 텍스트 제외 |
 | Blink text_resource_decoder.cc | src/blink/decoder.rs | BOM, HTTP charset, UTF-16 서명, 메타 선언 및 XML 선언 판정. 전체 버퍼를 한 번에 처리 |
 | Blink document.cc | src/blink/mod.rs, script/src/main.rs | CanonicalizedTitle, SetReadyState와 FinishedParsing의 이벤트 일부 |
@@ -168,8 +168,8 @@ done
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
 - `compare-encoder.sh`는 Blink의 `Encode16BitString`을 추출해 UTF-16 코드 단위 65,536개 각각에 대해 직전 상위 서로게이트가 없는 경우와 두 경계값인 경우를 검사합니다. 난수로 만든 연속 입력 20,000개를 더해 총 216,608회 출력 바이트와 보류 상태를 대조합니다. 비교 도구의 문자 인코딩에는 C.UTF-8 로캘의 libc를 사용하므로 Blink의 전체 코덱을 검사하지는 않습니다.
-- `compare-memory.sh`는 V8의 EnforceUint32에서 숫자 변환 이후의 범위 검사와 정수 변환을 추출하여 경계값, 비정상 값과 난수 100,027개를 대조합니다. JS 객체에서 숫자를 가져오는 동작은 별도의 통합 검사로 확인합니다.
-- `tests/scripts/wasm_memory.rs`는 Window 환경에서 Memory 관련 원본 WPT 7개 파일의 61개 중 52개가 통과합니다. 시험 중인 minimum 속성 및 type() 관련 9개 실패는 Chromium의 두 기대 파일과 일치합니다. 별도 회귀 검사로 재진입, BigInt 변환, 전송 실패 시 다른 배열 보존, grow(0), 기존 공유 뷰의 크기와 바이트 공유를 확인합니다.
+- `compare-memory.sh`는 V8의 EnforceUint32에서 숫자 변환 이후의 범위 검사와 정수 변환을 추출하여 경계값, 비정상 값과 난수 100,027개를 대조합니다. 또한 ResizeHelper의 범위와 정렬 검사, kWasmPageSize 상수를 추출하여 795개 경우를 일반 버퍼와 공유 버퍼 각각에 적용하고 성공 여부와 변경 후의 길이를 검사합니다. JS 객체에서 숫자를 가져오는 동작은 별도의 통합 검사로 확인합니다.
+- `tests/scripts/wasm_memory.rs`는 Window 환경에서 Memory 관련 원본 WPT 11개 파일의 72개 항목을 실행합니다. 버퍼 형식 전환 11개를 포함해 63개가 통과합니다. 시험 중인 minimum 속성 및 type() 관련 9개 실패는 Chromium의 두 기대 파일과 일치합니다. 별도 회귀 검사로 재진입, BigInt 변환, 전송 실패 시 다른 배열 보존, grow(0), 기존 공유 뷰의 크기와 바이트 공유, 크기를 추적하는 뷰, 옵션 변환 중의 분리, 메모리 한도와 Web IDL 입력 검사를 확인합니다.
 - `tests/scripts/streams.rs`의 인코딩 스트림 WPT 11개 파일은 114개 중 109개가 통과합니다. `decode-utf8.any.js`의 분리된 버퍼와 뷰도 실행합니다. 공유 뷰 5개는 TypeError로 실패하며 오류 문구까지 Chromium 기대 파일과 일치합니다.
 - `compare-streams.sh`는 Blink의 GetDesiredSize, CanCloseOrEnqueue, ShouldCallPull 함수를 추출해 1,764개 상태에서 추가 읽기 여부를 대조합니다. FillPullIntoDescriptorFromQueue의 크기 계산 부분은 100,000개 입력으로 복사할 바이트 수와 최소 길이 충족 여부를 대조합니다. 쓰기 컨트롤러와 writer의 남은 용량, PipeToEngine의 CheckInitialState와 ShouldWriteQueuedChunks도 882개 조합으로 검사합니다. 총 102,646건이 일치했습니다. 이 검사는 JavaScript 콜백 순서나 복사 후 바이트 내용을 검증하지 않습니다.
 - `compare-blob.sh`는 Blink의 ClampSliceOffsets, IsValidBlobType, NormalizeType 함수를 원본에서 추출합니다. 빈 파일, 음수 인덱스, 64비트 양끝값을 포함한 100,000개 범위의 시작과 끝을 대조합니다. 65,536개 UTF-16 코드 단위 각각의 MIME 유형 처리와 65,535자 및 65,536자 경계도 검사합니다. 문자열 저장과 ASCII 소문자 변환에는 독립 비교 프로그램의 어댑터를 사용합니다.
@@ -213,7 +213,7 @@ done
 
 읽기 스트림은 Boa의 Promise와 Rust 작업 대기열을 사용합니다. Blob은 요청에 따라 최대 64 KiB씩 나누며 Blink의 Mojo 파이프와 청크 경계를 맞추지 않습니다. 자동 할당 한도는 한 번에 64 MiB입니다. 바이트 분기는 원본 바이트 요청에 버퍼 사본을 사용하므로 원본의 모든 이전 시점과 메모리 동작이 같지는 않습니다. 스트림 전송과 네트워크 응답 연동은 미구현입니다. iframe을 제거한 뒤 다른 실행 환경의 스트림을 사용하는 검사나 Worker 환경은 검증하지 않았습니다.
 
-WebAssembly.Memory는 한 객체당 1,024페이지(64 MiB)로 제한합니다. 공유 메모리는 이 한도 내에서 maximum만큼 미리 할당하며 같은 JS 실행 환경에서 여러 뷰가 데이터를 공유합니다. 일반 메모리는 확장할 때 새 버퍼로 복사합니다. 이 구현은 V8의 가상 주소 공간 관리, 여러 Worker 간 메모리 공유와 격리 정책, toResizableBuffer 및 toFixedLengthBuffer를 재현하지 않습니다. WebAssembly 모듈의 검증·컴파일·실행은 지원하지 않습니다.
+WebAssembly.Memory는 한 객체당 1,024페이지(64 MiB)로 제한합니다. 공유 메모리는 이 한도 내에서 maximum만큼 미리 할당하며 같은 JS 실행 환경에서 여러 뷰가 데이터를 공유합니다. 일반 고정 버퍼는 확장할 때 새 버퍼로 복사합니다. 가변 버퍼는 maximum을 지정해야 하며 확장 후에도 같은 버퍼 객체를 유지합니다. maxByteLength에는 선언된 최댓값을 표시하되 64 MiB를 넘는 확장은 거부합니다. V8의 가상 주소 공간 관리와 여러 Worker 간 메모리 공유 및 격리 정책은 재현하지 않습니다. structuredClone에서 가변 버퍼 복사본의 최대 크기와 뷰의 길이 추적 속성을 보존하는 기능은 미구현입니다. WebAssembly 모듈의 검증·컴파일·실행은 지원하지 않습니다.
 
 파일 데이터는 문서 메모리에 보관하며 OS 파일 선택기, 디스크 기반 Blob 저장소와 파일 접근 권한 관리는 없습니다. 연속 읽기는 완료 시점의 진행 상태만 알리고 대용량 I/O, 읽기 동시성 제한, 주기적인 중간 알림을 재현하지 않습니다. FileReaderSync와 WebAssembly 모듈 실행은 미구현입니다. Boa의 float16 및 experimental 기능으로 Float16Array와 ArrayBuffer.transfer를 사용합니다. V8의 배열 버퍼 코드 전체를 이식하지 않았습니다.
 

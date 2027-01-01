@@ -49,6 +49,8 @@ struct Inner {
     // the true length of the buffer.
     buffer: AlignedBox<[AtomicU8]>,
     current_len: Option<AtomicUsize>,
+    // The declared maximum may exceed the worker's allocation limit.
+    wasm_maximum: Option<u64>,
 }
 
 impl Default for Inner {
@@ -56,6 +58,7 @@ impl Default for Inner {
         Self {
             buffer: AlignedVec::new(0).into_boxed_slice(),
             current_len: None,
+            wasm_maximum: None,
         }
     }
 }
@@ -70,9 +73,33 @@ impl SharedArrayBuffer {
         }
     }
 
+    /// Allocate stable shared storage for a WebAssembly memory. Fixed and
+    /// growable wrappers share the same bytes and atomic length.
+    pub fn wasm_memory(
+        initial: usize,
+        maximum: u64,
+        capacity: u64,
+        context: &mut Context,
+    ) -> JsResult<Self> {
+        if initial as u64 > capacity || capacity > maximum {
+            return Err(JsNativeError::range()
+                .with_message("Invalid WebAssembly capacity")
+                .into());
+        }
+        let buffer = create_shared_byte_data_block(capacity, context)?;
+        Ok(Self {
+            data: Arc::new(Inner {
+                buffer,
+                current_len: Some(AtomicUsize::new(initial)),
+                wasm_maximum: Some(maximum),
+            }),
+            fixed_prefix: None,
+        })
+    }
+
     /// Alias a bounded prefix without exposing the rest of the allocation.
     pub fn fixed_prefix(&self, len: usize) -> Option<Self> {
-        if !self.is_fixed_len() || len > self.len(Ordering::SeqCst) {
+        if self.data.wasm_maximum.is_none() || len > self.len(Ordering::SeqCst) {
             return None;
         }
         Some(Self {
@@ -109,7 +136,7 @@ impl SharedArrayBuffer {
     }
 
     pub(crate) fn is_fixed_len(&self) -> bool {
-        self.data.current_len.is_none()
+        self.fixed_prefix.is_some() || self.data.current_len.is_none()
     }
 }
 
@@ -308,7 +335,14 @@ impl SharedArrayBuffer {
         // 5. Else,
         //     a. Let length be O.[[ArrayBufferMaxByteLength]].
         // 6. Return 𝔽(length).
-        Ok(buf.fixed_prefix.unwrap_or(buf.data.buffer.len()).into())
+        if let Some(len) = buf.fixed_prefix {
+            return Ok(len.into());
+        }
+        Ok(buf
+            .data
+            .wasm_maximum
+            .unwrap_or(buf.data.buffer.len() as u64)
+            .into())
     }
 
     /// [`SharedArrayBuffer.prototype.grow ( newLength )`][spec].
@@ -340,18 +374,31 @@ impl SharedArrayBuffer {
         // 4. Let newByteLength be ? ToIndex(newLength).
         let new_byte_len = args.get_or_undefined(0).to_index(context)?;
 
-        // TODO: 5. Let hostHandled be ? HostGrowSharedArrayBuffer(O, newByteLength).
-        // 6. If hostHandled is handled, return undefined.
-        // Used in engines to handle Wasm buffers in a special way, but we don't
-        // have a Wasm interpreter in place yet.
+        buf.borrow().data().grow_to(new_byte_len)?;
+        Ok(JsValue::undefined())
+    }
+
+    /// Apply a shared growth request from either Memory.grow or SAB.grow.
+    pub fn grow_to(&self, new_byte_len: u64) -> JsResult<()> {
+        if self.is_fixed_len() {
+            return Err(JsNativeError::typ()
+                .with_message("Cannot grow a fixed buffer")
+                .into());
+        }
+        if self.data.wasm_maximum.is_some() {
+            super::check_wasm_resize(
+                self.len(Ordering::SeqCst),
+                new_byte_len,
+                self.data.buffer.len() as u64,
+            )?;
+        }
 
         // 7. Let isLittleEndian be the value of the [[LittleEndian]] field of the surrounding agent's Agent Record.
         // 8. Let byteLengthBlock be O.[[ArrayBufferByteLengthData]].
         // 9. Let currentByteLengthRawBytes be GetRawBytesFromSharedBlock(byteLengthBlock, 0, biguint64, true, seq-cst).
         // 10. Let newByteLengthRawBytes be NumericToRawBytes(biguint64, ℤ(newByteLength), isLittleEndian).
 
-        let buf = buf.borrow();
-        let buf = &buf.data();
+        let buf = self;
 
         // d. If newByteLength < currentByteLength or newByteLength > O.[[ArrayBufferMaxByteLength]], throw a RangeError exception.
         // Extracting this condition outside the CAS since throwing early doesn't affect the correct
@@ -365,9 +412,6 @@ impl SharedArrayBuffer {
         }
         let new_byte_len = new_byte_len as usize;
 
-        // If we used let-else above to avoid the expect, we would carry a borrow through the `to_index`
-        // call, which could mutably borrow. Another alternative would be to clone the whole
-        // `SharedArrayBuffer`, but it's better to avoid contention with the counter in the `Arc` pointer.
         let atomic_len = buf
             .data
             .current_len
@@ -403,7 +447,7 @@ impl SharedArrayBuffer {
                     .with_message("SharedArrayBuffer.grow: failed to grow buffer to new length")
             })?;
 
-        Ok(JsValue::undefined())
+        Ok(())
     }
 
     /// `SharedArrayBuffer.prototype.slice ( start, end )`
@@ -562,6 +606,7 @@ impl SharedArrayBuffer {
                 data: Arc::new(Inner {
                     buffer: block,
                     current_len,
+                    wasm_maximum: None,
                 }),
             },
         );

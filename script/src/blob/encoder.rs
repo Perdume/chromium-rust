@@ -23,6 +23,9 @@ fn encode_into(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<J
     let view = JsUint8Array::from_object(args[1].as_object().ok_or_else(invalid)?)?;
     let buffer = JsArrayBuffer::from_object(view.buffer(cx)?.as_object().ok_or_else(invalid)?)
         .map_err(|_| JsNativeError::typ().with_message("Failed to execute 'encodeInto' on 'TextEncoder': The provided Uint8Array value must not be shared."))?;
+    if !buffer.borrow().data().is_fixed_len() {
+        return Err(JsNativeError::typ().with_message("Failed to execute 'encodeInto' on 'TextEncoder': The provided Uint8Array value must not be resizable.").into());
+    }
     let start = view.byte_offset(cx)?;
     let end = start + view.byte_length(cx)?;
     let (mut read, mut written) = (0usize, 0usize);

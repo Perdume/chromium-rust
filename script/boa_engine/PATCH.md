@@ -20,15 +20,21 @@ Run it with `cargo test --locked --manifest-path script/Cargo.toml nested_callba
 
 ## WebAssembly memory buffers
 
-The host can assign a detach key and test transferability through
+The host can bind memory buffers and test transferability through
 `src/builtins/array_buffer/mod.rs`. The serializer checks the entire transfer
-list before detaching any buffers. Memory growth uses the host key to detach
-the old private buffer. JavaScript transfer operations use the undefined key.
+list before detaching any buffers. Growing fixed private memory or changing its wrapper type uses the host key
+to detach the old private buffer. Resizable private memory keeps the same wrapper. JavaScript transfer operations use the undefined key.
 
 In `src/builtins/array_buffer/shared.rs`, fixed-length buffers can share the
 same atomic allocation while exposing different lengths. The maximum visible
-length of each fixed prefix is also its byte length. A growable input cannot
-produce a fixed prefix. The host keeps the full allocation private.
+length of each fixed prefix is also its byte length. The WebAssembly backing store has one
+atomic size shared by all growable wrappers. A fixed wrapper exposes only the
+prefix visible when it was created. The host keeps the full allocation private.
+
+Both resize paths check the declared maximum, the worker limit, whole-page
+alignment and monotonic growth. The fixed buffer check precedes argument
+conversion. The byte length and detached state are checked after conversion
+because invoking valueOf can reenter the host and change either.
 
 Run `cargo test --locked --test scripts wasm_memory` for buffer lifetime,
 aliasing, growth, transfer and JavaScript API coverage.

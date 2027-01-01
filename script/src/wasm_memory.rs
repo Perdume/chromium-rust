@@ -2,6 +2,7 @@
 // interface and its storage. It does not compile or execute wasm modules.
 use boa_engine::{
     Context, JsArgs, JsBigInt, JsData, JsNativeError, JsResult, JsSymbol, JsValue, NativeFunction,
+    builtins::array_buffer::{SharedArrayBuffer, WASM_PAGE_SIZE},
     class::{Class, ClassBuilder},
     js_string,
     object::{
@@ -12,7 +13,7 @@ use boa_engine::{
 };
 use boa_gc::{Finalize, Trace};
 
-const PAGE: usize = 65536;
+const PAGE: usize = WASM_PAGE_SIZE as usize;
 // The isolated worker has a 512 MiB address space limit. A shared allocation
 // must keep its address stable across growth, including for old buffer views.
 const LIMIT: u64 = 1024;
@@ -41,24 +42,132 @@ fn enforce_u32(n: f64) -> JsResult<u64> {
 
 #[derive(Trace, Finalize, JsData)]
 struct Memory {
-    pages: u64,
-    maximum: u64,
+    maximum: Option<u64>,
     wide: bool,
+    resizable: bool,
+    // Private buffers own their bytes. For shared memory the authoritative
+    // length lives on the backing store, even after switching JS wrappers.
     storage: Option<JsSharedArrayBuffer>,
     buffer: JsValue,
 }
 
-fn private_buffer(len: usize, cx: &mut Context) -> JsResult<JsArrayBuffer> {
+fn private_buffer(len: usize, maximum: Option<u64>, cx: &mut Context) -> JsResult<JsArrayBuffer> {
     let buffer = JsArrayBuffer::new(len, cx)?;
-    buffer.borrow_mut().data_mut().set_detach_key(true.into());
+    buffer
+        .borrow_mut()
+        .data_mut()
+        .bind_wasm_memory(maximum, LIMIT * WASM_PAGE_SIZE);
     Ok(buffer)
 }
 
-fn shared_buffer(storage: &JsSharedArrayBuffer, len: usize, cx: &mut Context) -> JsResult<JsValue> {
-    let prefix = storage.inner().fixed_prefix(len).ok_or_else(range)?;
-    let buffer: boa_engine::JsObject = JsSharedArrayBuffer::from_buffer(prefix, cx).into();
+fn shared_buffer(
+    storage: &JsSharedArrayBuffer,
+    resizable: bool,
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    let backing = storage.inner();
+    let view = if resizable {
+        backing
+    } else {
+        backing
+            .fixed_prefix(storage.byte_length())
+            .ok_or_else(range)?
+    };
+    let buffer: boa_engine::JsObject = JsSharedArrayBuffer::from_buffer(view, cx).into();
     buffer.set_integrity_level(IntegrityLevel::Frozen, cx)?;
     Ok(buffer.into())
+}
+
+impl Memory {
+    fn private(&self) -> JsResult<JsArrayBuffer> {
+        JsArrayBuffer::from_object(self.buffer.as_object().ok_or_else(invalid)?)
+    }
+
+    fn pages(&self) -> JsResult<u64> {
+        let len = match &self.storage {
+            Some(storage) => storage.byte_length(),
+            None => self.private()?.byte_length(),
+        };
+        Ok((len / PAGE) as u64)
+    }
+
+    // An older growable shared wrapper can extend the allocation while
+    // memory.buffer is fixed. Refresh only the cache, never the old view.
+    fn current(&mut self, cx: &mut Context) -> JsResult<JsValue> {
+        if let Some(storage) = &self.storage
+            && !self.resizable
+        {
+            let cached =
+                JsSharedArrayBuffer::from_object(self.buffer.as_object().ok_or_else(invalid)?)?;
+            if cached.byte_length() != storage.byte_length() {
+                self.buffer = shared_buffer(storage, false, cx)?;
+            }
+        }
+        Ok(self.buffer.clone())
+    }
+
+    fn change(&mut self, resizable: bool, cx: &mut Context) -> JsResult<JsValue> {
+        if self.resizable == resizable {
+            return self.current(cx);
+        }
+        let maximum = if resizable {
+            Some(
+                self.maximum.ok_or_else(|| {
+                    JsNativeError::typ().with_message("Memory must have a maximum")
+                })? * WASM_PAGE_SIZE,
+            )
+        } else {
+            None
+        };
+        self.buffer = match &self.storage {
+            Some(storage) => shared_buffer(storage, resizable, cx)?,
+            None => {
+                // Move the existing block without copying or changing its size.
+                let current = self.private()?;
+                let bytes = current.detach(&true.into())?;
+                let next = JsArrayBuffer::from_byte_block(bytes, cx)?;
+                next.borrow_mut()
+                    .data_mut()
+                    .bind_wasm_memory(maximum, LIMIT * WASM_PAGE_SIZE);
+                next.into()
+            }
+        };
+        self.resizable = resizable;
+        Ok(self.buffer.clone())
+    }
+
+    fn extend(&mut self, delta: u64, cx: &mut Context) -> JsResult<u64> {
+        let old = self.pages()?;
+        if delta > self.maximum.unwrap_or(LIMIT).min(LIMIT) - old {
+            return Err(range().into());
+        }
+        let len = (old + delta) * WASM_PAGE_SIZE;
+        if let Some(storage) = &self.storage {
+            storage.inner().grow_to(len)?;
+        } else if self.resizable {
+            self.private()?.borrow_mut().data_mut().resize(len)?;
+        } else {
+            // A fixed private buffer detaches even on grow(0). Allocate
+            // first so a failed growth leaves the previous buffer usable.
+            let next = private_buffer(len as usize, None, cx)?;
+            let bytes = self.private()?.detach(&true.into())?;
+            next.data_mut().unwrap()[..bytes.len()].copy_from_slice(&bytes);
+            self.buffer = next.into();
+        }
+        Ok(old)
+    }
+}
+
+fn convert<const RESIZABLE: bool>(
+    this: &JsValue,
+    _: &[JsValue],
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    let object = this.as_object().ok_or_else(invalid)?;
+    object
+        .downcast_mut::<Memory>()
+        .ok_or_else(invalid)?
+        .change(RESIZABLE, cx)
 }
 
 fn grow(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
@@ -67,27 +176,7 @@ fn grow(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue>
     // valueOf can itself grow this memory. Take the old size after conversion.
     let delta = address(args.get_or_undefined(0), wide, cx)?;
     let mut memory = object.downcast_mut::<Memory>().ok_or_else(invalid)?;
-    let old = memory.pages;
-    if delta > memory.maximum - old {
-        return Err(range().into());
-    }
-    let len = (old + delta) as usize * PAGE;
-    memory.buffer = if let Some(storage) = &memory.storage {
-        // V8 refreshes a shared fixed-length wrapper only on actual growth.
-        if delta == 0 {
-            memory.buffer.clone()
-        } else {
-            shared_buffer(storage, len, cx)?
-        }
-    } else {
-        // Allocate first so failure leaves the original buffer intact.
-        let next = private_buffer(len, cx)?;
-        let current = JsArrayBuffer::from_object(memory.buffer.as_object().ok_or_else(invalid)?)?;
-        let bytes = current.detach(&true.into())?;
-        next.data_mut().unwrap()[..bytes.len()].copy_from_slice(&bytes);
-        next.into()
-    };
-    memory.pages += delta;
+    let old = memory.extend(delta, cx)?;
     Ok(if wide {
         JsBigInt::from(old).into()
     } else {
@@ -137,19 +226,24 @@ impl Class for Memory {
         if pages > LIMIT {
             return Err(range().into());
         }
-        let maximum = maximum.min(LIMIT);
         let len = pages as usize * PAGE;
         let (storage, buffer) = if shared {
-            let backing = JsSharedArrayBuffer::new(maximum as usize * PAGE, cx)?;
-            let view = shared_buffer(&backing, len, cx)?;
+            let allocation = SharedArrayBuffer::wasm_memory(
+                len,
+                maximum * WASM_PAGE_SIZE,
+                maximum.min(LIMIT) * WASM_PAGE_SIZE,
+                cx,
+            )?;
+            let backing = JsSharedArrayBuffer::from_buffer(allocation, cx);
+            let view = shared_buffer(&backing, false, cx)?;
             (Some(backing), view)
         } else {
-            (None, private_buffer(len, cx)?.into())
+            (None, private_buffer(len, None, cx)?.into())
         };
         Ok(Self {
-            pages,
-            maximum,
+            maximum: (!max.is_undefined()).then_some(maximum),
             wide,
+            resizable: false,
             storage,
             buffer,
         })
@@ -157,13 +251,11 @@ impl Class for Memory {
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
         let get = FunctionObjectBuilder::new(
             class.context().realm(),
-            NativeFunction::from_fn_ptr(|this, _, _| {
+            NativeFunction::from_fn_ptr(|this, _, cx| {
                 let obj = this.as_object().ok_or_else(invalid)?;
-                Ok(obj
-                    .downcast_ref::<Memory>()
+                obj.downcast_mut::<Memory>()
                     .ok_or_else(invalid)?
-                    .buffer
-                    .clone())
+                    .current(cx)
             }),
         )
         .name(js_string!("get buffer"))
@@ -179,6 +271,16 @@ impl Class for Memory {
                 Some(get),
                 None,
                 Attribute::CONFIGURABLE,
+            )
+            .method(
+                js_string!("toResizableBuffer"),
+                0,
+                NativeFunction::from_fn_ptr(convert::<true>),
+            )
+            .method(
+                js_string!("toFixedLengthBuffer"),
+                0,
+                NativeFunction::from_fn_ptr(convert::<false>),
             )
             .method(js_string!("grow"), 1, NativeFunction::from_fn_ptr(grow));
         Ok(())
@@ -206,7 +308,8 @@ fn v8_page_conversion() {
     use std::io::{BufRead, BufReader};
     let file = std::fs::File::open(std::env::var_os("V8_MEMORY_INPUT").unwrap()).unwrap();
     let mut count = 0;
-    for line in BufReader::new(file).lines() {
+    let mut lines = BufReader::new(file).lines();
+    for line in lines.by_ref().take(100027) {
         let line = line.unwrap();
         let (input, result) = line.split_once(' ').unwrap();
         let value = f64::from_bits(input.parse().unwrap());
@@ -215,5 +318,38 @@ fn v8_page_conversion() {
         count += 1;
     }
     assert_eq!(count, 100027);
-    eprintln!("V8 matched {count} numeric WebAssembly memory inputs");
+    let cx = &mut Context::default();
+    let mut checks = 0;
+    for line in lines {
+        let line = line.unwrap();
+        let fields: Vec<u64> = line
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let [old, max, new, ok] = fields[..] else {
+            panic!("{line}")
+        };
+        let buffer = private_buffer(old as usize, Some(max), cx).unwrap();
+        assert_eq!(
+            buffer.borrow_mut().data_mut().resize(new).is_ok(),
+            ok == 1,
+            "{line}"
+        );
+        let shared = SharedArrayBuffer::wasm_memory(old as usize, max, max, cx).unwrap();
+        assert_eq!(shared.grow_to(new).is_ok(), ok == 1, "{line}");
+        let expected = if ok == 1 { new } else { old } as usize;
+        assert_eq!(buffer.byte_length(), expected);
+        assert_eq!(
+            JsSharedArrayBuffer::from_buffer(shared, cx).byte_length(),
+            expected
+        );
+        checks += 1;
+        if checks % 16 == 0 {
+            boa_gc::force_collect();
+        }
+    }
+    assert_eq!(checks, 795);
+    eprintln!(
+        "V8 matched {count} numeric WebAssembly memory inputs and {checks} private and shared resize decisions"
+    );
 }

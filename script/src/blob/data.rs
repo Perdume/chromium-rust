@@ -43,7 +43,8 @@ pub(super) enum Part {
 }
 
 // Blink's BufferSource conversion rejects shared backing stores for
-// these bindings, even if the view spans zero bytes.
+// these bindings, even if the view spans zero bytes. None of these IDL
+// arguments opts into [AllowResizable]. Check the backing object itself.
 fn buffer(value: JsValue) -> JsResult<JsArrayBuffer> {
     let obj = value.as_object().ok_or_else(invalid)?;
     if JsSharedArrayBuffer::from_object(obj.clone()).is_ok() {
@@ -51,7 +52,13 @@ fn buffer(value: JsValue) -> JsResult<JsArrayBuffer> {
             .with_message("The provided ArrayBufferView value must not be shared.")
             .into());
     }
-    JsArrayBuffer::from_object(obj)
+    let buf = JsArrayBuffer::from_object(obj)?;
+    if !buf.borrow().data().is_fixed_len() {
+        return Err(JsNativeError::typ()
+            .with_message("The provided ArrayBufferView value must not be resizable.")
+            .into());
+    }
+    Ok(buf)
 }
 
 impl Part {
@@ -119,6 +126,11 @@ pub(super) fn source(
     cx: &mut Context,
 ) -> JsResult<Option<(JsArrayBuffer, Range<usize>)>> {
     if let Ok(bytes) = JsArrayBuffer::from_object(obj.clone()) {
+        if !bytes.borrow().data().is_fixed_len() {
+            return Err(JsNativeError::typ()
+                .with_message("The provided ArrayBuffer value must not be resizable.")
+                .into());
+        }
         let end = bytes.byte_length();
         return Ok(Some((bytes, 0..end)));
     }
