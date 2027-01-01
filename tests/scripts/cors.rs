@@ -91,6 +91,79 @@ fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
                     mime += "\r\nAccess-Control-Allow-Origin: *\r\nX-Private: hidden";
                     data = b"classified".to_vec();
                 }
+                "/fetch/api/resources/redirect.py" => {
+                    let requester = header(h, "origin");
+                    if let Some(value) = requester {
+                        assert_eq!(value, origin);
+                        mime += "\r\nAccess-Control-Allow-Credentials: true";
+                    }
+                    mime += &format!(
+                        "\r\nAccess-Control-Allow-Origin: {}",
+                        requester.unwrap_or("*")
+                    );
+                    if method == "OPTIONS" {
+                        assert!(header(h, "access-control-request-method").is_some());
+                        if let Some(names) = params.get("allow_headers") {
+                            mime += &format!("\r\nAccess-Control-Allow-Headers: {names}");
+                        }
+                        if !params.contains_key("redirect_preflight") {
+                            return (status, mime, data);
+                        }
+                    }
+                    let mut location = params["location"].to_string();
+                    if !params.contains_key("simple") {
+                        location.push(if location.contains('?') { '&' } else { '?' });
+                        location += query;
+                        location += "&count=1";
+                    }
+                    status = format!(
+                        "{} Redirect",
+                        params.get("redirect_status").map_or("302", |s| s.as_ref())
+                    );
+                    mime += &format!("\r\nLocation: {location}");
+                }
+                "/transfer" => {
+                    assert_eq!(method, "PUT");
+                    assert_eq!(header(h, "authorization"), Some("test-only"));
+                    assert_eq!(body, b"payload");
+                    status = "307 Temporary Redirect".into();
+                    mime += &format!(
+                        "\r\nLocation: https://localhost:{}/receive?{query}",
+                        ports[2]
+                    );
+                }
+                "/receive" => {
+                    assert_eq!(header(h, "origin"), Some(origin.as_str()));
+                    assert!(header(h, "authorization").is_none());
+                    mime += &format!("\r\nAccess-Control-Allow-Origin: {origin}");
+                    if method == "OPTIONS" {
+                        assert!(body.is_empty());
+                        assert_eq!(header(h, "access-control-request-method"), Some("PUT"));
+                        assert_eq!(header(h, "access-control-request-headers"), Some("x-tag"));
+                        if query == "allow" {
+                            mime += "\r\nAccess-Control-Allow-Methods: PUT\r\nAccess-Control-Allow-Headers: x-tag";
+                        }
+                    } else {
+                        assert_eq!(query, "allow");
+                        assert_eq!(method, "PUT");
+                        assert_eq!(header(h, "x-tag"), Some("public"));
+                        data = body.to_vec();
+                    }
+                }
+                "/grant" => {
+                    let requester = header(h, "origin").unwrap();
+                    assert!(requester == origin || requester == "null");
+                    mime += &format!("\r\nAccess-Control-Allow-Origin: {requester}");
+                    let mut counts = counts.lock().unwrap();
+                    let n = counts.entry(requester.to_string()).or_default();
+                    if method == "OPTIONS" {
+                        *n += 1;
+                        mime += "\r\nAccess-Control-Max-Age: 3600\r\nAccess-Control-Allow-Headers: x-test";
+                    } else {
+                        assert_eq!(header(h, "x-test"), Some("one"));
+                        data = format!("{requester}/{n}").into_bytes();
+                    }
+                }
                 "/harness.js" => {
                     mime = "text/javascript".into();
                     data = HARNESS.into();
@@ -99,7 +172,15 @@ fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
                     preflights.lock().unwrap().remove(&token);
                 }
                 _ => {
-                    if file != "/fetch/api/resources/top.txt" || header(h, "origin").is_some() {
+                    let requester = header(h, "origin").unwrap_or("");
+                    if file == "/fetch/api/resources/preflight.py" && requester == "null" {
+                        assert!(
+                            params.contains_key("count"),
+                            "unexpected tainted origin {path}"
+                        );
+                    } else if file != "/fetch/api/resources/top.txt"
+                        || header(h, "origin").is_some()
+                    {
                         assert_eq!(header(h, "origin"), Some(origin.as_str()), "{path}");
                     }
                     assert!(header(h, "cookie").is_none());
@@ -175,7 +256,7 @@ fn run_at(document: &'static str, page: String) -> (String, Vec<String>) {
                                     mime += &format!("\r\nX-Control-Request-Headers: {names}");
                                 }
                                 mime += &format!(
-                                    "\r\nAccess-Control-Expose-Headers: x-did-preflight, x-origin, x-control-request-headers\r\nx-origin: {origin}\r\nx-did-preflight: {did}"
+                                    "\r\nAccess-Control-Expose-Headers: x-did-preflight, x-origin, x-control-request-headers\r\nx-origin: {requester}\r\nx-did-preflight: {did}"
                                 );
                             }
                         }
@@ -261,6 +342,9 @@ fn checks_before_upload_and_response() {
 }
 
 fn fixture(name: &str, count: usize) {
+    fixture_requests(name, count);
+}
+fn fixture_requests(name: &str, count: usize) -> Vec<String> {
     let (title, requests) = run(fixture_page(&format!("cors/cors-{name}.js")));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&title)
@@ -269,6 +353,7 @@ fn fixture(name: &str, count: usize) {
         "{name} {} requests",
         requests.len()
     );
+    requests
 }
 #[test]
 fn filtering() {
@@ -469,4 +554,92 @@ fn opaque_post_restricts_author_headers_before_tls() {
         .into());
     assert_eq!(title, "passed");
     assert_eq!(&paths[1..], ["/opaque-upload"]);
+}
+
+#[test]
+fn redirect_origins() {
+    assert_eq!(fixture_requests("redirect.any", 20).len(), 62);
+}
+#[test]
+fn origin_matching() {
+    // Page and harness, 17 cleanups, 15 simple requests, two OPTIONS,
+    // and only the PUT whose preflight succeeded.
+    assert_eq!(fixture_requests("origin.any", 17).len(), 37);
+}
+#[test]
+fn redirect_credentials() {
+    // All 65 initial URLs must be reached, including the last rejection.
+    let paths = fixture_requests("redirect-credentials.any", 65);
+    assert_eq!(
+        paths
+            .iter()
+            .filter(|s| s.starts_with("/fetch/api/resources/redirect.py?"))
+            .count(),
+        65
+    );
+    assert_eq!(paths.len(), 72);
+}
+#[test]
+fn redirect_then_preflight() {
+    assert_eq!(fixture_requests("redirect-preflight.any", 30).len(), 107);
+}
+#[test]
+fn preflight_then_redirect() {
+    assert_eq!(fixture_requests("preflight-redirect.any", 10).len(), 37);
+}
+#[test]
+fn tainted_cache() {
+    assert_eq!(fixture_requests("preflight-cache-tainted.any", 2).len(), 20);
+}
+
+#[test]
+fn redirected_put_removes_authorization_before_preflight() {
+    let (title,requests)=run(r#"<!doctype html><body><script>
+    async function test(){
+      const init={method:"PUT",body:"payload",headers:{Authorization:"test-only","X-Tag":"public"}};
+      for (const [url,options] of [["/transfer?blocked",init],["/transfer?allow",{...init,mode:"same-origin"}]]){
+        if(!(await fetch(url,options).catch(e=>e) instanceof TypeError))throw Error(url);
+      }
+      const r=await fetch("/transfer?allow",init);
+      if(!r.redirected||r.type!=="cors"||await r.text()!=="payload")throw Error("replay");
+      return "passed";
+    }
+    test().then(v=>document.title=v,e=>document.title=String(e));
+    </script>"#.into());
+    assert_eq!(title, "passed", "{requests:?}");
+    assert_eq!(
+        &requests[1..],
+        [
+            "/transfer?blocked",
+            "/receive?blocked",
+            "/transfer?allow",
+            "/transfer?allow",
+            "/receive?allow",
+            "/receive?allow"
+        ]
+    );
+}
+
+#[test]
+fn null_origin_never_reuses_or_overwrites_grants() {
+    // Keep the final URL byte-identical for direct and redirected requests.
+    let (title,requests)=run(r#"<!doctype html><body><script>
+    async function test(){
+      const target="http://localhost:{{ports[http][1]}}/grant";
+      const redirect="http://127.0.0.1:{{ports[http][0]}}/fetch/api/resources/redirect.py?simple&allow_headers=x-test&location="+encodeURIComponent(target);
+      const direct=location.origin+"/1";
+      for(const [url,expected] of [[target,direct],[redirect,"null/1"],[redirect,"null/2"],[target,direct]]){
+        const r=await fetch(url,{headers:{"X-Test":"one"}});
+        const data=await r.text();
+        if(r.type!=="cors"||r.url!==target||r.redirected!==(url===redirect)||data!==expected)throw Error(data+" expected "+expected);
+      }
+      return "passed";
+    }
+    test().then(v=>document.title=v,e=>document.title=String(e));
+    </script>"#.into());
+    assert_eq!(title, "passed", "{requests:?}");
+    assert_eq!(
+        requests.iter().filter(|s| s.as_str() == "/grant").count(),
+        7
+    );
 }

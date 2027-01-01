@@ -10,16 +10,47 @@ use ureq::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use url::Url;
 
 enum Filter {
-    Basic,
-    Cors(Cors),
+    SameOrigin,
+    Cors { policy: Cors, active: bool },
     NoCors(NoCors),
 }
 impl Filter {
     fn cors(&self) -> Option<&Cors> {
         match self {
-            Self::Cors(c) => Some(c),
+            Self::Cors {
+                policy,
+                active: true,
+            } => Some(policy),
             _ => None,
         }
+    }
+
+    fn cors_request(document: &Url, target: &Url, credentials: &str) -> Option<Self> {
+        Some(Self::Cors {
+            policy: Cors::new(document, credentials)?,
+            active: document.origin() != target.origin(),
+        })
+    }
+
+    fn redirect(&mut self, current: &Url, location: &str, integrity: &str) -> Option<Url> {
+        if matches!(self, Self::SameOrigin) {
+            return checked(current, location);
+        }
+        let next = target(current, location, true)?;
+        match self {
+            Self::NoCors(state) => state.redirect(current, &next, integrity)?,
+            Self::Cors { active, policy } if current.origin() != next.origin() => {
+                // CorsURLLoader::{CheckTainted,SetCorsFlagIfNeeded}. Once the
+                // flag is set another origin change permanently taints the
+                // initiator, even if it returns to the document's origin.
+                if *active {
+                    policy.origin = String::from("null");
+                }
+                *active = true;
+            }
+            _ => (),
+        }
+        Some(next)
     }
 }
 
@@ -176,10 +207,8 @@ impl Fetch {
             "no-cors" => Filter::NoCors(NoCors::new(
                 origin, &url, method, redirect, integrity, &headers,
             )?),
-            "cors" if origin.origin() != url.origin() => {
-                Filter::Cors(Cors::new(origin, frame["credentials"].as_str()?)?)
-            }
-            "cors" | "same-origin" => Filter::Basic,
+            "cors" => Filter::cors_request(origin, &url, frame["credentials"].as_str()?)?,
+            "same-origin" => Filter::SameOrigin,
             _ => return None,
         };
         headers
@@ -256,9 +285,12 @@ impl Fetch {
                 return None;
             }
             match &self.filter {
-                Filter::Cors(cors) => cors.check(response.headers())?,
+                Filter::Cors {
+                    policy,
+                    active: true,
+                } => policy.check(response.headers())?,
                 Filter::NoCors(state) => state.check(&self.url, response.headers())?,
-                Filter::Basic => (),
+                _ => (),
             }
             let code = response.status();
             if matches!(code.as_u16(), 301 | 302 | 303 | 307 | 308)
@@ -274,13 +306,13 @@ impl Fetch {
                     _ => return None,
                 }
                 let location = location.to_str().ok()?;
-                self.url = if let Filter::NoCors(state) = &mut self.filter {
-                    let next = target(&self.url, location, true)?;
-                    state.redirect(&self.url, &next, &self.integrity)?;
-                    next
-                } else {
-                    checked(&self.url, location)?
-                };
+                let destination = self.filter.redirect(&self.url, location, &self.integrity)?;
+                // Blink ResourceLoader strips credentials before the next
+                // preflight is built. Do not restore them on a return hop.
+                if destination.origin() != self.url.origin() {
+                    self.headers.remove("authorization");
+                }
+                self.url = destination;
                 let next = redirect_method(&self.method, code.as_u16());
                 if next != self.method {
                     self.method = next.into();
@@ -457,6 +489,46 @@ mod tests {
             frame["body"] = json!(data);
             assert!(Fetch::parse(&doc, &frame).is_none());
         }
+    }
+    #[test]
+    #[ignore = "run upstream/compare-opaque.sh"]
+    fn chromium_cors_chains() {
+        let data = std::fs::read_to_string(std::env::var("CHROMIUM_OPAQUE").unwrap()).unwrap();
+        let urls = [
+            "http://localhost/",
+            "http://localhost:8888/",
+            "http://127.0.0.1/",
+            "http://127.0.0.1:9999/",
+        ]
+        .map(|s| Url::parse(s).unwrap());
+        assert_eq!(data.lines().count(), 1024);
+        let document = &urls[0];
+        let origin = document.origin().ascii_serialization();
+        for line in data.lines() {
+            assert_eq!(line.len(), 20);
+            let mut current = document.clone();
+            let mut state = Filter::cors_request(document, document, "same-origin").unwrap();
+            for (i, step) in line.as_bytes().as_chunks::<4>().0.iter().enumerate() {
+                let next = &urls[usize::from(step[0] - b'0')];
+                if i == 0 {
+                    current = next.clone();
+                    state = Filter::cors_request(document, next, "same-origin").unwrap();
+                } else {
+                    current = state.redirect(&current, next.as_str(), "").unwrap();
+                }
+                let expected = if step[1] == b'1' {
+                    "null"
+                } else {
+                    origin.as_str()
+                };
+                assert_eq!(
+                    state.cors().map(|c| c.origin.as_str()),
+                    (step[3] == b'1').then_some(expected),
+                    "{line} hop {i}"
+                );
+            }
+        }
+        eprintln!("Chromium matched 5120 CORS flag and origin decisions");
     }
     #[test]
     #[ignore = "run upstream/compare-redirect.sh"]

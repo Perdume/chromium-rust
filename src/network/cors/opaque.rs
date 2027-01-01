@@ -123,11 +123,11 @@ mod tests {
         .map(|s| Url::parse(s).unwrap());
         assert_eq!(cases.lines().count(), 1024);
         for line in cases.lines() {
-            assert_eq!(line.len(), 15);
+            assert_eq!(line.len(), 20);
             let mut state =
                 NoCors::new(&urls[0], &urls[0], "GET", "follow", "", &HeaderMap::new()).unwrap();
             let mut prev = None;
-            for step in line.as_bytes().as_chunks::<3>().0 {
+            for step in line.as_bytes().as_chunks::<4>().0 {
                 let next = &urls[usize::from(step[0] - b'0')];
                 if let Some(current) = prev {
                     state.redirect(current, next, "").unwrap();

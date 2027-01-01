@@ -161,7 +161,9 @@ impl Cors {
         if safelist::simple_method(method) && names.is_empty() {
             return Some(());
         }
-        let key = if mode == Mode::Disabled {
+        // Chromium enables kCorsPreflightCacheKeyTaintedOrigin. A null
+        // redirect origin neither consumes nor creates a stored grant.
+        let key = if mode == Mode::Disabled || self.origin == "null" {
             None
         } else {
             cache::Key::new(self, url)

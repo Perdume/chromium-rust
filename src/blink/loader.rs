@@ -111,7 +111,7 @@ impl Queue {
             resources: Some(resources),
             remaining: 16,
             modules_left: 32,
-            fetches_left: 64,
+            fetches_left: 128,
             ..Self::default()
         }
     }
