@@ -51,7 +51,41 @@ fn receiver() -> JsNativeError {
 fn read(this: &JsValue, name: &str) -> JsResult<JsValue> {
     let obj = this.as_object().ok_or_else(receiver)?;
     let record = obj.downcast_ref::<WebUrl>().ok_or_else(receiver)?;
-    let url = &record.url;
+    component(&record.url, name)
+}
+
+// Read-only components shared by URL and the document's Location snapshot.
+// Navigation creates a new realm. This is independent of any <base> element.
+pub(crate) fn location(raw: &str, cx: &mut Context) -> JsResult<boa_engine::JsObject> {
+    let url = Url::parse(raw).unwrap_or_else(|_| Url::parse("about:blank").unwrap());
+    let mut location = boa_engine::object::ObjectInitializer::new(cx);
+    for name in [
+        "href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash",
+    ] {
+        location.property(
+            JsString::from(name),
+            component(&url, name)?,
+            Attribute::ENUMERABLE,
+        );
+    }
+    let href = JsString::from(url.as_str());
+    Ok(location
+        .property(
+            boa_engine::JsSymbol::to_string_tag(),
+            js_string!("Location"),
+            Attribute::empty(),
+        )
+        .function(
+            NativeFunction::from_copy_closure_with_captures(
+                |_, _, url: &JsString, _| Ok(url.clone().into()),
+                href,
+            ),
+            js_string!("toString"),
+            0,
+        )
+        .build())
+}
+fn component(url: &Url, name: &str) -> JsResult<JsValue> {
     let text = match name {
         "href" => quirks::href(url),
         "origin" => return Ok(JsString::from(quirks::origin(url)).into()),

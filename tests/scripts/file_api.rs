@@ -35,9 +35,6 @@ pub(super) fn fixture(path: &str, query: &str) -> Value {
                 .lines()
                 .any(|line| line == format!("// META: variant={query}"))
         );
-        scripts.push(format!(
-            "self.location=new URL('https://example.test/{path}{query}');"
-        ));
     }
     for helper in source
         .lines()
@@ -51,8 +48,8 @@ pub(super) fn fixture(path: &str, query: &str) -> Value {
         scripts.push(fs::read_to_string(path).unwrap());
     }
     scripts.push(source);
-    if path.starts_with("fetch/") {
-        run_at(scripts, &format!("https://example.test/{path}"))
+    if !query.is_empty() || path.starts_with("fetch/") {
+        run_at(scripts, &format!("https://example.test/{path}{query}"))
     } else {
         run(scripts)
     }

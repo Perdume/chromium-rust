@@ -6,7 +6,7 @@ use super::{
 };
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     process::Command,
     sync::{
@@ -20,14 +20,14 @@ use std::{
 type Response = (&'static str, &'static str, String);
 
 fn serve(path: &str, respond: impl Fn(&str) -> Response + Send + 'static) -> (String, Vec<String>) {
-    serve_raw(path, move |path, _, _| {
+    serve_raw(path, move |path, _, _, _| {
         let (status, mime, body) = respond(path);
         (status.to_owned(), mime.to_owned(), body.into_bytes())
     })
 }
 pub(super) fn serve_raw(
     path: &str,
-    respond: impl Fn(&str, &str, &[String]) -> (String, String, Vec<u8>) + Send + 'static,
+    respond: impl Fn(&str, &str, &[String], &[u8]) -> (String, String, Vec<u8>) + Send + 'static,
 ) -> (String, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}{}", listener.local_addr().unwrap(), path);
@@ -42,7 +42,8 @@ pub(super) fn serve_raw(
                 continue;
             };
             conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let mut input = BufReader::new(&conn).lines();
+            let mut reader = BufReader::new(&conn);
+            let mut input = (&mut reader).lines();
             let first = input.next().unwrap().unwrap();
             let path = first.split_whitespace().nth(1).unwrap();
             let method = first.split_whitespace().next().unwrap();
@@ -51,7 +52,15 @@ pub(super) fn serve_raw(
                 .take_while(|line| !line.is_empty())
                 .collect::<Vec<_>>();
             requests.push(path.to_owned());
-            let (status, mime, body) = respond(path, method, &headers);
+            let len = headers
+                .iter()
+                .filter_map(|s| s.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .map_or(0, |(_, v)| v.trim().parse::<usize>().unwrap());
+            assert!(len <= 4_000_000);
+            let mut bytes = vec![0; len];
+            reader.read_exact(&mut bytes).unwrap();
+            let (status, mime, body) = respond(path, method, &headers, &bytes);
             write!(conn,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
             if method != "HEAD" {
                 let _ = conn.write_all(&body);

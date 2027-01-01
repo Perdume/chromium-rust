@@ -11,7 +11,7 @@ mod timers;
 mod uri;
 mod wasm_memory;
 mod web_url;
-// The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
+// Scripts cannot open files, sockets, processes or native modules directly.
 use boa_engine::{
     Context, JsResult, JsString, JsValue, js_string,
     object::JsObject,
@@ -80,7 +80,17 @@ impl Realm {
         let timeline = timers::frames::timeline(&mut cx);
         let visible = data["visible"] != false;
         timers::frames::set_visible(&mut cx, visible);
+        let location = web_url::location(
+            data["documentUrl"].as_str().unwrap_or("about:blank"),
+            &mut cx,
+        )?;
+        cx.register_global_property(
+            js_string!("location"),
+            location.clone(),
+            Attribute::ENUMERABLE,
+        )?;
         let doc = events::document(&mut cx)
+            .property(js_string!("location"), location, Attribute::ENUMERABLE)
             .property(js_string!("timeline"), timeline, Attribute::ENUMERABLE)
             .property(js_string!("hidden"), !visible, Attribute::CONFIGURABLE)
             .property(

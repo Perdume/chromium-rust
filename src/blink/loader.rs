@@ -115,10 +115,14 @@ impl Queue {
             ..Self::default()
         }
     }
-    pub fn window_fetch(&mut self, request: &Value) -> Option<crate::network::FetchHandle> {
+    pub fn window_fetch(
+        &mut self,
+        request: &Value,
+        inflight: usize,
+    ) -> Option<crate::network::FetchHandle> {
         self.fetches_left = self.fetches_left.checked_sub(1)?;
         let input = crate::network::Fetch::parse(self.origin.as_ref()?, request)?;
-        Some(self.resources.as_ref()?.window_fetch(input))
+        self.resources.as_ref()?.window_fetch(input, inflight)
     }
     // Check every worker request against the original page, never an
     // origin supplied by JS, a <base> element or a previous response.

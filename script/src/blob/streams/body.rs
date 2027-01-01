@@ -98,6 +98,49 @@ pub(crate) fn check(body: &JsValue) -> JsResult<()> {
     Ok(())
 }
 
+// BodyStreamBuffer::DrainAsFormData and Tee. Byte-backed request bodies
+// have a replayable source. Consume the old stream and share its immutable
+// storage between independent branches, without invoking user JS readers.
+fn drain(body: &JsValue, cx: &mut Context) -> JsResult<Data> {
+    let s = available(body)?;
+    let data = {
+        let st = s.borrow();
+        let input = st.blob.as_ref().ok_or_else(bad)?;
+        if !st.readable() || !st.bytes || input.position != 0 {
+            return Err(bad().into());
+        }
+        input.data.clone()
+    };
+    Reader::<false>::create(body, cx)?;
+    s.borrow_mut().disturbed = true;
+    close(&s, false, cx)?;
+    Ok(data)
+}
+
+pub(crate) fn split_request(
+    body: &JsValue,
+    streaming: bool,
+    cx: &mut Context,
+) -> JsResult<[JsValue; 2]> {
+    if body.is_null() || streaming {
+        return split(body, cx);
+    }
+    let data = drain(body, cx)?;
+    Ok([
+        from_blob(data.clone(), false, cx)?,
+        from_blob(data, false, cx)?,
+    ])
+}
+
+pub(crate) fn upload(body: &JsValue, cx: &mut Context) -> JsResult<String> {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let data = drain(body, cx)?;
+    if data.bytes().len() > 4_000_000 {
+        return Err(bad().into());
+    }
+    Ok(BASE64_STANDARD.encode(data.bytes()))
+}
+
 pub(crate) fn split(body: &JsValue, cx: &mut Context) -> JsResult<[JsValue; 2]> {
     if body.is_null() {
         return Ok([JsValue::null(), JsValue::null()]);

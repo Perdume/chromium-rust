@@ -18,7 +18,7 @@ struct Registry {
     network: bool,
     serial: u64,
     pending: HashMap<u64, Pending>,
-    outgoing: Vec<Value>,
+    outgoing: Vec<(usize, Value)>,
 }
 
 fn registry(cx: &mut Context) -> &mut Registry {
@@ -56,7 +56,7 @@ fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
         NativeFunction::from_copy_closure(move |_, args, cx| {
             let state = registry(cx);
             if let Some(p) = state.pending.remove(&id) {
-                state.outgoing.retain(|r| r["id"] != id);
+                state.outgoing.retain(|(_, r)| r["id"] != id);
                 p.functions.reject.call(&JsValue::undefined(), args, cx)?;
             }
             Ok(JsValue::undefined())
@@ -91,16 +91,31 @@ fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
         });
     } else if registry(cx).network
         && (url.starts_with("https://") || url.starts_with("http://"))
-        && req.body.is_null()
+        && !settings.streaming
         && settings.cache != "only-if-cached"
         && url.len() <= 65536
     {
         let fields = req.headers.downcast_ref::<Headers>().unwrap().snapshot();
-        let frame = json!({"id":id,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity});
-        if frame.to_string().len() <= 131072 {
-            registry(cx).outgoing.push(frame);
+        let mut frame = json!({"id":id,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity,"keepalive":settings.keepalive});
+        let mut size = frame.to_string().len();
+        if size > 131072 {
+            complete(id, Err(failed()), cx)?;
+            return Ok(promise);
+        }
+        if !req.body.is_null() {
+            let Ok(encoded) = body::upload(&req.body, cx) else {
+                complete(id, Err(failed()), cx)?;
+                return Ok(promise);
+            };
+            size += encoded.len() + 13;
+            frame["body"] = Value::String(encoded);
+        }
+        // The same IPC frame also carries the DOM snapshot.
+        let state = registry(cx);
+        if size + state.outgoing.iter().map(|(n, _)| n).sum::<usize>() <= 5_500_000 {
+            state.outgoing.push((size, frame));
         } else {
-            complete(id, Err(failed()), cx)?
+            complete(id, Err(failed()), cx)?;
         }
     } else {
         complete(id, Err(failed()), cx)?;
@@ -137,6 +152,9 @@ fn complete(id: u64, result: JsResult<Received>, cx: &mut Context) -> JsResult<(
 
 pub(crate) fn outgoing(cx: &mut Context) -> Vec<Value> {
     std::mem::take(&mut registry(cx).outgoing)
+        .into_iter()
+        .map(|(_, v)| v)
+        .collect()
 }
 
 fn decode(frame: &Value) -> Option<Received> {

@@ -16,6 +16,9 @@
 
 | 원본 파일 및 함수 | Rust 구현 | 확인한 범위 |
 | --- | --- | --- |
+| Blink core/fetch/body_stream_buffer.cc, form_data_bytes_consumer.cc, bytes_consumer_tee.cc, platform/loader/fetch/resource_fetcher.{cc,h} | script/src/blob/streams/body.rs, script/src/fetch/request/loader.rs, src/network.rs, src/script.rs | 메모리 기반 본문 읽기 및 독립 복제, 진행 중인 keepalive 요청의 64 KiB 한도. 스트림 전송과 문서 종료 후 전송은 미구현 |
+| net/url_request/redirect_info.cc, redirect_util.cc, url_request.h | src/network/fetch.rs | 메서드와 요청 본문 유지 여부, 본문 헤더 삭제, 리디렉션 최대 20회. 각 단계에서 출처와 포트 재검사 |
+| Blink core/frame/location.{cc,h,idl} | script/src/web_url.rs, script/src/main.rs | 문서 주소의 구성 요소와 문자열 변환. 읽기 전용이며 이동 및 재로드는 미구현 |
 | Blink core/fetch/global_fetch.{cc,h}, fetch_manager.{cc,h}, net/base/data_url.cc, port_util.cc | script/src/fetch/request/loader.rs, script/src/fetch/response.rs, src/script.rs, src/network/fetch.rs | Window.fetch의 요청 생성, 취소와 Promise 처리, 동일 출처 검사와 리디렉션, 제한 포트, 불변 헤더 및 본문 전달. data: 디코딩은 data-url 크레이트 사용 |
 | Blink core/fetch/request.{cc,h,idl}, request_init.idl, request_util.{cc,h}, fetch_request_data.{cc,h}, core/dom/abort_signal.cc | script/src/fetch/request.rs, fetch/mod.rs, blob/streams/body.rs, events/abort.rs | RequestInit 변환 순서, 상대 URL, 메서드, referrer, 캐시 옵션 검사, 본문 전달·복제, 종속 취소 신호. 실험적인 광고와 재시도 옵션은 미구현 |
 | Blink platform/loader/cors/cors.cc, services/network/public/cpp/cors/cors.cc, net/http/http_util.cc | script/src/fetch/policy.rs, fetch/headers.rs | 금지 헤더와 메서드 재정의, no-cors 헤더의 길이·문자·MIME 검사. 네트워크 CORS 응답 검사와 사전 요청은 미구현 |
@@ -157,6 +160,7 @@ done
 ./upstream/compare-memory.sh ../reference
 ./upstream/compare-headers.sh ../reference
 ./upstream/compare-response.sh ../reference
+./upstream/compare-redirect.sh ../reference
 ./upstream/compare-ports.sh ../reference
 ./upstream/compare-request.sh ../reference
 ./upstream/compare-skia.sh ../reference
@@ -177,6 +181,7 @@ done
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
 - `script/src/modules/import_map/tests.rs`에서 WPT import-maps/data-driven의 JSON 22개를 직접 읽습니다. 상위 테스트의 설정을 하위 사례에 적용해 파싱 56건과 주소 해석 228건을 검사합니다. 이 검사는 iframe과 postMessage를 사용하는 원본 HTML 실행기 없이 Rust 함수에 입력을 전달합니다.
 - `tests/scripts/modules.rs`에서 원본 import-maps HTML 17개를 루프백 HTTP로 열고 35개 항목을 확인합니다. 서버가 log.js의 GET 매개변수를 치환하고 trickle(d1) 요청에 1초 지연을 적용합니다. 등록 순서, 외부 맵 오류 이벤트, 정확한 URL 범위에서 이미 해석된 이름의 유지, 정적 모듈 무결성을 검사합니다. 이 결과로 다운로드와 파싱의 병렬 실행을 검증할 수는 없습니다.
+- `compare-redirect.sh`는 Chromium의 ComputeMethodForRedirect를 추출해 메서드 10종과 HTTP 상태 코드 100~599의 조합 5,000건을 Rust와 비교합니다.
 - `compare-ports.sh`는 Chromium의 kRestrictedPorts 배열에서 만든 65,536개 포트의 기본 허용 여부를 Rust의 HTTP 요청 검사와 비교합니다. 기업별 정책과 실험 설정에 따른 예외는 적용하지 않습니다.
 - `compare-request.sh`는 Blink의 NormalizeMethod와 네트워크 계층의 IsForbiddenMethod, IsCorsSafelistedMethod, IsCorsUnsafeRequestHeaderByte를 추출합니다. HTTP 메서드 14종의 대소문자 조합 1,360개와 헤더 바이트 256개를 대조합니다.
 - `compare-response.sh`는 Blink의 IsNullBodyStatus와 IsValidReasonPhrase를 추출해 16비트 상태 코드 65,536개와 UTF-16 코드 단위 65,536개의 허용 여부를 비교합니다. 서로게이트는 Rust에서 대체 문자로 변환한 뒤 거부하며, 실제 ByteString 변환에서도 허용하지 않습니다.
@@ -194,12 +199,13 @@ done
 - `tests/scripts/fetch.rs`에서 Headers 원본 WPT 8개 파일의 99개 항목이 모두 통과합니다.
 - `tests/scripts/fetch.rs`와 `tests/scripts/network_fetch.rs`에서 Response 원본 WPT 22개 파일의 227개 중 214개가 통과합니다. 실패 13개는 Chromium의 원본 예상 결과 파일과 메시지까지 일치합니다. 빈 FormData에 44바이트의 종료 구분자가 남는 1개와 스트림 오류를 `TypeError: Failed to fetch`로 변환하는 12개입니다. 이 13개도 WPT 실패로 집계합니다. 여러 실행 영역 간 객체 처리와 아직 선택하지 않은 네트워크 검사는 이 집계에 포함하지 않습니다.
 - `tests/scripts/request.rs`와 `tests/scripts/network_fetch.rs`는 Request 원본 WPT 14개 파일과 Headers의 추가 파일 2개를 실행합니다. 총 360개 중 355개가 통과합니다. 빈 FormData, 기존 요청의 본문 교체 2건, window 옵션 및 User-Agent 제한으로 인한 실패 5개는 Chromium의 예상 결과 파일과 메시지까지 일치합니다. no-cors 검사에서 JSON을 읽어 동적으로 등록하는 19개를 포함합니다.
-- `tests/scripts/network_fetch.rs`에서 Fetch 기본 WPT 6개 파일의 61개 항목이 모두 통과합니다. data 및 about URL, HEAD 본문 제한, 본문이 없는 응답, Accept와 Accept-Language, UTF-8 디코딩을 검사합니다. HTTP는 실제 로컬 TCP 서버와 브라우저를 거칩니다. 테스트 서버는 필요한 응답을 재현하며 trickle.py의 청크 사이 지연은 재현하지 않습니다. 스트림 취소 검사는 이미 받은 바이트에 한정됩니다.
-- 별도 통합 검사로 탐색 쿠키와의 분리, 리디렉션 모드 세 가지, 무결성 검증, 불변 헤더와 Set-Cookie 차단, 404 응답, 선행 취소와 늦게 도착한 응답 무시를 확인합니다. 현재 일반 HTTP 요청 헤더는 accept, accept-language, content-language, content-type, range, if-none-match, if-modified-since, cache-control만 허용합니다. 응답의 statusText에는 상태 코드에 대응하는 표준 문구를 사용합니다. 사용자 정의 상태 문구, CORS, 인증 정보, 점진적 읽기와 수신 완료 후의 신호 취소는 미구현입니다.
+- `tests/scripts/network_fetch.rs`에서 Fetch 기본 WPT 8개 파일의 104개 항목과 리디렉션 WPT 2개 파일의 25개 항목이 모두 통과합니다. data 및 about URL, HEAD 본문 제한, 본문이 없는 응답, Accept와 Accept-Language, UTF-8 디코딩, POST와 PUT 본문, 사용자 정의 메서드, 요청 헤더, 리디렉션 때 본문을 다시 보낼 조건과 횟수를 검사합니다. HTTP는 실제 로컬 TCP 서버와 브라우저를 거칩니다. 테스트 서버는 필요한 응답을 재현하며 trickle.py의 청크 사이 지연은 재현하지 않습니다. 스트림 취소 검사는 이미 받은 바이트에 한정됩니다.
+- 서버는 고정한 echo-content.py, method.py, inspect-headers.py, redirect.py, clean-stash.py에서 해당 검사에 필요한 동작을 Rust로 구현합니다. 리디렉션 횟수는 격리된 로컬 서버의 URL로 전달합니다. 자체 검사에서는 한글 줄바꿈과 바이너리를 포함한 multipart 본문을 308 전후에 바이트 단위로 비교합니다. 동시에 64 KiB를 채웠을 때의 요청 거부와 완료 후 한도 복원, 취소, 복제 및 재사용 거부도 검사합니다.
+- 별도 통합 검사로 탐색 쿠키와의 분리, 리디렉션 모드 세 가지, 무결성 검증, 불변 헤더와 Set-Cookie 차단, 404 응답, 선행 취소와 늦게 도착한 응답 무시를 확인합니다. 현재 일반 HTTP 요청 헤더는 accept, accept-language, content-language, content-type, content-encoding, content-location, range, if-none-match, if-modified-since, cache-control만 허용합니다. 응답의 statusText에는 상태 코드에 대응하는 표준 문구를 사용합니다. 사용자 정의 상태 문구, CORS, 인증 정보, 점진적 읽기와 수신 완료 후의 신호 취소는 미구현입니다.
 - `tests/scripts/clone.rs`에서 고정한 원본 `structured-clone.any.js`와 보조 스크립트를 Window 환경으로 실행합니다. 152개 중 134개가 통과합니다. FileList 3개, Canvas·ImageData·ImageBitmap 관련 14개, ReadableStream 전송 1개가 실패합니다. Rust 검사는 이 결과를 별도로 집계합니다.
 - 자체 검사로 Map과 Set의 열거 중 변경, 순환 구조와 키·값 방문 순서, RegExp와 기본값 래퍼의 내부 값, Error.cause의 자기 참조, 크기 변경을 추적하는 뷰와 고정 뷰의 별칭, 전송 도중의 크기 변경을 확인합니다. WebAssembly 메모리에서 복사한 가변 버퍼는 일반 배열 버퍼로 독립적으로 크기를 바꿀 수 있습니다.
 - `tests/scripts/file_api.rs`에서 추가한 원본 WPT 11,771개 항목 중 11,710개가 통과합니다. File API의 JS 기본 검사 399개, FormData 40개, 메시지 포트 13개, 문자 인코딩 508개, 두 인코딩 파일의 쿼리별 검사 10,589개 및 헤드리스 HTML 네 문서의 74개가 모두 통과합니다. 나머지 네 파일은 148개 중 87개가 통과합니다. 표준의 실패 항목은 Rust 회귀 검사에서 따로 구별합니다.
-- JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 테스트 실행기가 `location.search`를 제공해 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
+- JS 검사는 HTML 본문이 있는 Window와 가상 시계에서 원본 testharness.js와 META에 지정된 보조 파일을 순서대로 실행합니다. `api-invalid-label`과 `textdecoder-fatal-single-byte`의 12개 변형은 실행기가 지정한 문서 주소의 `location.search`를 읽어 원본 subset-tests.js로 나눕니다. Worker 환경이나 실제 웹 탐색을 확인하는 검사는 아닙니다.
 - `filereader_readAsText_blob_type_charset`은 3개 중 2개가 원본 Chromium 기대 파일과 같은 실패입니다. 명시한 인코딩이 없으면 Blob의 charset을 무시하고 UTF-8을 기본으로 사용합니다. 바이트 순서 표시가 있으면 우선합니다. `Blob-newobject` 4개와 `Blob-stream` 6개, `Blob-textStream` 8개가 통과합니다. 테스트 전용 요청에서 가상 시간과 testGc를 함께 켜면 Boa의 가비지 컬렉션을 직접 호출합니다. 공용 sab.js가 WebAssembly.Memory를 통해 공유 버퍼를 생성합니다. `encodeInto`, `textdecoder-copy`, `textdecoder-streaming`에서 각각 42개, 1개, 16개가 실패하며 테스트 이름과 오류 내용은 고정한 Chromium 기대 파일과 일치합니다.
 - `tests/scripts/url.rs`는 아래 URL 기본 항목에 더해 원본 WPT 12개에서 URLSearchParams 관련 94개 항목을 Window 환경으로 검사합니다. 92개가 표준 기대값과 같습니다. 나머지 2개는 `data:space    ?test`처럼 경로 끝에 공백이 있는 주소에서 쿼리와 프래그먼트를 지우는 경우입니다. Chromium 156은 공백을 유지하고 WPT는 마지막 공백을 `%20`으로 바꾸길 기대합니다. `urlsearchparams-delete.any-expected.txt`와 실패 메시지 전체를 비교합니다.
 - `compare-form.sh`는 Blink FormDataEncoder의 원본 함수 4개를 추출해 유니코드 스칼라 값 1,112,064개를 각각 키와 값에 넣습니다. 256쌍씩 묶어서 구분자를 포함한 모든 출력 바이트를 대조하고 다시 파싱해 원래 목록과 비교합니다. 텍스트 폼의 개행 정규화와 multipart는 이 검사에 포함되지 않습니다.

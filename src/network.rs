@@ -35,7 +35,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.31 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.32 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }
@@ -226,6 +226,7 @@ enum Job {
 // prevents another redirect hop once an in-flight socket operation returns.
 pub struct FetchHandle {
     pub rx: mpsc::Receiver<Option<Value>>,
+    pub keepalive_bytes: usize,
     _owner: Arc<()>,
 }
 
@@ -234,13 +235,23 @@ pub struct Resources {
     pub tracker: Arc<Tracker>,
 }
 impl Resources {
-    pub fn window_fetch(&self, input: Fetch) -> FetchHandle {
+    pub fn window_fetch(&self, input: Fetch, inflight: usize) -> Option<FetchHandle> {
+        // ResourceFetcher::kKeepaliveInflightBytesQuota counts bytes across
+        // pending requests for this document, including the encoded boundary.
+        let keepalive_bytes = input.keepalive_bytes;
+        if inflight.checked_add(keepalive_bytes)? > 64 * 1024 {
+            return None;
+        }
         let (tx, rx) = mpsc::channel();
         let owner = Arc::new(());
         let _ = self
             .tx
             .try_send(Job::Fetch(Box::new(input), tx, Arc::downgrade(&owner)));
-        FetchHandle { rx, _owner: owner }
+        Some(FetchHandle {
+            rx,
+            _owner: owner,
+            keepalive_bytes,
+        })
     }
     pub fn script(&self, url: Url, kind: ScriptKind) -> mpsc::Receiver<Option<String>> {
         let (tx, rx) = mpsc::channel();

@@ -13,6 +13,8 @@ pub struct Fetch {
     headers: HeaderMap,
     integrity: String,
     redirect: String,
+    body: Option<Vec<u8>>,
+    pub(super) keepalive_bytes: usize,
 }
 
 fn allowed_port(port: u16) -> bool {
@@ -45,19 +47,57 @@ fn checked(origin: &Url, raw: &str) -> Option<Url> {
     Some(url)
 }
 
+// net/url_request/redirect_info.cc and redirect_util.cc. Drop the
+// body headers only when the method actually changes (e.g. not GET -> GET).
+fn redirect_method(method: &str, status: u16) -> &str {
+    match (status, method) {
+        (303, "HEAD") => method,
+        (303, _) | (301 | 302, "POST") => "GET",
+        _ => method,
+    }
+}
+
 impl Fetch {
     pub fn parse(origin: &Url, frame: &Value) -> Option<Self> {
         let url = checked(origin, frame["url"].as_str()?)?;
         let method = frame["method"].as_str()?;
         let redirect = frame["redirect"].as_str()?;
         let integrity = frame["integrity"].as_str()?;
-        if !matches!(method, "GET" | "HEAD" | "POST" | "OPTIONS")
+        // The worker is not trusted to enforce the Request constructor's
+        // token and forbidden-method checks, or to supply Content-Length.
+        ureq::http::Method::from_bytes(method.as_bytes()).ok()?;
+        if matches!(
+            method.to_ascii_uppercase().as_str(),
+            "CONNECT" | "TRACE" | "TRACK" | "PRI"
+        ) || method.len() > 64
             || !matches!(redirect, "follow" | "manual" | "error")
             || !integrity::supported(integrity)
             || integrity.len() > 8192
         {
             return None;
         }
+        let body = match frame.get("body") {
+            None => None,
+            Some(v) => {
+                let raw = v.as_str()?;
+                if method.eq_ignore_ascii_case("GET")
+                    || method.eq_ignore_ascii_case("HEAD")
+                    || raw.len() > 5_333_336
+                {
+                    return None;
+                }
+                let bytes = BASE64_STANDARD.decode(raw).ok()?;
+                if bytes.len() > 4_000_000 {
+                    return None;
+                }
+                Some(bytes)
+            }
+        };
+        let keepalive_bytes = if frame["keepalive"] == true {
+            body.as_ref().map_or(0, Vec::len)
+        } else {
+            0
+        };
         let mut headers = HeaderMap::new();
         let mut remaining = 32768usize;
         for pair in frame["headers"].as_array()? {
@@ -70,6 +110,8 @@ impl Fetch {
                     | "accept-language"
                     | "content-language"
                     | "content-type"
+                    | "content-location"
+                    | "content-encoding"
                     | "range"
                     | "if-none-match"
                     | "if-modified-since"
@@ -99,6 +141,8 @@ impl Fetch {
             headers,
             integrity: integrity.into(),
             redirect: redirect.into(),
+            body,
+            keepalive_bytes,
         })
     }
 
@@ -107,7 +151,8 @@ impl Fetch {
         client: &super::Client,
         owner: &std::sync::Weak<()>,
     ) -> Option<Value> {
-        for hop in 0..=6 {
+        // URLRequest::kMaxRedirects
+        for hop in 0..=20 {
             if owner.strong_count() == 0 {
                 return None;
             }
@@ -118,6 +163,11 @@ impl Fetch {
                 .body(())
                 .ok()?;
             *request.headers_mut() = self.headers.clone();
+            if self.body.is_none() && matches!(self.method.as_str(), "POST" | "PUT") {
+                request
+                    .headers_mut()
+                    .insert("content-length", HeaderValue::from_static("0"));
+            }
             if !matches!(self.method.as_str(), "GET" | "HEAD") {
                 request.headers_mut().insert(
                     "origin",
@@ -126,10 +176,15 @@ impl Fetch {
             }
             let request = agent
                 .configure_request(request)
+                .allow_non_standard_methods(true)
                 .max_redirects(0)
                 .http_status_as_error(false)
                 .build();
-            let mut response = agent.run(request).ok()?;
+            let mut response = match self.body.as_deref() {
+                Some(bytes) => agent.run(request.map(|_| bytes)),
+                None => agent.run(request),
+            }
+            .ok()?;
             if owner.strong_count() == 0 {
                 return None;
             }
@@ -147,12 +202,18 @@ impl Fetch {
                     _ => return None,
                 }
                 self.url = checked(&self.url, location.to_str().ok()?)?;
-                if (matches!(code.as_u16(), 301 | 302) && self.method == "POST")
-                    || (code.as_u16() == 303 && self.method != "HEAD")
-                {
-                    self.method = "GET".into();
-                    self.headers.remove("content-type");
-                    self.headers.remove("content-language");
+                let next = redirect_method(&self.method, code.as_u16());
+                if next != self.method {
+                    self.method = next.into();
+                    self.body = None;
+                    for name in [
+                        "content-type",
+                        "content-language",
+                        "content-encoding",
+                        "content-location",
+                    ] {
+                        self.headers.remove(name);
+                    }
                 }
                 continue;
             }
@@ -234,6 +295,51 @@ mod tests {
             let frame = json!({"method":"GET","url":"/","redirect":"follow","headers":[[name,"x"]],"integrity":""});
             assert!(Fetch::parse(&doc, &frame).is_none());
         }
+    }
+    #[test]
+    fn worker_cannot_supply_invalid_uploads() {
+        let doc = Url::parse("https://example.test/").unwrap();
+        let mut frame = json!({"method":"POST","url":"/","redirect":"follow","headers":[],"integrity":"","body":"AP8="});
+        assert_eq!(Fetch::parse(&doc, &frame).unwrap().body.unwrap(), [0, 255]);
+        for method in [
+            "GET",
+            "Head",
+            "CONNECT",
+            "Trace",
+            "TRACK",
+            "PRI",
+            "BAD METHOD",
+            "",
+        ] {
+            frame["method"] = json!(method);
+            assert!(Fetch::parse(&doc, &frame).is_none(), "{method}");
+        }
+        frame["method"] = json!("PUT");
+        for data in [
+            "%",
+            "not base64",
+            &BASE64_STANDARD.encode(vec![0; 4_000_001]),
+        ] {
+            frame["body"] = json!(data);
+            assert!(Fetch::parse(&doc, &frame).is_none());
+        }
+    }
+    #[test]
+    #[ignore = "run upstream/compare-redirect.sh"]
+    fn chromium_redirects() {
+        let text = std::fs::read_to_string(std::env::var("CHROMIUM_REDIRECTS").unwrap()).unwrap();
+        assert_eq!(text.lines().count(), 5000);
+        for line in text.lines() {
+            let mut columns = line.split_ascii_whitespace();
+            let method = columns.next().unwrap();
+            let code = columns.next().unwrap().parse().unwrap();
+            assert_eq!(
+                redirect_method(method, code),
+                columns.next().unwrap(),
+                "{line}"
+            );
+        }
+        eprintln!("Chromium matched 5000 redirect method decisions");
     }
     #[test]
     #[ignore = "run upstream/compare-ports.sh"]

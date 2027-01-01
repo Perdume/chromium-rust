@@ -309,7 +309,7 @@ impl Request {
     fn duplicate(this: &JsValue, _: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
         let obj = Self::object(this)?;
         let mut copy = obj.downcast_ref::<Self>().unwrap().clone();
-        let [first, second] = body::split(&copy.body, cx)?;
+        let [first, second] = body::split_request(&copy.body, copy.settings.streaming, cx)?;
         let headers = copy.headers.downcast_ref::<Headers>().unwrap().clone();
         copy.headers = Headers::from_data(headers, cx)?;
         copy.signal = abort::follow(Some(&copy.signal), cx)?;

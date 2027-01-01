@@ -466,7 +466,14 @@ impl Worker {
             if self.loads.len() >= 32 {
                 return Err("fetch limit exceeded".into());
             }
-            self.loads.push((id, page.queue.window_fetch(item)));
+            let inflight = self
+                .loads
+                .iter()
+                .filter_map(|(_, r)| r.as_ref())
+                .map(|r| r.keepalive_bytes)
+                .sum();
+            self.loads
+                .push((id, page.queue.window_fetch(item, inflight)));
         }
         let received = Instant::now();
         self.wake_at = data["nextWakeUs"]

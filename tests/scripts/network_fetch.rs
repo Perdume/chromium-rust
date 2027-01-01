@@ -19,7 +19,7 @@ fn header<'a>(headers: &'a [String], name: &str) -> Option<&'a str> {
         key.eq_ignore_ascii_case(name).then_some(value.trim())
     })
 }
-fn resource(path: &str, _method: &str, headers: &[String]) -> Reply {
+fn resource(path: &str, method: &str, headers: &[String], body: &[u8]) -> Reply {
     let (file, query) = path.split_once('?').unwrap_or((path, ""));
     match file {
         "/harness.js" => reply("text/javascript", HARNESS),
@@ -38,9 +38,52 @@ fn resource(path: &str, _method: &str, headers: &[String]) -> Reply {
             "TEST_TRICKLE\n".repeat(if query.contains("count=100") { 100 } else { 2 }),
         ),
         "/fetch/api/resources/inspect-headers.py" => {
-            let name = query.strip_prefix("headers=").unwrap();
-            let value = header(headers, name).unwrap();
-            reply(&format!("text/plain\r\nX-Request-{name}: {value}"), "")
+            let params = url::form_urlencoded::parse(query.as_bytes())
+                .collect::<std::collections::HashMap<_, _>>();
+            let mut mime = "text/plain".to_string();
+            for name in params["headers"].split('|') {
+                if let Some(value) = header(headers, name) {
+                    mime += &format!("\r\nX-Request-{name}: {value}");
+                }
+            }
+            reply(&mime, "")
+        }
+        "/fetch/api/resources/echo-content.py" | "/fetch/api/resources/method.py" => {
+            let mut mime = format!("text/plain\r\nX-Request-Method: {method}");
+            for name in [
+                "content-length",
+                "content-type",
+                "content-encoding",
+                "content-language",
+                "content-location",
+            ] {
+                let value = header(headers, name).unwrap_or("NO");
+                mime += &format!("\r\nX-Request-{name}: {value}");
+            }
+            reply(&mime, body)
+        }
+        "/fetch/api/resources/clean-stash.py" => reply("text/plain", "0"),
+        "/fetch/api/resources/redirect.py" => {
+            // The pinned WPT handler increments a per-token counter. This
+            // isolated server carries the count in the redirect URL.
+            let params = url::form_urlencoded::parse(query.as_bytes())
+                .collect::<std::collections::HashMap<_, _>>();
+            let count = params.get("count").map_or(0, |s| s.parse::<u32>().unwrap());
+            if params
+                .get("max_count")
+                .is_some_and(|limit| limit.parse::<u32>().unwrap() == count)
+            {
+                return reply("text/plain", count.to_string());
+            }
+            let target = &params["location"];
+            let code = &params["redirect_status"];
+            let original = query.split("&count=").next().unwrap();
+            let location = format!("{target}?{original}&count={}", count + 1);
+            (
+                format!("{code} Redirect"),
+                format!("text/plain\r\nLocation: {location}"),
+                vec![],
+            )
         }
         "/fetch/api/resources/status.py" => {
             let params = url::form_urlencoded::parse(query.as_bytes())
@@ -76,17 +119,22 @@ fn fixture(path: &str, count: usize) {
         .lines()
         .filter_map(|s| s.strip_prefix("// META: script="))
     {
-        let js = fs::read_to_string(file.parent().unwrap().join(helper)).unwrap();
+        let helper = if let Some(h) = helper.strip_prefix('/') {
+            std::path::Path::new("script/tests/upstream").join(h)
+        } else {
+            file.parent().unwrap().join(helper)
+        };
+        let js = fs::read_to_string(helper).unwrap();
         page += &format!("<script>{js}</script>");
     }
     page += &format!("<script>{source}</script>");
     let (title, requests) = serve_raw(
         &format!("/fetch/api/{path}.html"),
-        move |url, method, headers| {
+        move |url, method, headers, body| {
             if url.ends_with(".html") {
                 reply("text/html", page.clone())
             } else {
-                resource(url, method, headers)
+                resource(url, method, headers, body)
             }
         },
     );
@@ -96,6 +144,22 @@ fn fixture(path: &str, count: usize) {
         json!({"status":0,"count":count,"failures":[]}),
         "{path} {requests:?}"
     );
+}
+#[test]
+fn upstream_upload() {
+    fixture("basic/request-upload.any.js", 18);
+}
+#[test]
+fn upstream_request_headers() {
+    fixture("basic/request-headers.any.js", 25);
+}
+#[test]
+fn upstream_redirect_method() {
+    fixture("redirect/redirect-method.any.js", 15);
+}
+#[test]
+fn upstream_redirect_count() {
+    fixture("redirect/redirect-count.any.js", 10);
 }
 #[test]
 fn upstream_schemes() {
@@ -142,7 +206,7 @@ fn upstream_accept() {
 
 #[test]
 fn redirect_integrity_and_filtered_headers() {
-    let (title, requests) = serve_raw("/index.html", |path, method, headers| {
+    let (title, requests) = serve_raw("/index.html", |path, method, headers, _| {
         assert_eq!(method, "GET");
         assert!(header(headers, "cookie").is_none());
         match path {
@@ -215,4 +279,102 @@ fn redirect_integrity_and_filtered_headers() {
             "/missing"
         ]
     );
+}
+
+#[test]
+fn multipart_snapshots_clone_and_redirect_308() {
+    let (title, paths) = serve_raw("/send?stage=1", |path, method, headers, body| match path {
+        "/send?stage=1" => reply(
+            "text/html",
+            r#"<!doctype html><base href="/action/"><body><script>
+            async function run(){
+                if(location!==document.location || location.search!=="?stage=1" ||
+                   String(location)!==location.origin+"/send?stage=1")throw new Error("location");
+                const raw=new Uint8Array([99,0,255,65,99]);
+                const form=new FormData();
+                form.append("title","눈\n비");
+                form.append("asset",new Blob([raw.subarray(1,4)]),"image.bin");
+                const request=new Request("send#hidden",{method:"POST",body:form});
+                form.set("title","changed");
+                raw.fill(0);
+                const copy=request.clone();
+                const saved=request.body;
+                const pending=fetch(request);
+                if(!request.bodyUsed||!saved.locked||copy.bodyUsed)throw new Error("body transfer");
+                const response=await pending;
+                if(!response.redirected || !response.url.endsWith("/done"))throw new Error("redirect");
+                const a=await response.bytes(),b=await copy.bytes();
+                if(a.length!==b.length||!a.every((v,i)=>v===b[i]))throw new Error("replay");
+                try {await fetch(request)}catch(e){if(e instanceof TypeError)return "ok"}
+                throw new Error("reused body");
+            }
+            run().then(v=>document.title=v,e=>document.title=String(e));
+            </script>"#,
+        ),
+        "/action/send" | "/done" => {
+            assert_eq!(method, "POST");
+            let boundary = header(headers, "content-type")
+                .unwrap()
+                .strip_prefix("multipart/form-data; boundary=")
+                .unwrap();
+            let mut expected=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n눈\r\n비\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"asset\"; filename=\"image.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+            expected.extend_from_slice(&[0, 255, 65]);
+            expected.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+            assert_eq!(body, expected);
+            if path == "/action/send" {
+                (
+                    "308 Permanent Redirect".into(),
+                    "text/plain\r\nLocation: /done".into(),
+                    vec![],
+                )
+            } else {
+                reply("application/octet-stream", body)
+            }
+        }
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "ok", "{paths:?}");
+    assert_eq!(paths, ["/send?stage=1", "/action/send", "/done"]);
+}
+
+#[test]
+fn upload_quota_abort_and_stream_refusal() {
+    let (title, paths) = serve_raw("/", |path, method, _, bytes| match path {
+        "/" => reply(
+            "text/html",
+            r#"<!doctype html><body><script>
+        async function run(){
+            const send=(url,body,init={})=>fetch(url,{method:"POST",body,keepalive:true,...init});
+            const reject=async pending=>{
+                try{await pending}catch(e){if(e instanceof TypeError)return}
+                throw new Error("expected TypeError");
+            };
+            const c=new AbortController();
+            const aborted=send("/cancel",new Uint8Array(65536),{signal:c.signal});
+            c.abort("cancelled");
+            if(await aborted.catch(e=>e)!=="cancelled") throw new Error("abort");
+            const first=send("/exact",new Uint8Array(65536));
+            await reject(send("/over","a"));
+            await first;
+            await reject(send("/oversized",new Uint8Array(65537)));
+            await reject(send("/stream",new ReadableStream({start(c){c.close()}}),{duplex:"half",keepalive:false}));
+            const result=await send("/reuse","한글");
+            return result.text();
+        }
+        run().then(v=>document.title=v,e=>document.title=String(e));
+        </script>"#,
+        ),
+        "/exact" => {
+            assert_eq!(method, "POST");
+            assert_eq!(bytes, vec![0; 65536]);
+            reply("text/plain", "ok")
+        }
+        "/reuse" => {
+            assert_eq!(bytes, "한글".as_bytes());
+            reply("text/plain", "released")
+        }
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "released", "{paths:?}");
+    assert_eq!(paths, ["/", "/exact", "/reuse"]);
 }
