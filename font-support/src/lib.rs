@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub fn format(name: &str) -> bool {
-    ["opentype", "truetype", "woff", "woff2"]
+    ["collection", "opentype", "truetype", "woff", "woff2"]
         .iter()
         .any(|keyword| name.eq_ignore_ascii_case(keyword))
 }
@@ -20,5 +20,5 @@ pub fn source_format(name: &str, quoted: bool) -> bool {
             && name
                 .to_ascii_lowercase()
                 .strip_suffix("-variations")
-                .is_some_and(format)
+                .is_some_and(|base| base != "collection" && format(base))
 }

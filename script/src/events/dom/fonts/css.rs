@@ -354,7 +354,6 @@ fn blink_tech() {
     assert_eq!(
         differences,
         [
-            "collection",
             "features-aat",
             "color-colrv0",
             "color-colrv1",

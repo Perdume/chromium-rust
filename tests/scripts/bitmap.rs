@@ -1807,6 +1807,9 @@ fn webfont_woff2_binary_equivalence() {
         };
         assert_array_equals(render("Original",fontBytes(raw)),render("Compressed",fontBytes(packed).buffer));
     };
+    test(()=>compare("__TTF__","__CANVAS_COLLECTION__","AB"),"WOFF2 selects CanvasTest at index zero");
+    test(()=>compare("__AHEM__","__TTC__","AA"),"TTC selects Ahem at index zero");
+    test(()=>compare("__AHEM__","__AHEM_COLLECTION__","AA"),"WOFF2 selects Ahem at index zero");
     test(()=>compare("__TTF__","__GLYF__","AB"),"Transformed TrueType outlines");
     test(()=>compare("__TTF__","__RAW__","AB"),"Untransformed TrueType tables");
     test(()=>compare("__OTF__","__CFF__","Cafe"),"OpenType CFF outlines");
@@ -1818,12 +1821,55 @@ fn webfont_woff2_binary_equivalence() {
         await promise_rejects_dom(t,"SyntaxError",f.load());
     },"FontFace rejects a WOFF2 header exceeding the size limit");
     "#.replace("__TTF__",&encode("upstream/fonts/CanvasTest.ttf"))
+    .replace("__AHEM__",&encode("upstream/fonts/Ahem.ttf"))
+    .replace("__TTC__",&encode("collections/Ahem-first.ttc"))
+    .replace("__AHEM_COLLECTION__",&encode("collections/Ahem-first.woff2"))
+    .replace("__CANVAS_COLLECTION__",&encode("collections/Canvas-first.woff2"))
     .replace("__GLYF__",&encode("woff2/CanvasTest.woff2"))
     .replace("__RAW__",&encode("woff2/CanvasTest-raw.woff2"))
     .replace("__OTF__",&encode("upstream/css/css-font-loading/resources/Rochester.otf"))
     .replace("__CFF__",&encode("woff2/Rochester.woff2"));
     let result = run(vec![source]);
-    assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
+    assert_eq!(result, json!({"status":0,"count":7,"failures":[]}));
+}
+
+#[test]
+fn webfont_collection_fallback_after_invalid_sibling() {
+    let (title, requests) = serve_raw("/index.html", |path, _, _, _| match path {
+        "/index.html" => (
+            "200 OK".into(),
+            "text/html".into(),
+            br#"<!doctype html>
+        <title>pending</title><style>
+        @supports font-format(collection) {
+            @font-face {font-family:Square;src:url(broken.ttc) format(collection),
+            url(face.woff2) format("collection"),url(unused.woff2)}
+        }</style><script>
+        document.fonts.load("32px Square","AA").then(faces=>{
+            const ctx=new OffscreenCanvas(1,1).getContext("2d");
+            ctx.font="32px Square";
+            document.title=[faces.length,ctx.measureText("AA").width,
+                CSS.supports("font-format(collection)"),
+                CSS.supports("font-format(collection-variations)")].join(" ");
+        });
+        </script>"#
+                .to_vec(),
+        ),
+        "/broken.ttc" => {
+            let mut bytes =
+                include_bytes!("../../script/tests/collections/Ahem-first.ttc").to_vec();
+            bytes[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+            ("200 OK".into(), "font/collection".into(), bytes)
+        }
+        "/face.woff2" => (
+            "200 OK".into(),
+            "font/woff2".into(),
+            include_bytes!("../../script/tests/collections/Ahem-first.woff2").to_vec(),
+        ),
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "1 64 true false", "{requests:?}");
+    assert_eq!(requests, ["/index.html", "/broken.ttc", "/face.woff2"]);
 }
 
 #[test]

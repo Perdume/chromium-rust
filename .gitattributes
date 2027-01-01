@@ -54,3 +54,5 @@ script/tests/upstream/html/canvas/offscreen/text/2d.text.*.html whitespace=-blan
 # Preserve the published crate source, including its build-time wheels.
 vendor/stylo/** -text linguist-vendored
 upstream/STYLO-LICENSE-MPL-2.0 -text whitespace=-blank-at-eol
+script/tests/collections/*.ttc binary
+script/tests/collections/*.woff2 binary

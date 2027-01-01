@@ -1,5 +1,6 @@
 // Blink CSS Font Loading. See upstream/NOTICES. The script worker never
 // opens font files or sockets. URL responses go through the host Fetch IPC.
+mod collection;
 mod css;
 mod layout;
 pub(crate) use layout::Layout;
@@ -45,7 +46,6 @@ pub(crate) struct File {
 }
 impl File {
     fn parse(bytes: Vec<u8>) -> Option<Rc<Self>> {
-        use skrifa::{FontRef, raw::TableProvider};
         if bytes.len() > MAX_BYTES {
             return None;
         }
@@ -56,22 +56,32 @@ impl File {
         } else {
             bytes
         };
-        let f = FontRef::new(&bytes).ok()?;
-        if !(16..=16384).contains(&f.head().ok()?.units_per_em())
-            || f.maxp().ok()?.num_glyphs() == 0
-            || f.cmap().is_err()
-            || f.hhea().is_err()
-            || f.hmtx().is_err()
-        {
-            return None;
-        }
-        if !((f.glyf().is_ok() && f.loca(None).is_ok()) || f.cff().is_ok() || f.cff2().is_ok()) {
-            return None;
-        }
+        let bytes = if bytes.starts_with(b"ttcf") {
+            collection::first(&bytes)?
+        } else {
+            bytes
+        };
+        check_face(skrifa::FontRef::new(&bytes).ok()?)?;
         let shape = harfrust::Font::new(bytes.clone(), 0)?;
         Some(Rc::new(Self { bytes, shape }))
     }
 }
+fn check_face(f: skrifa::FontRef<'_>) -> Option<()> {
+    use skrifa::raw::TableProvider;
+    if !(16..=16384).contains(&f.head().ok()?.units_per_em())
+        || f.maxp().ok()?.num_glyphs() == 0
+        || f.cmap().is_err()
+        || f.hhea().is_err()
+        || f.hmtx().is_err()
+    {
+        return None;
+    }
+    if !((f.glyf().is_ok() && f.loca(None).is_ok()) || f.cff().is_ok() || f.cff2().is_ok()) {
+        return None;
+    }
+    Some(())
+}
+
 #[derive(JsData, Trace, Finalize)]
 struct Face {
     id: u64,

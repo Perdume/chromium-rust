@@ -11,7 +11,7 @@ c++ -std=c++20 -O2 -I"$w/include" -I"$w/src" "$here/woff2-reference.cc" \
     "$w/src/table_tags.cc" "$w/src/variable_length.cc" "$w/src/woff2_common.cc" \
     "$w/src/woff2_out.cc" -lbrotlidec -o "$tmp/reference"
 cd "$here/.."
-"$tmp/reference" script/tests/woff2/*.woff2 \
+"$tmp/reference" script/tests/woff2/*.woff2 script/tests/collections/*.woff2 \
     "$css/css-font-loading/resources/GenI102.woff2" \
     "$css/css-font-loading/resources/GenR102.woff2" \
     "$css/css-fonts/resources/NotoSansMongolian-18xx.woff2" >"$tmp/vectors"

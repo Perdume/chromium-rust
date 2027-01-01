@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.59.0"
+version = "0.60.0"
 dependencies = [
  "base64",
  "blink-font-support",

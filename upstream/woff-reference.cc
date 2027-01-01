@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <random>
 #include <vector>
 #include <zlib.h>
@@ -48,7 +49,66 @@ static void emit(const Bytes& b) {
   if (fwrite(data,1,4,stdout)!=4 || fwrite(b.data(),1,b.size(),stdout)!=b.size()) std::abort();
 }
 
-int main() {
+// TTC writes a header before handing each face to ProcessGeneric.
+struct CollectionOutput : Output {
+  off_t position = 0;
+  bool WriteRaw(const void*,size_t n) override { position += n; return true; }
+  bool Seek(off_t pos) override { position = pos; return true; }
+  off_t Tell() const override { return position; }
+};
+
+static uint32_t word(const Bytes& data, size_t at) {
+  uint32_t value = 0;
+  for (int i=0; i<4; ++i) value = (value << 8) | data.at(at+i);
+  return value;
+}
+
+static int collections(const char* path) {
+  std::ifstream file(path, std::ios::binary);
+  Bytes base(std::istreambuf_iterator<char>{file}, {});
+  if (word(base,8) != 3) return 1;
+  // Reserve space for the version 2 signature fields, adjusting absolute
+  // directory and table offsets, including shared tables.
+  base.insert(base.begin()+24,12,0);
+  for (int i=0; i<3; ++i) {
+    size_t d = word(base,12+4*i)+12;
+    put(base,12+4*i,d);
+    size_t count = word(base,d+4)>>16;
+    for (size_t j=0; j<count; ++j) {
+      size_t pos = d+12+16*j+8;
+      put(base,pos,word(base,pos)+12);
+    }
+  }
+  int order[] = {0,1,2};
+  do {
+    for (uint32_t count=1; count<=3; ++count) {
+      for (uint32_t version : {0x10000,0x20000,0,0x30000}) {
+        // For each permutation also try an invalid face at every position.
+        for (uint32_t bad=0; bad<=count; ++bad) {
+          Bytes b = base;
+          put(b,4,version);
+          put(b,8,count);
+          for (uint32_t i=0; i<3; ++i)
+            put(b,12+4*i,i>=count || i==bad ? 0 : word(base,12+4*order[i]));
+          CollectionOutput sink;
+          ots::OTSContext context;
+          ots::FontFile header;
+          header.context = &context;
+          canonical.clear();
+          bool ok = ProcessTTC(&header,&sink,b.data(),b.size(),uint32_t(-1));
+          canonical.clear();
+          if (ok && !ProcessTTC(&header,&sink,b.data(),b.size(),0)) return 1;
+          emit(b);
+          emit(canonical);
+        }
+      }
+    }
+  } while (std::next_permutation(order,order+3));
+  return 0;
+}
+
+int main(int argc, char** argv) {
+  if (argc == 2) return collections(argv[1]);
   std::mt19937 random(156);
   Output stream;
   ots::OTSContext context;

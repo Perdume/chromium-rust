@@ -334,6 +334,31 @@ mod tests {
     }
 
     #[test]
+    fn collection_uses_first_font_for_layout() {
+        let ctx = fonts();
+        for bytes in [
+            &include_bytes!("../../script/tests/collections/Ahem-first.ttc")[..],
+            &include_bytes!("../../script/tests/collections/Ahem-first.woff2")[..],
+        ] {
+            let css = format!(
+                r#"@font-face{{font-family:Square;src:url(data:font/collection;base64,{}) format(collection)}}"#,
+                BASE64_STANDARD.encode(bytes)
+            );
+            let mut p = page(&ctx, &css);
+            p.resolve();
+            pump(&mut p, 0).unwrap();
+            let (height, ink) = measure(&mut p);
+            assert_eq!(height, 48);
+            assert!(ink >= 1400);
+            assert_eq!(p.fonts.files.len(), 1);
+            assert_eq!(
+                &p.fonts.files.values().next().unwrap().as_ref()[..4],
+                b"\0\x01\0\0"
+            );
+        }
+    }
+
+    #[test]
     fn load_rename_remove_reflow_and_isolation() {
         let ctx = fonts();
         let mut first = page(&ctx, "");

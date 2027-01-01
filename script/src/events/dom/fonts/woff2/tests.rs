@@ -126,7 +126,7 @@ fn reference() {
         bytes += n;
         count += 1;
     }
-    assert!(count >= 7);
+    assert!(count >= 9);
     eprintln!(
         "Matched Chromium WOFF2 on 65536 point deltas and {count} fonts ({bytes} sfnt bytes)"
     );
@@ -175,4 +175,32 @@ fn invalid_directory_and_brotli() {
     assert!(inflate(stream, size + 1).is_none());
     assert!(inflate(&stream[..length - 1], size).is_none());
     assert_eq!(inflate(stream, size).unwrap().len(), size);
+}
+
+#[test]
+fn collection_directory_rejects_bad_indices_and_truncation() {
+    let data = include_bytes!("../../../../../tests/collections/Ahem-first.woff2");
+    let mut file = Reader(&data[48..]);
+    for _ in 0..u16::from_be_bytes(data[12..14].try_into().unwrap()) {
+        Table::read(&mut file).unwrap();
+    }
+    let directory = data.len() - file.0.len();
+    for (offset, value) in [
+        (1, 3),
+        (4, 0),
+        (4, 65),
+        (5, 0),
+        (6, 1),
+        (10, 250),
+        (10, data[directory + 11]),
+    ] {
+        let mut broken = data.to_vec();
+        broken[directory + offset] = value;
+        assert!(decode(&broken).is_none(), "field {offset}");
+    }
+    for end in directory..directory + 60 {
+        let mut broken = data[..end].to_vec();
+        broken[8..12].copy_from_slice(&(end as u32).to_be_bytes());
+        assert!(decode(&broken).is_none());
+    }
 }

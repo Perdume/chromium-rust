@@ -1,5 +1,6 @@
-// Single-face WOFF2 decoding, translated from Chromium third_party/woff2.
+// WOFF2 decoding, translated from Chromium third_party/woff2.
 // See upstream/WOFF2-LICENSE. Table semantics are checked later by File::parse.
+mod collection;
 mod glyph;
 use super::{MAX_BYTES, sfnt};
 use brotli_decompressor::{BrotliDecompressStream, BrotliResult, BrotliState, StandardAlloc};
@@ -149,11 +150,16 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let flavor: &[u8; 4] = file.take(4)?.try_into().ok()?;
-    if !matches!(flavor, b"OTTO" | b"\0\x01\0\0" | b"true") || file.word()? != bytes.len() {
+    let ttc = flavor == b"ttcf";
+    if !matches!(flavor, b"ttcf" | b"OTTO" | b"\0\x01\0\0" | b"true") || file.word()? != bytes.len()
+    {
         return None;
     }
     let count = file.short()?;
-    let mut out = sfnt::Sfnt::new(flavor, count)?;
+    if count == 0 || (!ttc && count >= 4096) || usize::from(count) > super::collection::MAX_RECORDS
+    {
+        return None;
+    }
     file.take(2)?;
     // As in Blink, validate totalSfntSize without trusting it for allocation.
     if !(bytes.len()..=MAX_BYTES).contains(&file.word()?) {
@@ -170,7 +176,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
     for _ in 0..count {
         let t = Table::read(&mut file)?;
         size += t.stored;
-        if !seen.insert(t.tag) || size > MAX_BYTES {
+        if (!ttc && !seen.insert(t.tag)) || size > MAX_BYTES {
             return None;
         }
         tables.push(t);
@@ -178,20 +184,38 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
     if size == 0 || size > 100 * bytes.len() {
         return None;
     }
-    let glyf = tables.iter().find(|t| &t.tag == b"glyf");
-    let loca = tables.iter().find(|t| &t.tag == b"loca");
-    if glyf.map(|t| t.transformed) != loca.map(|t| t.transformed) {
-        return None;
-    }
+    let collection = if ttc {
+        Some(collection::Collection::read(&mut file, &tables)?)
+    } else {
+        None
+    };
     let compressed = file.take(compressed_len)?;
     let end = (bytes.len() - file.0.len()).next_multiple_of(4);
     sfnt::check_tail(bytes, end, [metadata, private])?;
     let raw = inflate(compressed, size)?;
     let mut stream = Reader(&raw);
+    let mut entries = Vec::with_capacity(tables.len());
+    for t in &tables {
+        entries.push((t, stream.take(t.stored)?));
+    }
+    if let Some(collection) = collection {
+        collection.rebuild(&entries)
+    } else {
+        reconstruct(flavor, &entries)
+    }
+}
+
+fn reconstruct(flavor: &[u8; 4], tables: &[(&Table, &[u8])]) -> Option<Vec<u8>> {
+    let mut out = sfnt::Sfnt::new(flavor, tables.len().try_into().ok()?)?;
+    let find = |tag: &[u8; 4]| tables.iter().find(|(t, _)| &t.tag == tag).map(|(t, _)| *t);
+    let glyf = find(b"glyf");
+    let loca = find(b"loca");
+    if glyf.map(|t| t.transformed) != loca.map(|t| t.transformed) {
+        return None;
+    }
     let mut xmin = Vec::new();
     let mut num_metrics = 0;
-    for t in &tables {
-        let data = stream.take(t.stored)?;
+    for &(t, data) in tables {
         if &t.tag == b"hhea" {
             num_metrics = Reader(data.get(34..)?).short()?.into();
         }

@@ -1,6 +1,6 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.59.0.
+Rust translations and modifications for chromium-rust 0.60.0.
 Stylo 0.26.0, copyright The Servo Project Developers and contributors,
 is modified for font feature detection and font source selection.
 Its source code is available under the Mozilla Public License 2.0.
@@ -10465,3 +10465,25 @@ third_party/blink/renderer/core/css/parser/css_parser_impl.cc
 // Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
+
+The fixtures in script/tests/collections combine public domain Ahem
+with CanvasTest and CanvasTest-ascent256 by Philip Taylor (2010).
+See CANVASTEST-LICENSE and the WOFF2 conversion notes above.
+
+third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
+// Copyright 2017 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/platform/fonts/web_font_typeface_factory.h
+// Copyright 2017 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/skia/include/core/SkFontArguments.h
+/*
+ * Copyright 2017 Google LLC
+ *
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file.
+ */
