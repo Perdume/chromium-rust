@@ -37,14 +37,29 @@ pub(super) fn serve_with_streams(
     stream: impl Fn(&str, &mut std::net::TcpStream) -> bool + Send + 'static,
 ) -> (String, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}{}", listener.local_addr().unwrap(), path);
-    listener.set_nonblocking(true).unwrap();
+    serve_listeners(path, "127.0.0.1", vec![listener], respond, stream)
+}
+
+pub(super) fn serve_listeners(
+    path: &str,
+    host: &str,
+    listeners: Vec<TcpListener>,
+    respond: impl Fn(&str, &str, &[String], &[u8]) -> (String, String, Vec<u8>) + Send + 'static,
+    stream: impl Fn(&str, &mut std::net::TcpStream) -> bool + Send + 'static,
+) -> (String, Vec<String>) {
+    let url = format!(
+        "http://{host}:{}{path}",
+        listeners[0].local_addr().unwrap().port()
+    );
+    for listener in &listeners {
+        listener.set_nonblocking(true).unwrap();
+    }
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
     let server = thread::spawn(move || {
         let mut requests = Vec::new();
         while !stop.load(Ordering::SeqCst) {
-            let Ok((mut conn, _)) = listener.accept() else {
+            let Some((mut conn, _)) = listeners.iter().find_map(|l| l.accept().ok()) else {
                 thread::sleep(Duration::from_millis(1));
                 continue;
             };

@@ -97,7 +97,7 @@ fn start(req: Request, cx: &mut Context) -> JsResult<JsPromise> {
         && url.len() <= 65536
     {
         let fields = req.headers.downcast_ref::<Headers>().unwrap().snapshot();
-        let mut frame = json!({"id":id,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity,"keepalive":settings.keepalive});
+        let mut frame = json!({"id":id,"mode":settings.mode,"credentials":settings.credentials,"method":settings.method,"url":url,"headers":fields,"redirect":settings.redirect,"integrity":integrity,"keepalive":settings.keepalive});
         let mut size = frame.to_string().len();
         if size > 131072 {
             complete(id, Err(failed()), cx)?;
@@ -129,6 +129,7 @@ fn data_response(url: &str, head: bool) -> Option<Received> {
     let mime = data.mime_type().to_string();
     let (bytes, _) = data.decode_to_vec().ok()?;
     Some(Received {
+        cors: false,
         url: url.to_owned(),
         redirected: false,
         status: 200,
@@ -160,6 +161,7 @@ pub(crate) fn outgoing(cx: &mut Context) -> Vec<Value> {
 
 fn decode(frame: &Value) -> Option<Received> {
     Some(Received {
+        cors: frame["cors"] == true,
         url: frame["url"].as_str()?.to_owned(),
         redirected: frame["redirected"].as_bool()?,
         status: u16::try_from(frame["status"].as_u64()?).ok()?,

@@ -54,35 +54,9 @@ pub(super) fn request_header(name: &str, value: &str) -> bool {
     }
 }
 
-fn unsafe_byte(b: u8) -> bool {
-    (b < 32 && b != 9) || b == 127 || b"\"():<>?@[\\]{}".contains(&b)
-}
-
-pub(super) fn no_cors(name: &str, value: &str) -> bool {
-    // Web IDL ByteString is stored in a Rust String, one scalar per byte.
-    if value.chars().take(129).count() > 128 {
-        return false;
-    }
-    match name {
-        "accept" => !value.bytes().any(unsafe_byte),
-        "accept-language" | "content-language" => value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" *,-.;=".contains(&c)),
-        "content-type" => {
-            let mime = value.split(';').next().unwrap().trim_matches([' ', '\t']);
-            !value.bytes().any(unsafe_byte)
-                && [
-                    "text/plain",
-                    "multipart/form-data",
-                    "application/x-www-form-urlencoded",
-                ]
-                .iter()
-                .any(|allowed| mime.eq_ignore_ascii_case(allowed))
-        }
-        _ => false,
-    }
-}
-
+#[path = "safelist.rs"]
+mod safelist;
+pub(super) use safelist::{no_cors, simple_method};
 pub(super) fn normalize_method(method: String) -> String {
     let upper = method.to_ascii_uppercase();
     if matches!(
@@ -94,17 +68,17 @@ pub(super) fn normalize_method(method: String) -> String {
         method
     }
 }
-pub(super) fn simple_method(normalized: &str) -> bool {
-    matches!(normalized, "GET" | "HEAD" | "POST")
-}
-
 #[test]
 #[ignore = "run via upstream/compare-request.sh"]
 fn blink_request_checks() {
     let data = std::fs::read_to_string(std::env::var("BLINK_REQUEST_VECTORS").unwrap()).unwrap();
     let mut lines = data.lines();
     for b in 0..=255 {
-        assert_eq!(unsafe_byte(b), lines.next().unwrap() == "1", "byte {b}");
+        assert_eq!(
+            safelist::unsafe_byte(b),
+            lines.next().unwrap() == "1",
+            "byte {b}"
+        );
     }
     let mut count = 0;
     for line in lines {

@@ -13,7 +13,7 @@ type Reply = (String, String, Vec<u8>);
 fn reply(mime: &str, body: impl Into<Vec<u8>>) -> Reply {
     ("200 OK".into(), mime.into(), body.into())
 }
-fn header<'a>(headers: &'a [String], name: &str) -> Option<&'a str> {
+pub(super) fn header<'a>(headers: &'a [String], name: &str) -> Option<&'a str> {
     headers.iter().find_map(|h| {
         let (key, value) = h.split_once(':')?;
         key.eq_ignore_ascii_case(name).then_some(value.trim())
@@ -151,7 +151,7 @@ fn stream_resource(path: &str, conn: &mut TcpStream) -> bool {
     true
 }
 
-fn fixture(path: &str, count: usize) {
+pub(super) fn fixture_page(path: &str) -> String {
     let file = std::path::Path::new("script/tests/upstream/fetch/api").join(path);
     let source = fs::read_to_string(&file).unwrap();
     let mut page = format!(
@@ -170,6 +170,11 @@ fn fixture(path: &str, count: usize) {
         page += &format!("<script>{js}</script>");
     }
     page += &format!("<script>{source}</script>");
+    page
+}
+
+fn fixture(path: &str, count: usize) {
+    let page = fixture_page(path);
     let (title, requests) = serve_with_streams(
         &format!("/fetch/api/{path}.html"),
         move |url, method, headers, body| {

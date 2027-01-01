@@ -1,3 +1,4 @@
+mod cors;
 mod fetch;
 use blitz_traits::net::{DataUriNetProvider, NetHandler, NetProvider, Request};
 pub use fetch::Fetch;
@@ -35,7 +36,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.33 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.34 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }

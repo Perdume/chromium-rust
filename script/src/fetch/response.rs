@@ -91,6 +91,7 @@ pub(super) struct Response {
 }
 
 pub(super) struct Received {
+    pub cors: bool,
     pub url: String,
     pub redirected: bool,
     pub status: u16,
@@ -116,6 +117,8 @@ impl Received {
         let headers = Headers::from_data(Headers::received(self.fields)?, cx)?;
         let kind = if self.status == 0 {
             "opaqueredirect"
+        } else if self.cors {
+            "cors"
         } else {
             "basic"
         }

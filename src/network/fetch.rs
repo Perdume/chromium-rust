@@ -1,6 +1,7 @@
 // Window.fetch IPC boundary. The document URL is owned by the browser.
 // Validate each redirect before opening a connection, including after a
 // same-origin first hop. Never use the navigation agent's cookie jar.
+use super::cors::Cors;
 use crate::blink::integrity;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde_json::{Value, json};
@@ -9,6 +10,7 @@ use ureq::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use url::Url;
 
 pub struct Fetch {
+    cors: Option<Cors>,
     url: Url,
     method: String,
     headers: HeaderMap,
@@ -31,13 +33,17 @@ fn allowed_port(port: u16) -> bool {
 }
 
 fn checked(origin: &Url, raw: &str) -> Option<Url> {
+    target(origin, raw, false)
+}
+
+fn target(origin: &Url, raw: &str, allow_cors: bool) -> Option<Url> {
     if raw.len() > 65536 {
         return None;
     }
     let mut url = origin.join(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || !matches!(origin.scheme(), "http" | "https")
-        || url.origin() != origin.origin()
+        || (url.origin() != origin.origin() && !(allow_cors && Cors::reachable(origin, &url)))
         || !url.username().is_empty()
         || url.password().is_some()
         || !allowed_port(url.port_or_known_default()?)
@@ -60,7 +66,12 @@ fn redirect_method(method: &str, status: u16) -> &str {
 
 impl Fetch {
     pub fn parse(origin: &Url, frame: &Value) -> Option<Self> {
-        let url = checked(origin, frame["url"].as_str()?)?;
+        let url = target(origin, frame["url"].as_str()?, frame["mode"] == "cors")?;
+        let cors = if origin.origin() != url.origin() {
+            Some(Cors::new(origin, frame["credentials"].as_str()?)?)
+        } else {
+            None
+        };
         let method = frame["method"].as_str()?;
         let redirect = frame["redirect"].as_str()?;
         let integrity = frame["integrity"].as_str()?;
@@ -107,7 +118,8 @@ impl Fetch {
             remaining = remaining.checked_sub(name.len() + value.len() + 4)?;
             if !matches!(
                 name,
-                "accept"
+                "*" | "authorization"
+                    | "accept"
                     | "accept-language"
                     | "content-language"
                     | "content-type"
@@ -117,7 +129,17 @@ impl Fetch {
                     | "if-none-match"
                     | "if-modified-since"
                     | "cache-control"
-            ) {
+            ) && !name.starts_with("x-")
+            {
+                return None;
+            }
+            if name != name.to_ascii_lowercase()
+                || matches!(
+                    name,
+                    "x-http-method" | "x-http-method-override" | "x-method-override"
+                )
+                || headers.contains_key(name)
+            {
                 return None;
             }
             let bytes = value
@@ -137,6 +159,7 @@ impl Fetch {
             .entry("accept-language")
             .or_insert(HeaderValue::from_static("ko-KR,ko;q=0.9,en;q=0.8"));
         Some(Self {
+            cors,
             url,
             method: method.into(),
             headers,
@@ -158,6 +181,12 @@ impl Fetch {
             if owner.strong_count() == 0 {
                 return None;
             }
+            if let Some(cors) = &self.cors {
+                cors.preflight(client, &self.url, &self.method, &self.headers)?;
+                if owner.strong_count() == 0 {
+                    return None;
+                }
+            }
             let agent = ureq::Agent::new_with_config(client.web.config().clone());
             let mut request = Request::builder()
                 .uri(self.url.as_str())
@@ -170,7 +199,11 @@ impl Fetch {
                     .headers_mut()
                     .insert("content-length", HeaderValue::from_static("0"));
             }
-            if !matches!(self.method.as_str(), "GET" | "HEAD") {
+            if let Some(cors) = &self.cors {
+                request
+                    .headers_mut()
+                    .insert("origin", cors.origin.parse().ok()?);
+            } else if !matches!(self.method.as_str(), "GET" | "HEAD") {
                 request.headers_mut().insert(
                     "origin",
                     self.url.origin().ascii_serialization().parse().ok()?,
@@ -189,6 +222,9 @@ impl Fetch {
             .ok()?;
             if owner.strong_count() == 0 {
                 return None;
+            }
+            if let Some(cors) = &self.cors {
+                cors.check(response.headers())?;
             }
             let code = response.status();
             if matches!(code.as_u16(), 301 | 302 | 303 | 307 | 308)
@@ -222,9 +258,14 @@ impl Fetch {
             if code.is_informational() {
                 return None;
             }
+            let exposed = self
+                .cors
+                .as_ref()
+                .map(|cors| cors.exposed(response.headers()));
             let fields: Vec<_> = response
                 .headers()
                 .iter()
+                .filter(|(k, _)| exposed.as_ref().is_none_or(|list| list.allows(k)))
                 .filter(|(k, _)| !matches!(k.as_str(), "set-cookie" | "set-cookie2"))
                 .map(|(k, v)| {
                     (
@@ -237,7 +278,7 @@ impl Fetch {
                     )
                 })
                 .collect();
-            let mut headers = json!({"url":self.url.as_str(),"redirected":hop!=0,"status":code.as_u16(),"statusText":code.canonical_reason().unwrap_or(""),"headers":fields,"body":null});
+            let mut headers = json!({"cors":self.cors.is_some(),"url":self.url.as_str(),"redirected":hop!=0,"status":code.as_u16(),"statusText":code.canonical_reason().unwrap_or(""),"headers":fields,"body":null});
             if self.method == "HEAD" || matches!(code.as_u16(), 204 | 205 | 304) {
                 if !self.integrity.is_empty() {
                     return None;
@@ -304,7 +345,7 @@ mod tests {
             "https://example.test/hello"
         );
         for name in [
-            "authorization",
+            "x-http-method-override",
             "cookie",
             "Host",
             "content-length",
@@ -315,6 +356,28 @@ mod tests {
         ] {
             let frame = json!({"method":"GET","url":"/","redirect":"follow","headers":[[name,"x"]],"integrity":""});
             assert!(Fetch::parse(&doc, &frame).is_none());
+        }
+    }
+    #[test]
+    fn host_limits_cross_origin_targets() {
+        let doc = Url::parse("https://example.org/").unwrap();
+        let mut frame = json!({"method":"GET","url":"https://example.org:444/","mode":"cors","credentials":"same-origin","redirect":"follow","headers":[],"integrity":""});
+        assert!(Fetch::parse(&doc, &frame).unwrap().cors.is_some());
+        for mode in ["same-origin", "no-cors", "navigate"] {
+            frame["mode"] = json!(mode);
+            assert!(Fetch::parse(&doc, &frame).is_none());
+        }
+        frame["mode"] = json!("cors");
+        for url in [
+            "http://example.org:444/",
+            "https://example.org:25",
+            "https://127.0.0.1/",
+            "https://localhost/",
+            "https://other.org",
+            "https://foo@example.org:444/",
+        ] {
+            frame["url"] = json!(url);
+            assert!(Fetch::parse(&doc, &frame).is_none(), "{url}");
         }
     }
     #[test]

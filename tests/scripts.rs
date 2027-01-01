@@ -146,6 +146,8 @@ mod images;
 
 #[path = "scripts/clone.rs"]
 mod clone;
+#[path = "scripts/cors.rs"]
+mod cors;
 #[path = "scripts/dom.rs"]
 mod dom;
 #[path = "scripts/events.rs"]
