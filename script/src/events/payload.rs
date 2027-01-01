@@ -10,6 +10,7 @@ const PROGRESS: u8 = 1;
 const ERROR: u8 = 2;
 const REJECTION: u8 = 3;
 const TOGGLE: u8 = 4;
+const FONT: u8 = 5;
 use boa_engine::object::builtins::JsPromise;
 
 #[derive(Trace, Finalize)]
@@ -18,7 +19,10 @@ pub(super) struct Fields {
     values: Vec<JsValue>,
 }
 
-fn ports(list: &[JsObject], cx: &mut Context) -> JsResult<JsValue> {
+pub(super) fn font_event(name: &str, faces: &[JsObject], cx: &mut Context) -> JsResult<JsObject> {
+    create::<FONT>(name, vec![frozen_list(faces, cx)?], cx)
+}
+fn frozen_list(list: &[JsObject], cx: &mut Context) -> JsResult<JsValue> {
     let array = JsArray::from_iter(list.iter().cloned().map(JsValue::from), cx);
     array.set_integrity_level(IntegrityLevel::Frozen, cx)?;
     Ok(array.into())
@@ -33,6 +37,7 @@ impl<const P: u8> Class for Subclass<P> {
         ERROR => "ErrorEvent",
         REJECTION => "PromiseRejectionEvent",
         TOGGLE => "ToggleEvent",
+        FONT => "FontFaceSetLoadEvent",
         _ => "MessageEvent",
     };
     const LENGTH: usize = if P == REJECTION { 2 } else { 1 };
@@ -44,7 +49,19 @@ impl<const P: u8> Class for Subclass<P> {
             Some(o) => o.get(JsString::from(key), cx),
             None => Ok(JsValue::undefined()),
         };
-        let values = if P == REJECTION {
+        let values = if P == FONT {
+            let input = get("fontfaces", cx)?;
+            let items = if input.is_undefined() {
+                vec![]
+            } else {
+                let method = input
+                    .as_object()
+                    .ok_or_else(crate::sequence::iter_error)?
+                    .get(JsSymbol::iterator(), cx)?;
+                crate::sequence::sequence(&input, &method, cx, |v, _| dom::fonts::face(v))?
+            };
+            vec![frozen_list(&items, cx)?]
+        } else if P == REJECTION {
             let p = get("promise", cx)?;
             if p.is_undefined() {
                 return Err(invalid("Missing required promise"));
@@ -145,7 +162,7 @@ impl<const P: u8> Class for Subclass<P> {
                 origin,
                 last,
                 nullable(source.as_object()),
-                ports(&list, cx)?,
+                frozen_list(&list, cx)?,
                 JsValue::null(),
             ]
         };
@@ -161,7 +178,9 @@ impl<const P: u8> Class for Subclass<P> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
-        let keys: &[&str] = if P == REJECTION {
+        let keys: &[&str] = if P == FONT {
+            &["fontfaces"]
+        } else if P == REJECTION {
             &["promise", "reason"]
         } else if P == TOGGLE {
             &["oldState", "newState", "source"]
@@ -250,7 +269,7 @@ pub(super) fn message(data: JsValue, list: &[JsObject], cx: &mut Context) -> JsR
             js_string!().into(),
             js_string!().into(),
             JsValue::null(),
-            ports(list, cx)?,
+            frozen_list(list, cx)?,
             JsValue::null(),
         ],
         cx,
@@ -284,6 +303,7 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     register::<ERROR>(cx)?;
     register::<REJECTION>(cx)?;
     register::<TOGGLE>(cx)?;
+    register::<FONT>(cx)?;
     register::<PROGRESS>(cx)?;
     register::<MESSAGE>(cx)
 }

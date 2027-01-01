@@ -10,7 +10,7 @@ pub(in crate::events) mod offscreen;
 mod paint;
 mod path;
 mod pattern;
-mod text;
+pub(super) mod text;
 use super::*;
 use bitmap::{
     ImageData,

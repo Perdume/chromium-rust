@@ -18,6 +18,7 @@ fn receiver() -> JsNativeError {
 struct IteratorPrototype<T>(JsObject, PhantomData<T>);
 
 pub trait PairIterable: Class {
+    const ITERATOR: &'static str = "entries";
     fn at(&self, index: usize) -> Option<(JsValue, JsValue)>;
     fn iterate(
         action: &str,
@@ -104,7 +105,7 @@ impl<T: PairIterable> Cursor<T> {
 pub fn register<T: PairIterable>(cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<T>()?;
     let proto = cx.get_global_class::<T>().unwrap().prototype();
-    let entries = proto.get(js_string!("entries"), cx)?;
+    let entries = proto.get(JsString::from(T::ITERATOR), cx)?;
     proto.define_property_or_throw(
         JsSymbol::iterator(),
         PropertyDescriptor::builder()

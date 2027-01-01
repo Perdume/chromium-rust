@@ -1,5 +1,6 @@
 // Single-line Canvas runs. Use the same positioned glyphs for ink bounds
-// and for drawing. All font data lives in the worker's read-only image.
+// and for drawing. Web fonts retain the validated bytes for the entire run.
+use super::fonts::WebFont;
 use super::{Style, style::Family};
 use harfrust::{Buffer, Direction, Feature, Font, ShapeOptions, ShaperFont, Tag};
 use skrifa::{
@@ -80,18 +81,87 @@ impl Face {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Selected<'a> {
+    Local(Face),
+    Web(&'a WebFont),
+}
+impl PartialEq for Selected<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Local(a), Self::Local(b)) => a == b,
+            (Self::Web(a), Self::Web(b)) => std::ptr::eq(*a, *b),
+            _ => false,
+        }
+    }
+}
+impl<'a> Selected<'a> {
+    fn font(self) -> FontRef<'a> {
+        match self {
+            Self::Local(f) => f.font(),
+            Self::Web(f) => FontRef::new(&f.file.bytes).expect("validated web font"),
+        }
+    }
+    fn shape_font(self) -> Font {
+        match self {
+            Self::Local(f) => f.shape_font(),
+            Self::Web(f) => f.file.shape.clone(),
+        }
+    }
+    fn size(self, size: f32) -> f32 {
+        match self {
+            Self::Local(_) => size,
+            Self::Web(f) => (f.scale * size).min(1_000_000.),
+        }
+    }
+}
+// OpenTypeBaselineMetrics requests the default script's horizontal axis.
+// The three entries are Roman, hanging and ideographic em-box bottom.
+fn baselines(font: &FontRef, size: f32) -> Option<[Option<f32>; 3]> {
+    let axis = font.base().ok()?.horiz_axis()?.ok()?;
+    let tags = axis.base_tag_list()?.ok()?;
+    let scripts = axis.base_script_list().ok()?;
+    let default = scripts
+        .base_script_records()
+        .iter()
+        .find(|s| s.base_script_tag() == Tag::new(b"DFLT"))?;
+    let values = default
+        .base_script(scripts.offset_data())
+        .ok()?
+        .base_values()?
+        .ok()?;
+    let scale = size / f32::from(font.head().ok()?.units_per_em());
+    Some([b"romn", b"hang", b"ideo"].map(|tag| {
+        let i = tags
+            .baseline_tags()
+            .iter()
+            .position(|t| t.get() == Tag::new(tag))?;
+        let coord = values.base_coords().get(i).ok()?.coordinate();
+        Some(f32::from(coord) * scale)
+    }))
+}
 #[derive(Default)]
 pub(super) struct Heights {
+    pub tables: [Option<f32>; 3],
     pub ascent: f32,
     pub descent: f32,
     pub em_ascent: f32,
     pub em_descent: f32,
 }
 impl Heights {
-    fn new(face: Face, size: f32) -> Self {
+    fn new(face: Selected, size: f32) -> Self {
+        let size = face.size(size);
         let font = face.font();
         let metrics = font.metrics(Size::new(size), LocationRef::default());
-        let (ascent, descent) = (metrics.ascent, -metrics.descent);
+        let (mut ascent, mut descent) = (metrics.ascent, -metrics.descent);
+        if let Selected::Web(web) = face {
+            if let Some(a) = web.ascent {
+                ascent = size * a;
+            }
+            if let Some(d) = web.descent {
+                descent = size * d;
+            }
+        }
         let (a, d) = font
             .os2()
             .ok()
@@ -114,14 +184,16 @@ impl Heights {
             descent,
             em_ascent,
             em_descent: (size * 64.).round() / 64. - em_ascent,
+            tables: baselines(&font, size).unwrap_or_default(),
         }
     }
     pub fn baseline(&self, kind: &str) -> f32 {
         match kind {
             "top" => self.em_ascent,
             "bottom" => -self.em_descent,
-            "hanging" => self.ascent * 80. / 100.,
-            "ideographic" => -self.descent,
+            "alphabetic" => self.tables[0].unwrap_or_default(),
+            "hanging" => self.tables[1].unwrap_or(self.ascent * 80. / 100.),
+            "ideographic" => self.tables[2].unwrap_or(-self.descent),
             "middle" => (self.em_ascent - self.em_descent) / 2.,
             _ => 0.,
         }
@@ -136,10 +208,13 @@ pub(super) struct Layout {
     pub path: PathBuilder,
 }
 impl Layout {
-    pub fn new(text: &str, style: &Style, rtl: bool, draw: bool) -> Option<Self> {
+    pub fn new(text: &str, style: &Style, rtl: bool, draw: bool, web: &[WebFont]) -> Option<Self> {
         let primary = Face::primary(style);
         let mut result = Self {
-            heights: Heights::new(primary, style.size()),
+            heights: Heights::new(
+                web.first().map_or(Selected::Local(primary), Selected::Web),
+                style.size(),
+            ),
             ..Default::default()
         };
         if style.size() == 0. || text.is_empty() {
@@ -158,8 +233,18 @@ impl Layout {
         let korean = Face::korean(style);
         let ko = korean.font().charmap();
         let arabic = Face::Arabic.font().charmap();
+        let maps: Vec<_> = web
+            .iter()
+            .map(|w| (w, Selected::Web(w).font().charmap()))
+            .collect();
         let select = |ch: char| {
-            if main.map(ch).is_some() {
+            if let Some((w, _)) = maps
+                .iter()
+                .find(|(w, m)| w.includes(ch) && m.map(ch).is_some())
+            {
+                return Selected::Web(w);
+            }
+            Selected::Local(if main.map(ch).is_some() {
                 primary
             } else if arabic.map(ch).is_some() {
                 Face::Arabic
@@ -167,14 +252,14 @@ impl Layout {
                 korean
             } else {
                 Face::Regular
-            }
+            })
         };
         for para in &bidi.paragraphs {
             let (levels, runs) = bidi.visual_runs(para, para.range.clone());
             for run in runs {
                 let rtl = levels[run.start].is_rtl();
                 let s = &text[run];
-                let mut spans: Vec<(Face, usize, usize)> = vec![];
+                let mut spans: Vec<(Selected, usize, usize)> = vec![];
                 for (i, ch) in s.char_indices() {
                     let face = select(ch);
                     if let Some((last, _, end)) = spans.last_mut()
@@ -195,7 +280,14 @@ impl Layout {
         }
         result.width.is_finite().then_some(result)
     }
-    fn add_run(&mut self, s: &str, face: Face, style: &Style, rtl: bool, draw: bool) -> Option<()> {
+    fn add_run(
+        &mut self,
+        s: &str,
+        face: Selected,
+        style: &Style,
+        rtl: bool,
+        draw: bool,
+    ) -> Option<()> {
         let [letter, word] = style.spacing();
         let font = face.shape_font();
         let shaper = ShaperFont::new(&font);
@@ -207,7 +299,10 @@ impl Layout {
             Direction::LeftToRight
         });
         buf.guess_segment_properties();
-        let mut features = Vec::new();
+        let mut features = match face {
+            Selected::Web(f) => f.features.clone(),
+            Selected::Local(_) => vec![],
+        };
         if style.kerning == "none" || style.kerning == "auto" && style.rendering == "optimizeSpeed"
         {
             features.push(Feature::new(Tag::new(b"kern"), 0, ..));
@@ -227,9 +322,10 @@ impl Layout {
             features.push(Feature::new(Tag::new(tag), 1, ..));
         }
         harfrust::shape(&shaper, &mut buf, ShapeOptions::new().features(&features)).ok()?;
-        let scale = style.size() / f32::from(font.units_per_em());
+        let size = face.size(style.size());
+        let scale = size / f32::from(font.units_per_em());
         let font = face.font();
-        let size = Size::new(style.size());
+        let size = Size::new(size);
         let metrics = font.glyph_metrics(size, LocationRef::default());
         let outlines = font.outline_glyphs();
         let infos = buf.glyph_infos();

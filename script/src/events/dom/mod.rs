@@ -5,6 +5,7 @@ mod bridge;
 pub(super) mod canvas;
 use std::collections::BTreeMap;
 mod edit;
+pub(crate) mod fonts;
 mod lists;
 mod mutations;
 mod parser;

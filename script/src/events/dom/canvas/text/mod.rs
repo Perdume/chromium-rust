@@ -1,7 +1,7 @@
 // BaseRenderingContext2D::DrawTextInternal and TextMetrics::Update.
 // See upstream/NOTICES for the source mapping and bundled typefaces.
 mod layout;
-mod style;
+pub(in crate::events::dom) mod style;
 use super::*;
 use layout::Layout;
 pub(super) use style::Style;
@@ -75,8 +75,8 @@ impl TextMetrics {
             h.em_ascent - dy,
             h.em_descent + dy,
             h.baseline("hanging") - dy,
-            -dy,
-            -h.descent - dy,
+            h.baseline("alphabetic") - dy,
+            h.baseline("ideographic") - dy,
         ])
     }
 }
@@ -117,7 +117,8 @@ pub(super) fn invoke(
             .with_message("Canvas text budget exceeded")
             .into());
     }
-    let layout = Layout::new(&text, &style, rtl, draw)
+    let fonts = fonts::resolve(&style.request(), &text, cx)?;
+    let layout = Layout::new(&text, &style, rtl, draw, &fonts)
         .ok_or_else(|| invalid("Unable to shape Canvas text"))?;
     let dx = align(style.align, rtl, layout.width);
     let dy = layout.heights.baseline(style.baseline);
@@ -154,6 +155,7 @@ fn blink_metrics() {
             em_descent,
             ascent,
             descent,
+            ..Default::default()
         };
         let baseline = [
             "top",

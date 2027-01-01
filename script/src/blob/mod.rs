@@ -1,5 +1,6 @@
 // Memory-backed File API. No path in a File name is ever opened.
 mod data;
+pub(crate) use data::source;
 mod decoder;
 mod encoder;
 pub(crate) mod streams;

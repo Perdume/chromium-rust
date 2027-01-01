@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>바다역 출발 안내</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f2ea;color:#122f46;font:15px sans-serif}
+main{max-width:1020px;margin:auto;padding:30px 5vw}
+header,nav,footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:21px}
+h1{margin:0;font-size:27px;letter-spacing:-1px}
+nav{gap:6px}
+button{border:1px solid #c6c8c1;border-radius:20px;color:#1b4052;background:transparent;padding:8px 17px;font:bold 14px sans-serif}
+button.chosen{background:#16384c;color:#fffefa;border-color:#16384c}
+canvas{display:block;width:100%;height:auto;border-radius:12px}
+footer{margin-top:17px;font-size:14px;color:#435c65}
+b{font:12px monospace;letter-spacing:1px}
+</style>
+<main>
+<header><h1>바다역 출발 안내</h1>
+<nav><button id="morning" class="chosen">오전</button><button id="noon">오후</button><button id="late">심야</button></nav>
+</header>
+<canvas id="board" width="820" height="450"></canvas>
+<footer><span id="caption"></span><b>PLATFORM 52 &nbsp; / &nbsp; 가상 시간표</b></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id),ctx=el("board").getContext("2d");
+const schedule={
+ morning:[["08:12","07","청해진","CHEONGHAEJIN","03"],["08:38","15","해맞이","HAEMAJI","01"],["09:05","22","남천항","NAMCHEON PORT","04"]],
+ noon:[["14:25","12","해맞이","HAEMAJI","02"],["14:52","24","남천항","NAMCHEON PORT","04"],["15:10","18","별모래","BYEOLMORAE","03"]],
+ late:[["22:46","26","별모래","BYEOLMORAE","01"],["23:11","31","남천항","NAMCHEON PORT","02"],["23:54","37","청해진","CHEONGHAEJIN","04"]]
+};
+const paper="#fffcf1",gold="#ffc754",navy="#112b3b",muted="#9bb8be",aqua="#8bf2cd";
+const display=new FontFace("Platform 52","url(data:font/ttf;base64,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) format('truetype')");
+document.fonts.add(display);
+function text(s,x,y,font,color,spacing=0){
+  ctx.font=font;ctx.fillStyle=color;ctx.letterSpacing=spacing+"px";ctx.fillText(s,x,y)
+}
+function box(x,y,w,h,r,color){
+  ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=color;ctx.fill()
+}
+function render(mode){
+  ctx.reset();box(0,0,820,450,0,navy);box(0,0,820,86,0,"#1e4659");
+  box(28,17,50,50,11,gold);box(39,24,28,30,6,navy);
+  box(42,30,22,11,2,gold);box(43,45,5,5,3,paper);box(58,45,5,5,3,paper);
+  ctx.fillStyle=navy;ctx.fill(new Path2D("M44 51L36 61H42L45 58H61L64 61H70L62 51Z"));
+  text("출발",94,54,"bold 29px sans-serif",paper,1);
+  text("DEPARTURES",172,54,"bold 20px sans-serif",paper,2);
+  ctx.save();ctx.beginPath();ctx.rect(330,0,490,86);ctx.clip();
+  const light=mode==="morning"?gold:mode==="noon"?"#ff845e":paper;
+  box(657,15,54,54,27,light);
+  for(let i=0;i<3;i++){
+    let p=new Path2D("M340 92Q430 24 532 62Q596 91 676 52Q743 21 822 42L822 95Z");
+    ctx.fillStyle=["#47808a","#286071","#18374a"][i];ctx.fill(p);
+    ctx.translate(24,14);
+  }
+  ctx.restore();
+  ctx.lineWidth=1.3;ctx.strokeStyle=paper;
+  ctx.stroke(new Path2D("M590 29q6 -2 10 4q3 -6 10 -4 M617 19q5 -2 9 3q4 -6 10 -4"));
+  for(const [x,label] of [[31,"출발 시각"],[205,"열차"],[342,"도착역"],[567,"타는 곳"],[700,"현황"]])
+    text(label,x,121,"bold 15px sans-serif",muted,1);
+  schedule[mode].forEach(([time,num,city,roman,gate],i)=>{
+    const y=139+94*i;
+    box(16,y,788,86,6,i===0?"#244756":"#193747");
+    if(!i)box(16,y,5,86,2,aqua);
+    box(30,y+15,151,56,5,"#0c2130");
+    text(time,40,y+60,'48px "Platform 52"',gold,2);
+    text("해안",205,y+50,"bold 20px sans-serif",paper);
+    text(num,255,y+50,'27px "Platform 52"',paper,1);
+    text(city,342,y+39,"bold 26px sans-serif",paper,1.4);
+    text(roman,342,y+62,"bold 12px sans-serif",muted,1.3);
+    box(566,y+16,56,54,6,"#0c2130");
+    text(gate,575,y+57,'34px "Platform 52"',paper,2);
+    box(680,y+24,98,38,19,i?"#2a4a57":aqua);
+    text(i?"정시":"승차 중",i?712:704,y+49,"bold 16px sans-serif",i?paper:navy);
+  });
+  for(const id in schedule)el(id).className=id===mode?"chosen":"";
+  const [time,,to,,platform]=schedule[mode][0];
+  el("caption").textContent=time+" "+to+"행 열차가 "+Number(platform)+"번 승강장에서 출발합니다.";
+}
+display.load().then(()=>{
+  for(const id in schedule)el(id).onclick=()=>render(id);
+  render("morning");
+});
+</script>
+</html>

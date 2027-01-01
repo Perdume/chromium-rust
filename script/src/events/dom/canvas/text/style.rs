@@ -48,9 +48,11 @@ struct Font {
     weight: u16,
     italic: bool,
     names: String,
+    families: Vec<String>,
     family: Family,
 }
-fn families(input: &mut Parser) -> Option<(String, Family)> {
+fn families(input: &mut Parser) -> Option<(String, Family, Vec<String>)> {
+    let mut families = vec![];
     let mut first = None;
     let mut names = vec![];
     loop {
@@ -95,13 +97,19 @@ fn families(input: &mut Parser) -> Option<(String, Family)> {
                 _ => None,
             }
         }
+        if !matches!(
+            css.as_str(),
+            "sans-serif" | "serif" | "monospace" | "cursive" | "fantasy" | "system-ui"
+        ) {
+            families.push(name.to_lowercase());
+        }
         names.push(css);
         if input.is_exhausted() {
             break;
         }
         input.expect_comma().ok()?;
     }
-    Some((names.join(", "), first.unwrap_or(Family::Sans)))
+    Some((names.join(", "), first.unwrap_or(Family::Sans), families))
 }
 const STRETCH: [&str; 9] = [
     "ultra-condensed",
@@ -159,13 +167,14 @@ fn parse(value: &str, base: f32) -> Option<(Font, &'static str, &'static str)> {
             _ => return None,
         }
     }
-    let (names, family) = families(&mut p)?;
+    let (names, family, families) = families(&mut p)?;
     Some((
         Font {
             weight: weight.unwrap_or(400),
             italic,
             size,
             names,
+            families,
             family,
         },
         caps,
@@ -221,6 +230,7 @@ impl Default for Style {
                 weight: 400,
                 family: Family::Sans,
                 names: "sans-serif".into(),
+                families: vec![],
             },
             align: "start",
             baseline: "alphabetic",
@@ -235,6 +245,9 @@ impl Default for Style {
     }
 }
 impl Style {
+    pub(super) fn request(&self) -> fonts::Request {
+        request(&self.font)
+    }
     pub(super) fn size(&self) -> f32 {
         self.font.size
     }
@@ -368,4 +381,15 @@ impl Style {
         }
         .into()
     }
+}
+
+fn request(f: &Font) -> fonts::Request {
+    fonts::Request {
+        names: f.families.clone(),
+        weight: f.weight,
+        italic: f.italic,
+    }
+}
+pub(in crate::events::dom) fn query(value: &str) -> Option<fonts::Request> {
+    Some(request(&parse(value, 10.)?.0))
 }

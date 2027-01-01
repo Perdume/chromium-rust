@@ -128,7 +128,7 @@ impl Data {
     }
 }
 
-pub(super) fn source(
+pub(crate) fn source(
     obj: JsObject,
     cx: &mut Context,
 ) -> JsResult<Option<(JsArrayBuffer, Range<usize>)>> {

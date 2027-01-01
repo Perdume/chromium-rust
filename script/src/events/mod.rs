@@ -74,6 +74,8 @@ struct Listener {
 fn storage(obj: &JsObject, cx: &Context) -> JsResult<JsObject> {
     if obj.is::<Target>() {
         Ok(obj.clone())
+    } else if let Some(set) = obj.downcast_ref::<dom::fonts::Set>() {
+        Ok(set.data.clone())
     } else if let Some(signal) = obj.downcast_ref::<abort::Signal>() {
         Ok(signal.data.clone())
     } else if let Some(reader) = obj.downcast_ref::<reader::Reader>() {

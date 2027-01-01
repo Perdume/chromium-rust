@@ -7,9 +7,13 @@ use boa_engine::builtins::promise::ResolvingFunctions;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-struct PendingImage {
+enum ResourceKind {
+    Image(u64),
+    Font,
+}
+struct Resource {
     element: JsObject,
-    generation: u64,
+    kind: ResourceKind,
     url: String,
     body: Option<Vec<u8>>,
 }
@@ -25,7 +29,7 @@ struct Registry {
     network: bool,
     serial: u64,
     pending: HashMap<u64, Pending>,
-    images: HashMap<u64, PendingImage>,
+    resources: HashMap<u64, Resource>,
     transfers: HashMap<u64, JsValue>,
     outgoing: Vec<(usize, Value)>,
 }
@@ -228,17 +232,22 @@ pub(crate) fn receive(data: &Value, cx: &mut Context) -> JsResult<()> {
     let Some(id) = frame["id"].as_u64() else {
         return Ok(());
     };
-    if let Some(mut image) = registry(cx).images.remove(&id) {
-        if image.receive(frame) {
-            registry(cx).images.insert(id, image);
+    if let Some(mut resource) = registry(cx).resources.remove(&id) {
+        if resource.receive(frame) {
+            registry(cx).resources.insert(id, resource);
         } else {
-            crate::events::dom::pictures::finish(
-                &image.element,
-                image.generation,
-                &image.url,
-                image.body.as_deref(),
-                cx,
-            )?;
+            match resource.kind {
+                ResourceKind::Image(generation) => crate::events::dom::pictures::finish(
+                    &resource.element,
+                    generation,
+                    &resource.url,
+                    resource.body.as_deref(),
+                    cx,
+                )?,
+                ResourceKind::Font => {
+                    crate::events::dom::fonts::finish(&resource.element, resource.body, cx)?
+                }
+            }
         }
     } else if let Some(stream) = registry(cx).transfers.get(&id).cloned() {
         let result = if let Some(chunk) = frame["chunk"].as_str() {
@@ -274,7 +283,7 @@ pub(crate) fn active(cx: &mut Context) -> Vec<u64> {
         .pending
         .keys()
         .chain(state.transfers.keys())
-        .chain(state.images.keys())
+        .chain(state.resources.keys())
         .copied()
         .collect()
 }
@@ -286,10 +295,10 @@ pub(crate) fn needs_dispatch(cx: &Context) -> bool {
 
 impl Registry {
     fn full(&self) -> bool {
-        self.pending.len() + self.transfers.len() + self.images.len() >= 32
+        self.pending.len() + self.transfers.len() + self.resources.len() >= 32
     }
 }
-// Keep image requests under the same connection and frame limits as fetch().
+// Keep font and image requests under the same connection and frame limits as fetch().
 // Only the host can authorize the first hop and every subsequent redirect.
 pub(crate) fn request_image(
     element: &JsObject,
@@ -297,6 +306,12 @@ pub(crate) fn request_image(
     url: &str,
     cx: &mut Context,
 ) -> bool {
+    request_resource(element, ResourceKind::Image(generation), url, cx)
+}
+pub(crate) fn request_font(element: &JsObject, url: &str, cx: &mut Context) -> bool {
+    request_resource(element, ResourceKind::Font, url, cx)
+}
+fn request_resource(element: &JsObject, kind: ResourceKind, url: &str, cx: &mut Context) -> bool {
     let state = registry(cx);
     if !state.network || state.full() || url.len() > 65536 {
         return false;
@@ -309,11 +324,11 @@ pub(crate) fn request_image(
         return false;
     }
     state.outgoing.push((size, frame));
-    state.images.insert(
+    state.resources.insert(
         id,
-        PendingImage {
+        Resource {
             element: element.clone(),
-            generation,
+            kind,
             url: url.into(),
             body: None,
         },
@@ -323,18 +338,25 @@ pub(crate) fn request_image(
 pub(crate) fn cancel_image(element: &JsObject, cx: &mut Context) {
     let state = registry(cx);
     if let Some(id) = state
-        .images
+        .resources
         .iter()
         .find_map(|(&id, p)| (&p.element == element).then_some(id))
     {
-        state.images.remove(&id);
+        state.resources.remove(&id);
         state.outgoing.retain(|(_, r)| r["id"] != id);
     }
 }
-impl PendingImage {
+impl Resource {
     // Until a valid header frame arrives there is no readable response.
     fn receive(&mut self, frame: &Value) -> bool {
         if frame["stream"] == true && frame["type"] == "basic" && self.body.is_none() {
+            if matches!(self.kind, ResourceKind::Font)
+                && !frame["status"]
+                    .as_u64()
+                    .is_some_and(|n| (200..300).contains(&n))
+            {
+                return false;
+            }
             self.body = Some(Vec::new());
             return true;
         }

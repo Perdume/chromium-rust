@@ -108,6 +108,7 @@ impl Realm {
             .property(js_string!("title"), title, Attribute::all())
             .build();
         events::connect(data, &elements, &doc, &mut cx)?;
+        events::dom::fonts::install(&doc, &mut cx)?;
         doc.define_property_or_throw(
             js_string!("readyState"),
             PropertyDescriptor::builder()

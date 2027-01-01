@@ -2,7 +2,7 @@ mod headers;
 mod policy;
 mod request;
 pub(crate) use request::loader::{
-    active, cancel_image, forget, needs_dispatch, outgoing, receive, request_image,
+    active, cancel_image, forget, needs_dispatch, outgoing, receive, request_font, request_image,
 };
 mod response;
 use boa_engine::{JsObject, js_string};

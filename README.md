@@ -1,4 +1,4 @@
-# Chromium Rust 0.51.0
+# Chromium Rust 0.52.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -154,7 +154,13 @@ Canvas 2D의 `createLinearGradient`, `createRadialGradient`, `createConicGradien
 
 Canvas와 현재 창의 OffscreenCanvas에서 `fillText()`, `strokeText()`, `measureText()`와 `reset()`을 지원합니다. `TextMetrics`에서 너비, 실제 윤곽과 글꼴 경계, em 높이, 기준선 위치를 읽을 수 있습니다. 정렬과 기준선, 글자와 단어 사이 간격, 커닝, 양방향 텍스트, 최대 너비와 그리기 변환을 처리합니다.
 
-Canvas 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Noto Naskh Arabic을 사용합니다. 웹 글꼴과 운영체제의 글꼴 탐색, 전체 CSS 글꼴 문법, 모든 언어의 글꼴 대체와 글자 묶음 선택은 지원하지 않습니다. 글꼴 굵기와 기울기는 포함한 글꼴에 따라 달라집니다. 글꼴 폭 설정은 저장되며 폭별 글꼴 선택은 미구현입니다. 글자 가장자리의 픽셀과 글꼴별 측정값은 Chromium과 다를 수 있습니다.
+Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Noto Naskh Arabic입니다. 운영체제의 글꼴 탐색, 전체 CSS 글꼴 문법, 모든 언어의 글꼴 대체와 글자 묶음 선택은 지원하지 않습니다. 글꼴 굵기와 기울기는 포함한 글꼴에 따라 달라집니다. 글꼴 폭 설정은 저장되며 폭별 글꼴 선택은 미구현입니다. 글자 가장자리의 픽셀과 글꼴별 측정값은 Chromium과 다를 수 있습니다.
+
+0.52.0의 [바다역 출발 안내](examples/platform.html)는 가상 열차 시간표입니다. 오전·오후·심야를 선택하면 출발 시각, 열차 번호, 승강장이 바뀝니다. 전광판용 숫자 글꼴을 HTML에 포함해 인터넷 연결 없이도 `FontFace.load()`로 읽고 Canvas에 그립니다.
+
+현재 창에서 `new FontFace()`, `document.fonts`, `FontFaceSetLoadEvent`와 문서 내 `<style>`의 기본 `@font-face` 규칙을 지원합니다. 글꼴을 등록하고 불러온 뒤 일반 Canvas와 OffscreenCanvas에서 사용할 수 있습니다. TrueType과 OpenType 글꼴은 ArrayBuffer, 배열 뷰, `data:` URL, 같은 출처의 HTTP(S) URL로 전달할 수 있습니다. 한 파일의 크기는 최대 4,000,000바이트입니다.
+
+스크립트로 추가한 글꼴은 현재 Canvas에 적용됩니다. 일반 문서의 레이아웃과 다시 그리기는 동기화하지 않습니다. 외부 CSS 파일의 규칙을 Canvas로 전달하는 기능, WOFF·WOFF2, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
 
 ## 실행 패키지
 
@@ -181,6 +187,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/events.html
+./chromium-rust --file examples/platform.html --width 840 --height 600 --screenshot platform.png
 ./chromium-rust --file examples/jeju.html --width 840 --height 600 --screenshot jeju.png
 ./chromium-rust --file examples/dom.html
 ./chromium-rust --file examples/mutations.html

@@ -29,6 +29,20 @@ fn upstream(path: &str, count: usize) {
             return ("404 Not Found".into(), "text/plain".into(), vec![]);
         }
         assert!(!path.contains(".."));
+        if path.ends_with(".otf") {
+            return (
+                "200 OK".into(),
+                "font/otf".into(),
+                fs::read(format!("{ROOT}{path}")).unwrap(),
+            );
+        }
+        if path.ends_with(".ttf") {
+            return (
+                "200 OK".into(),
+                "font/ttf".into(),
+                fs::read(format!("{ROOT}{path}")).unwrap_or_else(|e| panic!("{path} {e}")),
+            );
+        }
         if path.ends_with(".gif") {
             return (
                 "200 OK".into(),
@@ -49,6 +63,12 @@ fn upstream(path: &str, count: usize) {
                     .to_owned(),
             ),
             "/html/webappapis/atob/base64.any.html" => ("text/html", BASE64_HTML.to_owned()),
+            "/css/css-font-loading/fontface-override-descriptor-getter-setter.sub.html" => (
+                "text/html",
+                fs::read_to_string(format!("{ROOT}{path}"))
+                    .unwrap()
+                    .replace("{{host}}", "127.0.0.1"),
+            ),
             _ => {
                 let mime = if path.ends_with(".html") {
                     "text/html"
@@ -112,6 +132,11 @@ fn group(dir: &str, prefix: &str, count: usize) {
     assert_eq!(files.len(), count);
     for file in files {
         let tests = match file.as_str() {
+            "fontface-override-descriptor-getter-setter.sub.html" => 24,
+            "fontfacesetloadevent-constructor.html" => 2,
+            "fontface-css-connected-descriptors.html" => 12,
+            "fontface-invalid-family.tentative.html" => 9,
+            "fontface-width.html" => 5,
             "offscreencanvas.constructor.html"
             | "offscreencanvas.transfercontrol.to.offscreen.html" => 3,
             "2d.state.saverestore.fillStyle.html"
@@ -1388,11 +1413,11 @@ fn whale_palette() {
 }
 #[test]
 fn text_element() {
-    generated("text", "2d.text.", 44);
+    generated("text", "2d.text.", 83);
 }
 #[test]
 fn text_offscreen() {
-    group("/html/canvas/offscreen/text", "2d.text.", 42);
+    group("/html/canvas/offscreen/text", "2d.text.", 81);
 }
 
 #[test]
@@ -1483,6 +1508,175 @@ fn text_postcard() {
     let text = super::parser::run("postcard", &html);
     assert!(
         text.contains("postcard-ok") && text.contains("한라산 너머로"),
+        "{text}"
+    );
+}
+
+#[test]
+fn webfont_upstream() {
+    group("/css/css-font-loading", "", 17);
+}
+#[test]
+fn webfont_binary_and_events() {
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    let source = BASE64_STANDARD.encode(include_bytes!(
+        "../../script/tests/upstream/fonts/CanvasTest.ttf"
+    ));
+    let result=run(vec![r#"
+    const raw="__CANVAS_TTF__";
+    const bytes=()=>Uint8Array.from(atob(raw),ch=>ch.charCodeAt(0));
+    const context=()=>new OffscreenCanvas(160,60).getContext("2d");
+    const fontURL="url(data:font/ttf;base64,"+raw+")";
+    promise_test(async t=>{
+        const set=document.fonts,c=context(),padded=new Uint8Array(bytes().length+8);
+        padded.set(bytes(),4);
+        const f=new FontFace("Trip",new DataView(padded.buffer,4,padded.length-8),
+            {weight:"350 450",sizeAdjust:"125%",ascentOverride:"60%",descentOverride:"20%"});
+        padded.fill(0);
+        assert_equals(f.status,"loaded");
+        assert_equals(await f.loaded,f);
+        assert_equals(f.load(),f.loaded);
+        assert_equals(set.add(f).add(f),set);assert_equals(set.size,1);
+        c.font="40px Trip";
+        const m=c.measureText("AA");
+        assert_equals(m.width,100);assert_approx_equals(m.fontBoundingBoxAscent,30,.001);
+        assert_approx_equals(m.fontBoundingBoxDescent,10,.001);
+        assert_array_equals(await set.load("400 40px Trip"),[f]);
+        assert_equals([...set.entries()][0][0],f);
+        assert_array_equals([...set.values()],[f]);
+        assert_true(set.delete(f));assert_false(set.delete(f));
+        assert_not_equals(c.measureText("AA").width,100);
+        assert_true(set.check("12px Unknown"));
+        assert_throws_dom("SyntaxError",()=>set.check("bogus"));
+        await promise_rejects_dom(t,"SyntaxError",set.load("5px"));
+    },"Binary view snapshots, mutable membership and font metric overrides");
+    promise_test(async t=>{
+        const set=document.fonts,c=context();
+        const a=new FontFace("Wide",fontURL,{weight:"300",sizeAdjust:"80%"});
+        const b=new FontFace("Wide",fontURL,{weight:"500",unicodeRange:"U+0041"});
+        const d=new FontFace("Wide",bytes(),{weight:"500",unicodeRange:"U+0042",sizeAdjust:"50%"});
+        set.add(a).add(b).add(d);
+        assert_false(set.check("20px Wide","A"));
+        assert_true(set.check("20px Wide","B"));
+        assert_array_equals(await set.load("20px Wide","A"),[b]);
+        await set.ready;
+        assert_equals(a.status,"unloaded");
+        assert_true(set.check("20px Wide","AB"));
+        c.font="20px Wide";
+        assert_equals(c.measureText("ABA").width,50);
+        c.font="300 20px Wide";
+        c.measureText("A");
+        assert_equals(a.status,"loading");await set.ready;
+        assert_equals(c.measureText("A").width,16);
+        set.clear();
+    },"Weight search, Unicode ranges, on-demand loading and mixed-face shaping");
+    promise_test(async t=>{
+        const set=document.fonts,log=[];
+        const good=new FontFace("Good",fontURL),bad=new FontFace("Bad","url(data:font/ttf;base64,AAAA)");
+        const track=e=>{log.push(e.type+" "+e.fontfaces.map(f=>f.family).join(","));
+            assert_true(e instanceof FontFaceSetLoadEvent);assert_true(Object.isFrozen(e.fontfaces));};
+        set.onloading=track;set.onloadingdone=track;set.onloadingerror=track;
+        const before=set.ready;set.add(good).add(bad);
+        const p=good.load(), cycle=set.ready;
+        assert_not_equals(before,cycle);
+        const rejected=promise_rejects_dom(t,"NetworkError",bad.load());
+        assert_equals(cycle,set.ready);assert_equals(set.status,"loading");
+        assert_equals(await p,good);await rejected;assert_equals(await cycle,set);
+        assert_array_equals(log,["loading ","loadingdone Good","loadingerror Bad"]);
+        assert_equals(set.status,"loaded");
+        set.onloading=set.onloadingdone=set.onloadingerror=null;set.clear();
+    },"A single loading cycle settles both errors and successes and freezes the event lists");
+    promise_test(async t=>{
+        const set=document.fonts,face=new FontFace("Transit",fontURL);
+        set.add(face);const load=face.load(),ready=set.ready;
+        set.clear();assert_equals(set.size,0);
+        await ready;assert_equals(await load,face);assert_equals(face.status,"loaded");
+        const style=document.createElement("style");
+        style.textContent='@font-face {font-family: "Route"; src:'+fontURL+';unicode-range:U+4??}';
+        document.body.appendChild(style);
+        assert_false(set.check("12px Route","Ж"));
+        assert_equals([...set][0].status,"unloaded");
+        await set.ready;
+        const first=[...set][0];assert_equals(first.unicodeRange,"U+400-4FF");
+        assert_false(set.delete(first));
+        style.textContent='@font-face {font-family: "New Route"; src:'+fontURL+'}';
+        assert_false(set.has(first));await set.ready;
+        assert_equals([...set][0].family,"New Route");
+        style.remove();assert_equals(set.size,0);
+    },"Removing a pending face does not strand ready, CSS-connected membership follows style changes");
+    "#.replace("__CANVAS_TTF__",&source)]);
+    assert_eq!(result, json!({"status":0,"count":4,"failures":[]}));
+}
+#[test]
+fn webfont_redirect_and_fallback() {
+    use std::net::TcpListener;
+    let main = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let external = other.local_addr().unwrap();
+    let font = include_bytes!("../../script/tests/upstream/fonts/CanvasTest.ttf");
+    let (title, requests) = super::modules::serve_listeners(
+        "/page/index.html",
+        "127.0.0.1",
+        vec![main, other],
+        None,
+        move |path, _, _, _| match path {
+            "/page/index.html" => (
+                "200 OK".into(),
+                "text/html".into(),
+                br#"<!doctype html><base href="/assets/"><title>pending</title><script>
+            (async()=>{
+              const out=[];
+              for (const path of ["cross","missing","malformed","ok"]){
+                const face=new FontFace("Rail","url("+path+")");
+                try {await face.load();out.push(face.status);}
+                catch(e){out.push(e.name)}
+              }
+              const pair=new FontFace("Rail","url(missing), url(letters.ttf) format('truetype')");
+              document.fonts.add(pair);await pair.load();
+              const c=new OffscreenCanvas(1,1).getContext("2d");c.font="40px Rail";
+              out.push(c.measureText("AA").width);document.title=out.join(" ");
+            })()
+            </script>"#
+                    .to_vec(),
+            ),
+            "/assets/cross" => (
+                format!("302 Found\r\nLocation: http://{external}/not-shared.ttf"),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/assets/missing" => ("404 Not Found".into(), "font/ttf".into(), font.to_vec()),
+            "/assets/malformed" => ("200 OK".into(), "font/ttf".into(), vec![0; 80]),
+            "/assets/ok" => (
+                "302 Found\r\nLocation: letters.ttf".into(),
+                "text/plain".into(),
+                vec![],
+            ),
+            "/assets/letters.ttf" => ("200 OK".into(), "font/ttf".into(), font.to_vec()),
+            _ => panic!("unexpected font request {path}"),
+        },
+        |_, _| false,
+    );
+    assert_eq!(
+        title, "NetworkError NetworkError NetworkError loaded 80",
+        "{requests:?}"
+    );
+    assert!(!requests.iter().any(|s| s.contains("not-shared")));
+}
+#[test]
+fn webfont_platform() {
+    let html=include_str!("../../examples/platform.html").replace("</html>",r#"<script>
+    display.loaded.then(()=>{
+        const width=()=>{ctx.font='48px "Platform 52"';ctx.letterSpacing="0px";return ctx.measureText("08:12").width;};
+        const sample=()=>ctx.getImageData(40,160,80,5).data.join(",");
+        const a=sample();el("noon").click();const b=sample();el("late").click();const c=sample();
+        el("morning").click();
+        if(Math.abs(width()-114.624)<0.01 && a!==b && b!==c && a!==c && sample()===a)
+            document.title="platform-ok";
+    });
+    </script></html>"#);
+    let text = super::parser::run("platform", &html);
+    assert!(
+        text.contains("platform-ok") && text.contains("08:12 청해진행"),
         "{text}"
     );
 }

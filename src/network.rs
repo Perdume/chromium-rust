@@ -60,7 +60,7 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
             .save_redirect_history(true)
-            .user_agent("ChromiumRust/0.51 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.52 (Linux; Blitz)")
             .build();
         Self {
             web: config.into(),
