@@ -138,6 +138,8 @@ fn disabled_scripts_skip_fetch() {
 #[path = "scripts/images.rs"]
 mod images;
 
+#[path = "scripts/events.rs"]
+mod events;
 #[path = "scripts/frames.rs"]
 mod frames;
 #[path = "scripts/paint.rs"]

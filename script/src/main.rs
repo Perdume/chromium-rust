@@ -1,3 +1,4 @@
+mod events;
 mod media;
 mod numbers;
 mod timers;
@@ -5,7 +6,7 @@ mod uri;
 // The worker has no filesystem, HTTP, process, or native module APIs exposed to scripts.
 use boa_engine::{
     Context, JsResult, JsString, JsValue, NativeFunction, Source, js_string,
-    object::{FunctionObjectBuilder, JsObject, ObjectInitializer, builtins::JsArray},
+    object::{JsObject, builtins::JsArray},
     property::{Attribute, PropertyDescriptor},
 };
 use serde_json::{Value, json};
@@ -56,135 +57,7 @@ fn by_tag(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValu
     Ok(result.into())
 }
 
-fn add_listener(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
-    if let [event, callback, ..] = args
-        && event.as_string() == Some(js_string!("click"))
-        && callback.is_callable()
-    {
-        let list = this
-            .to_object(cx)?
-            .get(js_string!("_click"), cx)?
-            .to_object(cx)?;
-        JsArray::from_object(list)?.push(callback.clone(), cx)?;
-    }
-    Ok(JsValue::undefined())
-}
-
-// Document::SetReadyState and FinishedParsing dispatch synchronously.
-// Each collection is per document or per window, not shared across tabs.
-const EVENTS: &[&str] = &[
-    "DOMContentLoaded",
-    "readystatechange",
-    "load",
-    "error",
-    "resize",
-    "visibilitychange",
-    "webkitvisibilitychange",
-];
-
-fn on_lifecycle(
-    this: &JsValue,
-    args: &[JsValue],
-    cx: &mut Context,
-    remove: bool,
-) -> JsResult<JsValue> {
-    let [event, f, ..] = args else {
-        return Ok(JsValue::undefined());
-    };
-    let name = event.to_string(cx)?.to_std_string_escaped();
-    if f.is_callable() && EVENTS.contains(&name.as_str()) {
-        let target = this.as_object().unwrap_or_else(|| cx.global_object());
-        let key = JsString::from(format!("_events_{name}"));
-        if let Some(list) = target.get(key, cx)?.as_object() {
-            let list = JsArray::from_object(list)?;
-            match (remove, list.index_of(f.clone(), None, cx)?) {
-                (false, None) => {
-                    list.push(f.clone(), cx)?;
-                }
-                (true, Some(idx)) => {
-                    list.set(idx, JsValue::undefined(), true, cx)?;
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(JsValue::undefined())
-}
-
-fn dispatch(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context) -> JsResult<()> {
-    dispatch_event(target, receiver, name, None, cx)
-}
-
-fn report_exception(error: boa_engine::JsError, cx: &mut Context) {
-    eprintln!("script: {error}");
-    let window = cx.global_object();
-    if let Ok(value) = error.into_opaque(cx)
-        && let Err(e) = dispatch_event(&window, &window, "error", Some(value), cx)
-    {
-        eprintln!("error event: {e}");
-    }
-}
-
-fn dispatch_event(
-    target: &JsObject,
-    receiver: &JsObject,
-    name: &str,
-    error: Option<JsValue>,
-    cx: &mut Context,
-) -> JsResult<()> {
-    let events = receiver
-        .get(JsString::from(format!("_events_{name}")), cx)?
-        .to_object(cx)?;
-    let events = JsArray::from_object(events)?;
-    let count = events.length(cx)?.min(1024);
-    let event = ObjectInitializer::new(cx)
-        .property(js_string!("target"), target.clone(), Attribute::empty())
-        .property(
-            js_string!("currentTarget"),
-            receiver.clone(),
-            Attribute::empty(),
-        )
-        .property(js_string!("type"), JsString::from(name), Attribute::empty())
-        .build();
-    let mut handler_args = None;
-    if let Some(error) = error {
-        let message = error
-            .to_string(cx)
-            .unwrap_or(js_string!("Uncaught exception"));
-        event.create_data_property_or_throw(js_string!("error"), error.clone(), cx)?;
-        event.create_data_property_or_throw(js_string!("message"), message.clone(), cx)?;
-        handler_args = Some([
-            message.into(),
-            js_string!("").into(),
-            0.into(),
-            0.into(),
-            error,
-        ]);
-    }
-    let args = [JsValue::from(event)];
-    let this = JsValue::from(receiver.clone());
-    let handler = receiver.get(JsString::from(format!("on{name}")), cx)?;
-    for i in 0..=count {
-        let value = if i == count {
-            handler.clone()
-        } else {
-            events.get(i as u32, cx)?
-        };
-        let params: &[JsValue] = if i == count
-            && let Some(values) = &handler_args
-        {
-            values
-        } else {
-            &args
-        };
-        if let Some(f) = value.as_callable()
-            && let Err(e) = f.call(&this, params, cx)
-        {
-            eprintln!("event: {e}");
-        }
-    }
-    Ok(())
-}
+use events::{emit as dispatch, report as report_exception};
 
 // Keep lexical bindings, element identity and callbacks alive for this document only.
 struct Realm {
@@ -196,38 +69,20 @@ struct Realm {
 impl Realm {
     fn new(data: &Value) -> JsResult<Self> {
         let mut cx = timers::context(data["virtualTime"] == true)?;
+        events::install(&mut cx)?;
         media::install(&mut cx)?;
         uri::install(&mut cx)?;
         numbers::install(&mut cx)?;
         cx.runtime_limits_mut().set_loop_iteration_limit(150_000);
         cx.runtime_limits_mut().set_recursion_limit(96);
-        let nodes = JsValue::from_json(&data["nodes"], &mut cx)?;
-        let array = nodes.to_object(&mut cx)?;
-        let add = FunctionObjectBuilder::new(cx.realm(), NativeFunction::from_fn_ptr(add_listener))
-            .name(js_string!("addEventListener"))
-            .length(2)
-            .build();
-        let mut elements = Vec::new();
-        for i in 0..data["nodes"].as_array().map_or(0, Vec::len) {
-            let el = array.get(i as u32, &mut cx)?.to_object(&mut cx)?;
-            el.define_property_or_throw(
-                js_string!("addEventListener"),
-                PropertyDescriptor::builder().value(add.clone()),
-                &mut cx,
-            )?;
-            el.define_property_or_throw(
-                js_string!("_click"),
-                PropertyDescriptor::builder().value(JsArray::new(&mut cx)?),
-                &mut cx,
-            )?;
-            elements.push(el);
-        }
+        let elements = events::elements(data, &mut cx)?;
+        let nodes = JsArray::from_iter(elements.iter().cloned().map(JsValue::from), &mut cx);
         let selectors = JsValue::from_json(&data["selectors"], &mut cx)?;
         let title = JsString::from(data["title"].as_str().unwrap_or_default());
         let timeline = timers::frames::timeline(&mut cx);
         let visible = data["visible"] != false;
         timers::frames::set_visible(&mut cx, visible);
-        let doc = ObjectInitializer::new(&mut cx)
+        let doc = events::document(&mut cx)
             .property(js_string!("timeline"), timeline, Attribute::ENUMERABLE)
             .function(
                 NativeFunction::from_fn_ptr(by_tag),
@@ -258,38 +113,7 @@ impl Realm {
                 1,
             )
             .build();
-        for receiver in [&doc, &cx.global_object()] {
-            for (name, callback) in [
-                (
-                    js_string!("addEventListener"),
-                    NativeFunction::from_fn_ptr(|t, a, c| on_lifecycle(t, a, c, false)),
-                ),
-                (
-                    js_string!("removeEventListener"),
-                    NativeFunction::from_fn_ptr(|t, a, c| on_lifecycle(t, a, c, true)),
-                ),
-            ] {
-                let add = FunctionObjectBuilder::new(cx.realm(), callback)
-                    .name(name.clone())
-                    .length(2)
-                    .build();
-                receiver.define_property_or_throw(
-                    name,
-                    PropertyDescriptor::builder()
-                        .value(add)
-                        .configurable(true)
-                        .writable(true),
-                    &mut cx,
-                )?;
-            }
-            for name in EVENTS {
-                receiver.define_property_or_throw(
-                    JsString::from(format!("_events_{name}")),
-                    PropertyDescriptor::builder().value(JsArray::new(&mut cx)?),
-                    &mut cx,
-                )?;
-            }
-        }
+        events::connect(data, &elements, &doc, &mut cx)?;
         doc.define_property_or_throw(
             js_string!("readyState"),
             PropertyDescriptor::builder()
@@ -336,10 +160,8 @@ impl Realm {
                     cx,
                 )?;
             }
-            let window = cx.global_object();
             for name in ["visibilitychange", "webkitvisibilitychange"] {
                 dispatch(&self.doc, &self.doc, name, cx)?;
-                dispatch(&self.doc, &window, name, cx)?;
             }
             cx.run_jobs()?;
         }
@@ -398,7 +220,6 @@ impl Realm {
                 match phase {
                     "DOMContentLoaded" => {
                         dispatch(&self.doc, &self.doc, phase, cx)?;
-                        dispatch(&self.doc, &window, phase, cx)?;
                     }
                     "interactive" | "complete" => {
                         self.doc.define_property_or_throw(
@@ -425,39 +246,11 @@ impl Realm {
         }
         Ok(())
     }
-    fn click(&mut self, i: usize, inline: &str) -> JsResult<()> {
-        let Some(node) = self.nodes.get(i) else {
-            return Ok(());
-        };
-        let cx = &mut self.cx;
-        let event = ObjectInitializer::new(cx)
-            .property(js_string!("target"), node.clone(), Attribute::empty())
-            .property(
-                js_string!("currentTarget"),
-                node.clone(),
-                Attribute::empty(),
-            )
-            .property(js_string!("type"), js_string!("click"), Attribute::empty())
-            .build();
-        let args = [JsValue::from(event)];
-        let target = JsValue::from(node.clone());
-        let callbacks = JsArray::from_object(node.get(js_string!("_click"), cx)?.to_object(cx)?)?;
-        let count = callbacks.length(cx)?.min(1024);
-        let handler = if inline.is_empty() {
-            node.get(js_string!("onclick"), cx)?
-        } else {
-            let source = format!("(function(event){{{inline}\n}})");
-            cx.eval(Source::from_bytes(&source))?
-        };
-        if let Some(f) = handler.as_callable() {
-            f.call(&target, &args, cx)?;
+    fn click(&mut self, i: usize) -> JsResult<bool> {
+        match self.nodes.get(i) {
+            Some(node) => events::click(node, true, &mut self.cx),
+            None => Ok(true),
         }
-        for index in 0..count {
-            if let Some(f) = callbacks.get(index as u32, cx)?.as_callable() {
-                f.call(&target, &args, cx)?;
-            }
-        }
-        Ok(())
     }
     fn snapshot(&mut self) -> JsResult<Value> {
         let cx = &mut self.cx;
@@ -470,11 +263,7 @@ impl Realm {
         let mut nodes = Vec::new();
         let mut clicks = Vec::new();
         for (idx, node) in self.nodes.iter().enumerate() {
-            if JsArray::from_object(node.get(js_string!("_click"), cx)?.to_object(cx)?)?
-                .length(cx)?
-                > 0
-                || node.get(js_string!("onclick"), cx)?.is_callable()
-            {
+            if events::listens(node, cx) {
                 clicks.push(idx);
             }
             let mut item = json!({});
@@ -484,7 +273,11 @@ impl Realm {
             }
             nodes.push(item);
         }
-        Ok(json!({"title":title,"nodes":nodes,"clicks":clicks,"nextWakeUs":timers::next_delay(cx)}))
+        let global_click =
+            events::listens(&self.doc, cx) || events::listens(&cx.global_object(), cx);
+        Ok(
+            json!({"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx)}),
+        )
     }
 }
 
@@ -516,15 +309,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let page = realm.as_mut().unwrap();
         page.execute(&data).map_err(|e| e.to_string())?;
-        if let Some(index) = data["click"].as_u64()
-            && let Err(e) = page.click(index as usize, data["inline"].as_str().unwrap_or(""))
-        {
-            eprintln!("click: {e}");
-        }
+        let allowed = match data["click"].as_u64() {
+            Some(index) => page.click(index as usize).map_err(|e| e.to_string())?,
+            None => true,
+        };
         if let Some(budget) = data["pumpMs"].as_u64() {
             timers::pump(&mut page.cx, budget.try_into()?).map_err(|e| e.to_string())?;
         }
-        let output = page.snapshot().map_err(|e| e.to_string())?;
+        let mut output = page.snapshot().map_err(|e| e.to_string())?;
+        output["clickAllowed"] = json!(allowed);
         let serialized = serde_json::to_vec(&output)?;
         if serialized.len() > 8_000_000 {
             return Err("output too large".into());
@@ -552,13 +345,14 @@ mod tests {
     #[test]
     fn click_preserves_bindings_and_element_identity() {
         let input = json!({"selectors":{"#btn":0}, "nodes":[{"textContent":"0","style":{}}],
+            "onclick":["document.title = this.textContent"],
             "scripts":["let n = 11; const btn = document.querySelector('#btn'); btn.addEventListener('click', e => { if (e.target === btn) btn.textContent = String(++n) })"]});
         let mut page = Realm::new(&input).unwrap();
         page.execute(&input).unwrap();
         assert_eq!(page.snapshot().unwrap()["clicks"], json!([0]));
-        page.click(0, "").unwrap();
+        page.click(0).unwrap();
         assert_eq!(page.snapshot().unwrap()["nodes"][0]["textContent"], "12");
-        page.click(0, "document.title = this.textContent").unwrap();
+        page.click(0).unwrap();
         let result = page.snapshot().unwrap();
         assert_eq!(result["title"], "12");
         assert_eq!(result["nodes"][0]["textContent"], "13");
@@ -571,7 +365,7 @@ mod tests {
         let mut page = Realm::new(&input).unwrap();
         page.execute(&input).unwrap();
         for i in 1..=2 {
-            page.click(0, "").unwrap();
+            page.click(0).unwrap();
             let snapshot = page.snapshot().unwrap();
             assert_eq!(snapshot["nextWakeUs"], 10_000);
             assert_eq!(snapshot["nodes"][0]["textContent"], (i - 1).to_string());

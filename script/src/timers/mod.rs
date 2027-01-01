@@ -187,6 +187,13 @@ fn elapsed(cx: &Context) -> u64 {
     now - cx.get_data::<Coordinator>().unwrap().origin_us
 }
 
+pub fn timestamp(cx: &Context) -> f64 {
+    cx.get_data::<Coordinator>()
+        .unwrap()
+        .clamper
+        .milliseconds(elapsed(cx))
+}
+
 pub fn next_delay(cx: &Context) -> Option<u64> {
     let due = cx.get_data::<Coordinator>()?.next_wake()?;
     Some(due.saturating_sub(elapsed(cx)))
@@ -275,14 +282,7 @@ pub fn context(virtual_time: bool) -> JsResult<Context> {
     });
     let performance = ObjectInitializer::new(&mut cx)
         .function(
-            NativeFunction::from_fn_ptr(|_, _, cx| {
-                Ok(cx
-                    .get_data::<Coordinator>()
-                    .unwrap()
-                    .clamper
-                    .milliseconds(elapsed(cx))
-                    .into())
-            }),
+            NativeFunction::from_fn_ptr(|_, _, cx| Ok(timestamp(cx).into())),
             js_string!("now"),
             0,
         )

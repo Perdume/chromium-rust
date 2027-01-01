@@ -283,22 +283,40 @@ impl Page {
     pub fn click(&mut self, x: f32, y: f32) -> Option<String> {
         self.doc.clear_focus();
         let scale = self.doc.viewport().scale();
-        let mut id = self.doc.element_from_point(x / scale, y / scale)?;
-        loop {
+        let hit = self.doc.element_from_point(x / scale, y / scale)?;
+        let mut path = Vec::new();
+        let mut next = Some(hit);
+        let mut listens = false;
+        while let Some(id) = next {
             let node = self.doc.get_node(id)?;
+            next = node.parent;
             if let Some(el) = node.element_data() {
+                if matches!(&*el.name.local, "button" | "input" | "textarea" | "select")
+                    && el.has_attr(web_atoms::LocalName::from("disabled"))
+                {
+                    return None;
+                }
+                listens |= self.worker.as_ref().map_or_else(
+                    || el.has_attr(web_atoms::LocalName::from("onclick")),
+                    |w| w.listens(id),
+                );
+                path.push(id);
+            }
+        }
+        // Deliver once to the hit element, even when only an ancestor listens.
+        // The worker returns false for preventDefault or an inline return false.
+        if listens
+            && self.scripts != crate::script::Mode::Disabled
+            && !crate::script::evaluate(self, Vec::new(), Some(*path.first()?))
+        {
+            return None;
+        }
+        for id in path {
+            if let Some(el) = self.doc.get_node(id).and_then(|n| n.element_data()) {
                 if self.internal
                     && let Some(action) = el.attr(web_atoms::LocalName::from("data-action"))
                 {
                     return Some(action.to_string());
-                }
-                let inline = el.attr(web_atoms::LocalName::from("onclick"));
-                if self.scripts != crate::script::Mode::Disabled
-                    && (inline.is_some() || self.worker.as_ref().is_some_and(|w| w.listens(id)))
-                {
-                    let code = inline.unwrap_or_default().to_owned();
-                    crate::script::evaluate(self, Vec::new(), Some((id, code)));
-                    return None;
                 }
                 if el.text_input_data().is_some()
                     && !el.has_attr(web_atoms::LocalName::from("disabled"))
@@ -325,14 +343,53 @@ impl Page {
                     }
                 }
             }
-            id = node.parent?;
         }
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hit_testing_dispatches_once_and_only_canceled_clicks_block_links() {
+        let html = r#"<!doctype html><style>body{margin:0}a,span{display:block;width:210px;height:60px}</style>
+            <a id="link" href="/next"><span id="inside">Open</span></a>
+            <a href="/blocked" onclick="return false">Cancel</a>
+            <script>
+                const link=document.getElementById('link');
+                let log=[];
+                window.addEventListener('click', e => {
+                    if (e.isTrusted && e.composed && e.cancelable) log.push(e.target.id);
+                },true);
+                link.addEventListener('click',e=>{
+                    if (e.eventPhase===3 && e.composedPath()[1]===link) e.preventDefault();
+                },{once:true});
+                document.addEventListener('click',e=>{
+                    log.push(e.defaultPrevented?'blocked':'allowed');
+                    document.title=log.join('/');
+                });
+            </script>"#;
+        let mut page = Page::parse(
+            html,
+            "https://example.test/home",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(400, 300, 1., Default::default()),
+        );
+        page.render(400, 300, 1.);
+        assert_eq!(page.click(18., 20.), None);
+        assert_eq!(page.title, "inside/blocked");
+        assert_eq!(
+            page.click(18., 20.).as_deref(),
+            Some("https://example.test/next")
+        );
+        assert_eq!(page.title, "inside/blocked/inside/allowed");
+        assert_eq!(page.click(18., 90.), None);
+        assert_eq!(page.title, "inside/blocked/inside/allowed//blocked");
+    }
 
     #[test]
     fn css_media_and_script_agree_across_resize_and_zoom() {

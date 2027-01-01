@@ -1,0 +1,417 @@
+// Blink core/dom/events/{event_target,event_listener_map,registered_event_listener,
+// event_dispatcher,event_path}.cc. See upstream/NOTICES and LGPL-2.1.
+mod abort;
+mod bindings;
+mod event;
+use bindings::handler;
+pub use bindings::{connect, document, elements, install};
+#[cfg(test)]
+mod tests;
+use boa_engine::{
+    Context, JsArgs, JsData, JsError, JsNativeError, JsResult, JsString, JsValue, NativeFunction,
+    class::{Class, ClassBuilder},
+    js_string,
+    object::{FunctionObjectBuilder, JsObject, ObjectInitializer, builtins::JsFunction},
+    property::{Attribute, PropertyDescriptor},
+};
+use boa_gc::{Finalize, Trace};
+use event::Event;
+
+const ACCESS: Attribute = Attribute::CONFIGURABLE.union(Attribute::ENUMERABLE);
+
+fn invalid(message: &'static str) -> JsError {
+    JsNativeError::typ().with_message(message).into()
+}
+fn required(args: &[JsValue], i: usize) -> JsResult<&JsValue> {
+    args.get(i)
+        .ok_or_else(|| invalid("Missing required argument"))
+}
+fn nullable(obj: Option<JsObject>) -> JsValue {
+    obj.map(Into::into).unwrap_or_else(JsValue::null)
+}
+
+struct State {
+    window_data: JsObject,
+    trusted: JsFunction,
+    element_proto: JsObject,
+    exception_proto: JsObject,
+    active: Option<JsObject>,
+    reporting: bool,
+}
+
+#[derive(Trace, Finalize, JsData, Default)]
+struct Target {
+    node: bool,
+    parent: Option<JsObject>,
+    serial: u64,
+    listeners: Vec<Listener>,
+    clicking: bool,
+}
+
+#[derive(Trace, Finalize)]
+struct Listener {
+    name: JsString,
+    serial: u64,
+    callback: JsObject,
+    capture: bool,
+    once: bool,
+    passive: bool,
+    attribute: bool,
+    _hook: Option<boa_gc::Gc<abort::Hook>>,
+}
+
+fn storage(obj: &JsObject, cx: &Context) -> JsResult<JsObject> {
+    if obj.is::<Target>() {
+        Ok(obj.clone())
+    } else if let Some(signal) = obj.downcast_ref::<abort::Signal>() {
+        Ok(signal.data.clone())
+    } else if obj == &cx.global_object() {
+        Ok(cx.get_data::<State>().unwrap().window_data.clone())
+    } else {
+        Err(invalid("Expected EventTarget"))
+    }
+}
+fn receiver(this: &JsValue, cx: &Context) -> JsResult<JsObject> {
+    if this.is_null_or_undefined() {
+        return Ok(cx.global_object());
+    }
+    let o = this
+        .as_object()
+        .ok_or_else(|| invalid("Expected EventTarget"))?;
+    storage(&o, cx)?;
+    Ok(o)
+}
+
+// EventListenerMap::Add and Remove compare only type, callback identity
+// and capture. Preserve the original registration's once and passive flags.
+fn listen(this: &JsValue, args: &[JsValue], cx: &mut Context, remove: bool) -> JsResult<JsValue> {
+    let obj = receiver(this, cx)?;
+    required(args, 1)?;
+    let name = args[0].to_string(cx)?;
+    let cb = &args[1];
+    if !cb.is_null_or_undefined() && !cb.is_object() {
+        return Err(invalid("Expected listener object"));
+    }
+    let options = args.get_or_undefined(2);
+    let mut once = false;
+    let mut passive = false;
+    let mut signal = None;
+    let capture = if let Some(dict) = options.as_object() {
+        let capture = dict.get(js_string!("capture"), cx)?.to_boolean();
+        if !remove {
+            once = dict.get(js_string!("once"), cx)?.to_boolean();
+            passive = dict.get(js_string!("passive"), cx)?.to_boolean();
+            signal = abort::check(dict.get(js_string!("signal"), cx)?)?;
+            if signal.as_ref().is_some_and(abort::aborted) {
+                return Ok(JsValue::undefined());
+            }
+        }
+        capture
+    } else {
+        options.to_boolean()
+    };
+    if let Some(callback) = cb.as_object() {
+        let data = storage(&obj, cx)?;
+        let mut target = data.downcast_mut::<Target>().unwrap();
+        let existing = target.listeners.iter().position(|l| {
+            !l.attribute && l.capture == capture && l.callback == callback && l.name == name
+        });
+        match (remove, existing) {
+            (true, Some(i)) => {
+                target.listeners.remove(i);
+            }
+            (false, None) => {
+                target.serial += 1;
+                let serial = target.serial;
+                target.listeners.push(Listener {
+                    name,
+                    serial,
+                    callback,
+                    capture,
+                    once,
+                    passive,
+                    attribute: false,
+                    _hook: signal.map(|s| abort::attach(&s, data.clone(), serial)),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(JsValue::undefined())
+}
+
+fn set_handler(
+    obj: &JsObject,
+    name: JsString,
+    callback: Option<JsObject>,
+    cx: &Context,
+) -> JsResult<()> {
+    let data = storage(obj, cx)?;
+    let mut target = data.downcast_mut::<Target>().unwrap();
+    let index = target
+        .listeners
+        .iter()
+        .position(|l| l.attribute && l.name == name);
+    match (index, callback) {
+        (Some(i), Some(cb)) => target.listeners[i].callback = cb,
+        (Some(i), None) => {
+            target.listeners.remove(i);
+        }
+        (None, Some(callback)) => {
+            target.serial += 1;
+            let serial = target.serial;
+            target.listeners.push(Listener {
+                name,
+                serial,
+                callback,
+                capture: false,
+                once: false,
+                passive: false,
+                attribute: true,
+                _hook: None,
+            });
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+impl Class for Target {
+    const NAME: &'static str = "EventTarget";
+    fn data_constructor(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<Self> {
+        Ok(Self::default())
+    }
+    fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
+        class
+            .method(
+                js_string!("addEventListener"),
+                2,
+                NativeFunction::from_fn_ptr(|t, a, c| listen(t, a, c, false)),
+            )
+            .method(
+                js_string!("removeEventListener"),
+                2,
+                NativeFunction::from_fn_ptr(|t, a, c| listen(t, a, c, true)),
+            )
+            .method(
+                js_string!("dispatchEvent"),
+                1,
+                NativeFunction::from_fn_ptr(|t, a, c| {
+                    let obj = receiver(t, c)?;
+                    let event = required(a, 0)?
+                        .as_object()
+                        .filter(|e| e.is::<Event>())
+                        .ok_or_else(|| invalid("Expected Event"))?;
+                    Ok(dispatch(&obj, &obj, &event, false, None, c)?.into())
+                }),
+            );
+        Ok(())
+    }
+}
+
+// FireEventListeners snapshots registration identities, not the callbacks.
+// A removed registration cannot be resurrected by adding the same function.
+fn invoke(
+    current: &JsObject,
+    object: &JsObject,
+    phase: u8,
+    capture: Option<bool>,
+    error_args: Option<&[JsValue]>,
+    cx: &mut Context,
+) {
+    let name = {
+        let mut e = object.downcast_mut::<Event>().unwrap();
+        if e.stopped {
+            return;
+        }
+        e.phase = phase;
+        e.current = Some(current.clone());
+        e.name.clone()
+    };
+    let data = storage(current, cx).unwrap();
+    let ids: Vec<_> = data
+        .downcast_ref::<Target>()
+        .unwrap()
+        .listeners
+        .iter()
+        .filter(|l| l.name == name && capture.is_none_or(|c| l.capture == c))
+        .map(|l| l.serial)
+        .collect();
+    let args = [JsValue::from(object.clone())];
+    for serial in ids {
+        if object.downcast_ref::<Event>().unwrap().immediate {
+            break;
+        }
+        let (callback, passive, attribute) = {
+            let mut target = data.downcast_mut::<Target>().unwrap();
+            let Ok(i) = target.listeners.binary_search_by_key(&serial, |l| l.serial) else {
+                continue;
+            };
+            let l = &target.listeners[i];
+            let flags = (l.callback.clone(), l.passive, l.attribute);
+            if l.once {
+                target.listeners.remove(i);
+            }
+            flags
+        };
+        object.downcast_mut::<Event>().unwrap().passive = passive;
+        let previous = cx
+            .host_defined_mut()
+            .get_mut::<State>()
+            .unwrap()
+            .active
+            .replace(object.clone());
+        let result = if callback.is_callable() {
+            let params = if attribute {
+                error_args.unwrap_or(&args)
+            } else {
+                &args
+            };
+            callback.call(&current.clone().into(), params, cx)
+        } else {
+            callback.get(js_string!("handleEvent"), cx).and_then(|f| {
+                f.as_callable()
+                    .ok_or_else(|| invalid("Missing handleEvent"))?
+                    .call(&callback.clone().into(), &args, cx)
+            })
+        };
+        match result {
+            Err(e) => crate::report_exception(e, cx),
+            Ok(v) if attribute && v.as_boolean() == Some(error_args.is_some()) => {
+                object.downcast_mut::<Event>().unwrap().prevent();
+            }
+            _ => {}
+        }
+        cx.host_defined_mut().get_mut::<State>().unwrap().active = previous;
+        object.downcast_mut::<Event>().unwrap().passive = false;
+    }
+}
+
+// EventDispatcher freezes the ancestry before the first callback. Each node
+// gets a fresh listener snapshot on the return (bubbling) pass.
+fn dispatch(
+    receiver: &JsObject,
+    target: &JsObject,
+    object: &JsObject,
+    trusted: bool,
+    error: Option<&[JsValue]>,
+    cx: &mut Context,
+) -> JsResult<bool> {
+    let (bubbles, load) = {
+        let e = object.downcast_ref::<Event>().unwrap();
+        if !e.initialized || e.phase != 0 {
+            drop(e);
+            return Err(event::exception("InvalidStateError", 11, cx)?);
+        }
+        (e.bubbles, e.name == js_string!("load"))
+    };
+    let mut path = vec![receiver.clone()];
+    let node = receiver
+        .downcast_ref::<Target>()
+        .is_some_and(|data| data.node);
+    if node {
+        while let Some(parent) = path
+            .last()
+            .unwrap()
+            .downcast_ref::<Target>()
+            .and_then(|d| d.parent.clone())
+        {
+            if load && parent == cx.global_object() {
+                break;
+            }
+            path.push(parent);
+        }
+    }
+    {
+        let mut e = object.downcast_mut::<Event>().unwrap();
+        e.trusted = trusted;
+        e.target = Some(target.clone());
+        e.path = path.clone();
+    }
+    if node {
+        for item in path.iter().skip(1).rev() {
+            invoke(item, object, 1, Some(true), error, cx);
+        }
+        invoke(receiver, object, 2, Some(true), error, cx);
+        invoke(receiver, object, 2, Some(false), error, cx);
+        if bubbles {
+            for item in path.iter().skip(1) {
+                invoke(item, object, 3, Some(false), error, cx);
+            }
+        }
+    } else {
+        invoke(receiver, object, 2, None, error, cx);
+    }
+    let mut e = object.downcast_mut::<Event>().unwrap();
+    e.current = None;
+    e.phase = 0;
+    e.path.clear();
+    e.stopped = false;
+    e.immediate = false;
+    Ok(!e.canceled)
+}
+
+pub fn emit(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context) -> JsResult<()> {
+    let mut e = Event::new(JsString::from(name), cx);
+    e.bubbles = matches!(
+        name,
+        "DOMContentLoaded" | "visibilitychange" | "webkitvisibilitychange"
+    );
+    let object = Event::from_data(e, cx)?;
+    dispatch(receiver, target, &object, true, None, cx)?;
+    Ok(())
+}
+
+pub fn report(error: JsError, cx: &mut Context) {
+    eprintln!("script: {error}");
+    let Some(state) = cx.host_defined_mut().get_mut::<State>() else {
+        return;
+    };
+    if state.reporting {
+        return;
+    }
+    state.reporting = true;
+    let result = (|| -> JsResult<()> {
+        let error = error.into_opaque(cx)?;
+        let message = error
+            .to_string(cx)
+            .unwrap_or(js_string!("Uncaught exception"));
+        let window = cx.global_object();
+        let mut e = Event::new(js_string!("error"), cx);
+        e.cancelable = true;
+        let object = Event::from_data(e, cx)?;
+        object.create_data_property_or_throw(js_string!("error"), error.clone(), cx)?;
+        object.create_data_property_or_throw(js_string!("message"), message.clone(), cx)?;
+        let args = [
+            message.into(),
+            js_string!("").into(),
+            0.into(),
+            0.into(),
+            error,
+        ];
+        dispatch(&window, &window, &object, true, Some(&args), cx)?;
+        Ok(())
+    })();
+    cx.host_defined_mut().get_mut::<State>().unwrap().reporting = false;
+    if let Err(e) = result {
+        eprintln!("error event: {e}");
+    }
+}
+
+pub fn click(node: &JsObject, trusted: bool, cx: &mut Context) -> JsResult<bool> {
+    let mut e = Event::new(js_string!("click"), cx);
+    e.bubbles = true;
+    e.cancelable = true;
+    e.composed = true;
+    let object = Event::from_data(e, cx)?;
+    dispatch(node, node, &object, trusted, None, cx)
+}
+
+pub fn listens(obj: &JsObject, cx: &Context) -> bool {
+    let data = storage(obj, cx).unwrap();
+    data.downcast_ref::<Target>()
+        .unwrap()
+        .listeners
+        .iter()
+        .any(|l| l.name == js_string!("click"))
+}

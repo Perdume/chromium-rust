@@ -23,6 +23,8 @@ pub struct Worker {
     reader: BufReader<ChildStdout>,
     ids: Vec<NodeId>,
     clicks: Vec<NodeId>,
+    global_click: bool,
+    click_allowed: bool,
     previous: Value,
 }
 
@@ -35,29 +37,30 @@ impl Drop for Worker {
     }
 }
 
-pub fn evaluate(page: &mut Page, scripts: Vec<Value>, click: Option<(NodeId, String)>) {
-    if let Err(e) = try_eval(page, scripts, click) {
+pub fn evaluate(page: &mut Page, scripts: Vec<Value>, click: Option<NodeId>) -> bool {
+    try_eval(page, scripts, click).unwrap_or_else(|e| {
         page.worker = None;
-        eprintln!("JavaScript: {e}")
-    }
+        eprintln!("JavaScript: {e}");
+        false
+    })
 }
 
-fn try_eval(page: &mut Page, scripts: Vec<Value>, click: Option<(NodeId, String)>) -> Result<()> {
+fn try_eval(page: &mut Page, scripts: Vec<Value>, click: Option<NodeId>) -> Result<bool> {
     let (mut worker, mut request) = match page.worker.take() {
         Some(w) => (w, json!({"scripts":scripts})),
         None => Worker::start(page, scripts)?,
     };
-    if let Some((id, code)) = click {
+    if let Some(id) = click {
         let Some(idx) = worker.ids.iter().position(|&v| v == id) else {
             page.worker = Some(worker);
-            return Ok(());
+            return Ok(true);
         };
         request["click"] = json!(idx);
-        request["inline"] = json!(code);
     }
     worker.run(page, request)?;
+    let allowed = worker.click_allowed;
     page.worker = Some(worker);
-    Ok(())
+    Ok(allowed)
 }
 
 pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
@@ -88,13 +91,16 @@ impl Worker {
     }
 
     pub fn listens(&self, id: NodeId) -> bool {
-        self.clicks.contains(&id)
+        self.global_click || self.clicks.contains(&id)
     }
 
     fn start(page: &Page, scripts: Vec<Value>) -> Result<(Self, Value)> {
         let mut selectors = serde_json::Map::new();
         let mut elements = Vec::new();
         let mut ids = Vec::new();
+        let mut indices = std::collections::HashMap::new();
+        let mut parents = Vec::new();
+        let mut onclick = Vec::new();
         let mut remaining = 1_000_000usize;
         for id in page
             .doc
@@ -110,7 +116,7 @@ impl Worker {
                 continue;
             };
             let tag = el.name.local.to_string();
-            if matches!(tag.as_str(), "script" | "style" | "link" | "head" | "html") {
+            if matches!(tag.as_str(), "script" | "style" | "link" | "head") {
                 continue;
             }
             let idx = ids.len();
@@ -126,7 +132,13 @@ impl Worker {
             {
                 selectors.entry(format!(".{class}")).or_insert(json!(idx));
             }
-            let text = node.text_content();
+            // Keep the html ancestor without duplicating the full document
+            // (including all script and style sources) in the IPC budget.
+            let text = if tag == "html" {
+                String::new()
+            } else {
+                node.text_content()
+            };
             let Some(left) = remaining.checked_sub(text.len()) else {
                 break;
             };
@@ -141,6 +153,23 @@ impl Worker {
                     }
                 }
             }
+            let handler = el
+                .attr(web_atoms::LocalName::from("onclick"))
+                .filter(|s| s.len() <= remaining);
+            remaining -= handler.map_or(0, str::len);
+            onclick.push(handler.map(str::to_owned));
+            let mut parent = node.parent;
+            while let Some(ancestor) = parent {
+                if indices.contains_key(&ancestor) {
+                    break;
+                }
+                parent = page.doc.get_node(ancestor).and_then(|n| n.parent);
+            }
+            parents.push(parent.and_then(|id| indices.get(&id).copied()));
+            indices.insert(id, idx);
+            if el.has_attr(web_atoms::LocalName::from("disabled")) {
+                item["disabled"] = json!(true);
+            }
             elements.push(item);
             ids.push(id);
         }
@@ -154,7 +183,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
-        let input = json!({"virtualTime":page.scripts == Mode::Virtual,"scripts":scripts,"selectors":selectors,"nodes":elements,"title":page.title});
+        let input = json!({"virtualTime":page.scripts == Mode::Virtual,"scripts":scripts,"selectors":selectors,"nodes":elements,"parents":parents,"onclick":onclick,"title":page.title});
         Ok((
             Self {
                 wake_at: None,
@@ -162,6 +191,8 @@ impl Worker {
                 reader,
                 ids,
                 clicks: Vec::new(),
+                global_click: false,
+                click_allowed: true,
                 previous: Value::Array(elements),
             },
             input,
@@ -200,6 +231,8 @@ impl Worker {
             .as_u64()
             .and_then(|us| received.checked_add(Duration::from_micros(us)));
         let mut changed = false;
+        self.global_click = data["globalClick"] == true;
+        self.click_allowed = data["clickAllowed"] == true;
         self.clicks = data["clicks"]
             .as_array()
             .into_iter()

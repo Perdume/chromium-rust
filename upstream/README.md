@@ -15,6 +15,10 @@
 | Blink html_parser_idioms.cc, html_meta_charset_parser.cc | src/blink/meta.rs | ExtractCharset, 메타 속성 우선순위, head와 최초 1024바이트 검사, 원시 텍스트 제외 |
 | Blink text_resource_decoder.cc | src/blink/decoder.rs | BOM, HTTP charset, UTF-16 서명, 메타 선언 및 XML 선언 판정. 전체 버퍼를 한 번에 처리 |
 | Blink document.cc | src/blink/mod.rs, script/src/main.rs | CanonicalizedTitle, SetReadyState와 FinishedParsing의 이벤트 일부 |
+| Blink dom/events/event.cc, custom_event.cc 및 관련 IDL | script/src/events/event.rs | 생성자, initEvent와 initCustomEvent, 취소 및 전파 플래그, 시간, 이벤트 경로와 전달 도중의 재초기화 제한 |
+| Blink dom/events/event_target.cc, event_listener_map.cc, registered_event_listener.cc | script/src/events/mod.rs | 등록과 제거, 중복 판정, 리스너 목록 복사, capture, once, passive, 객체형 handleEvent, 속성 핸들러와 예외 전달 |
+| Blink dom/events/event_dispatcher.cc, event_path.cc | script/src/events/mod.rs, bindings.rs, src/script.rs, src/engine.rs | 문서와 창을 포함한 경로, 캡처와 버블링 단계, 전달 종료 정리, 사용자 클릭의 기본 동작 취소 |
+| Blink dom/abort_controller.cc, abort_signal.cc 및 관련 IDL | script/src/events/abort.rs | abort, reason, throwIfAborted, 리스너 제거와 abort 이벤트 순서, 약한 참조를 통한 취소 처리 |
 | Blink script_loader.cc, mime_util.cc, allowed_by_nosniff.cc | src/blink/loader.rs, src/network.rs | 일반 스크립트의 type, language, nomodule, for/event 판정 및 응답 MIME 처리 |
 | Blink html_document_parser.cc, html_parser_script_runner.cc | src/blink/loader.rs | 파싱 완료 시점과 defer 실행, DOMContentLoaded 순서 일부 |
 | Blink scheduler/dom_timer.cc, scheduler/scheduled_action.cc, common/features.cc | script/src/timers/mod.rs | DOMTimerCoordinator의 문서별 ID 발급과 취소, 중첩 단계, 기본 0ms 반복, 함수와 문자열 콜백 |
@@ -68,6 +72,10 @@ for file in script/tests/upstream/number-tostring*.js script/tests/upstream/to-p
 done
 wpt=../reference/third_party/blink/web_tests/external/wpt
 cmp script/tests/upstream/testharness.js "$wpt/resources/testharness.js"
+cmp script/tests/upstream/dom-constants.js "$wpt/dom/constants.js"
+for file in script/tests/upstream/dom-events/*; do
+    cmp "$file" "$wpt/dom/events/${file##*/}"
+done
 for file in script/tests/upstream/animation-frames/*.html; do
     cmp "$file" "$wpt/html/webappapis/animation-frames/${file##*/}"
 done
@@ -76,6 +84,7 @@ for file in script/tests/upstream/cssom-view/*.html; do
 done
 ./upstream/compare-media.sh ../reference
 ./upstream/compare-time.sh ../reference
+./upstream/compare-events.sh ../reference
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
@@ -92,6 +101,9 @@ done
 - PNG와 SVG를 가로세로 크기가 같은 원형 영역에 그려 테두리, 안쪽 여백과 내용의 색을 확인합니다. 안티앨리어싱 경계의 1.5 CSS 픽셀 이내는 이 비교에서 제외합니다. 다섯 가지 object-fit과 오른쪽 아래 정렬의 결과도 1배와 2배에서 검사합니다.
 - `tests/scripts/frames.rs`에서 Chromium에 포함된 Web Platform Tests의 animation-frames 문서 10개를 실제 헤드리스 실행 파일로 엽니다. 원본 testharness.js를 인라인으로 삽입하고 testharnessreport.js 대신 완료 콜백으로 문서 제목에 결과를 기록합니다. 각 문서의 실행기 상태, 하위 검사 수와 실패 목록을 확인합니다. 총 14개 하위 검사는 ID 발급과 타이머 독립성, 호출, 중첩, 예외 보고, 실행 도중의 취소 및 타임스탬프를 다룹니다. 원본 파일의 라이선스는 WPT-LICENSE.md에 있습니다.
 - 가상 시각 16, 17, 33, 34ms에서 제목과 PNG 픽셀을 검사합니다. 별도 테스트는 탭 전환, 마이크로태스크의 프레임 취소와 재예약, 표준 시각과 webkit 시각의 관계 및 ScriptedAnimationControllerTest.CoarsenedFrameTimestamps의 입력 5개를 확인합니다.
+- `tests/scripts/events.rs`는 Chromium의 WPT dom/events에서 37개 파일, 125개 항목을 검사합니다. HTML 27개는 가상 시계의 헤드리스 브라우저에서 실행합니다. JS 파일 10개는 실제 시계를 쓰는 문서별 Rust 프로세스에 원본 testharness.js와 함께 전달합니다. 생성자 검사 중 두 항목이 양수인 타임스탬프를 요구하므로 시각이 0에 고정된 가상 문서에서는 실패합니다. 각 파일의 실행 수, 실패 목록 및 하네스 상태를 모두 확인합니다. Worker 전용 환경, iframe, 섀도 DOM과 사용자 입력을 합성하는 testdriver 검사는 포함하지 않습니다.
+- `compare-events.sh`는 고정한 Blink의 DispatchEventAtCapturing, DispatchEventAtBubbling 및 RegisteredEventListener::ShouldFire 본문을 추출합니다. `events-reference.cc`는 노드 1~16개와 창, 대상당 리스너 4개를 제공합니다. 버블링 여부와 전파 중단 시점, 즉시 중단 여부를 조합한 총 2,496개 경로에서 노드와 단계, 리스너의 호출 순서를 비교합니다. 일반 테스트에서 제외한 compare_event_paths를 이 스크립트로 실행합니다. 전체 C++ DOM이나 페이지 렌더링은 비교하지 않습니다.
+- 실제 Rust 렌더러에서 링크 안의 요소를 좌표로 클릭합니다. 상위 요소에서 한 번만 취소한 뒤 두 번째 클릭에서 이동할 주소가 복원되는지, 인라인 핸들러가 false를 반환하면 이동이 취소되는지 확인합니다.
 - `compare-time.sh`는 검증된 Blink 파일에서 TimeClamper 메서드 본문을 추출해 C++20으로 컴파일합니다. time-reference.cc로 동일한 시드와 정수 시간 10만 쌍을 공급해 100µs와 5µs 해상도의 결과 20만 건을 비교합니다. 정수 최솟값과 최댓값, 부호, 100억µs 경계가 포함됩니다. 일반 테스트에서 제외되는 compare_time_clamper를 별도로 실행합니다.
 - Blink media_query_evaluator_test.cc에서 화면, 뷰포트, 소수점 크기 두 그룹, 빠른 화면 갱신, CSSMediaQueries4 및 GeneralEnclosed의 7개 표 전체를 추출해 총 181개 결과를 검사합니다. g_screen_test_cases의 color 조건 두 건은 원본의 24와 현재 기본값 8에서 같은 결과가 나옵니다. 이외의 색상 깊이를 검증하지는 않습니다.
 - 한 문서에서 화면 너비와 배율을 6가지로 바꾸며 Stylo 스타일시트와 matchMedia 리스너가 각각 그린 띠의 색과 이벤트 횟수를 확인합니다. 별도 테스트에서 중복 등록과 해제, 한 번만 호출하는 옵션, 객체의 handleEvent, 콜백 순서, 숨겨진 탭에서의 프레임 처리를 검사합니다.
@@ -106,9 +118,11 @@ done
 
 ## 현재 차이
 
+이벤트 전파는 문서별로 복사한 최대 2,048개 노드의 부모 관계를 사용합니다. html 요소의 본문 텍스트는 복제하지 않습니다. document.createElement, createTextNode, createComment, createDocumentFragment, createProcessingInstruction은 독립적인 이벤트 대상을 만들며 렌더러에 추가되지 않습니다. 섀도 DOM, iframe, DOM 트리 변경, 동적 대상 재지정, 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOMException은 일부 이름과 코드에 한정됩니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
+
 공용 blink-media 모듈은 HTML 이미지 선택과 JS에 사용합니다. CSS 스타일시트의 미디어 조건은 별도 Stylo 구현이 처리합니다. 모든 CSS 단위와 사용자 정의 미디어, 복잡한 계산식의 직렬화 및 브라우저별 기능을 지원하지 않습니다. 현재 화면을 마우스 입력, 밝은 색상 테마, sRGB 및 채널당 8비트로 가정합니다. 실제 모니터 대신 문서 뷰포트를 기기 크기의 근사값으로 씁니다. 브라우저 자체의 시작 화면 테마는 웹 콘텐츠의 prefers-color-scheme에 연결되지 않습니다.
 
-미디어 쿼리 객체는 JS 환경마다 관리합니다. 리스너가 있으면 등록 순서와 별개로 객체 생성 순서대로 변경을 알립니다. 프레임 하나에 여러 변경이 있으면 대상별로 알림을 하나만 예약합니다. 일반 EventTarget 및 Event 상속, 신호를 통한 해제와 iframe 변경 처리는 남아 있습니다. 창의 resize는 실제 화면 크기 변경을 문서에 적용한 다음 프레임에 전달합니다.
+미디어 쿼리 객체는 JS 환경마다 관리합니다. 리스너가 있으면 등록 순서와 별개로 객체 생성 순서대로 변경을 알립니다. 프레임 하나에 여러 변경이 있으면 대상별로 알림을 하나만 예약합니다. MediaQueryList와 MediaQueryListEvent의 EventTarget 및 Event 상속, 미디어 쿼리 리스너의 신호 해제와 iframe 변경 처리는 남아 있습니다. 창의 resize는 실제 화면 크기 변경을 문서에 적용한 다음 프레임에 전달합니다.
 
 창에서 문서마다 별도 JS 프로세스가 타이머와 프레임 콜백을 관리합니다. 한 번에 타이머 콜백 64개 또는 약 4ms까지 처리하고, 한 프레임의 콜백을 실행한 직후에는 브라우저에 제어를 돌려줍니다. 개별 콜백이나 한 프레임의 실행 목록을 도중에 중단하지 않습니다. 탭을 전환하면 비활성 탭의 프레임만 보류합니다. 창 최소화와 가림 상태, 백그라운드 타이머 제한, 절전 상태와 입력 우선순위는 반영하지 않습니다. 문자열 타이머에는 CSP와 Trusted Types 정책을 적용하지 않습니다.
 
@@ -118,8 +132,8 @@ done
 
 자바스크립트 리터럴 파싱과 객체의 원시값 변환, Number 생성자의 호출 처리는 Boa에 남아 있습니다. boa_string 0.22.0을 저장소에 포함해 JsStr::to_number와 f64의 JsString 변환에 공용 chromium-number 모듈을 연결했습니다. 문자열 입력은 접두사 허용 여부에 따라 구분하고 십진수는 이식한 Strtod로 변환합니다. V8의 fast_float, Grisu와 Dragonbox 최적화는 이식하지 않았습니다. 최단 표기는 BignumDtoa의 경계 판정을 사용하고 자릿수 지정 시 한 번의 정수 나눗셈으로 반올림합니다. 고정 소수점은 20자리까지 u128로 처리합니다. 더 큰 정수 계산에는 num-bigint를 사용합니다. 지역별 숫자 서식과 QNaN 비트 패턴, JIT 최적화, GC 동작과 성능은 비교하지 않았습니다.
 
-HTML 토큰화는 html5ever에 의존합니다. 스트리밍 중 스크립트가 파서를 멈추는 동작은 아직 없으며, 이미 만들어진 문서에서 실행 순서를 관리합니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. 창의 load 이벤트는 스크립트 큐와 선택한 이미지의 응답, 렌더러가 추적하는 주요 리소스를 기다립니다. CSS와 동적으로 추가되는 리소스의 완료 순서는 Chromium과 다를 수 있습니다. DOM은 제한된 복사본이며 전체 이벤트 전파나 동적 DOM 트리는 구현되지 않았습니다.
+HTML 토큰화는 html5ever에 의존합니다. 스트리밍 중 스크립트가 파서를 멈추는 동작은 아직 없으며, 이미 만들어진 문서에서 실행 순서를 관리합니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. 창의 load 이벤트는 스크립트 큐와 선택한 이미지의 응답, 렌더러가 추적하는 주요 리소스를 기다립니다. CSS와 동적으로 추가되는 리소스의 완료 순서는 Chromium과 다를 수 있습니다. DOM은 제한된 복사본으로 동적 트리 변경은 반영하지 않습니다.
 
 반응형 이미지는 화면 너비와 높이, 방향, 해상도 및 일부 미디어 조건만 지원합니다. `sizes="auto"`는 지연 로드 표시가 있는 이미지의 명시된 너비 또는 300픽셀을 사용합니다. 실제 지연 로딩과 CSS 레이아웃 결과를 이용한 자동 너비 계산은 남아 있습니다. 고밀도 후보 재사용은 현재 문서에서 응답을 받은 이미지와 data URL에 한정합니다. Content-DPR 응답 헤더와 이미지 형식별 지원 범위, SVG 배율의 레이아웃 반영에는 차이가 있습니다. 0.5.0에서 예제의 SVG 모서리가 사각형으로 그려지던 문제는 0.6.0에서 수정했습니다. 현재 그리기는 타원형 모서리를 지원합니다. 비정형 corner-shape, 소수점 위치에서의 픽셀 정렬, 과도한 안쪽 반경의 처리, SVG 자동 레이아웃과 안티앨리어싱은 Blink와 다를 수 있습니다.
 
-각 소스의 저작권 표시와 라이선스는 NOTICES, CHROMIUM-LICENSE, V8-LICENSE, SKIA-LICENSE, BOA-STRING-LICENSE, LGPL-2.1에 있습니다. 포함된 Blitz 그리기 모듈의 원본 라이선스는 paint/LICENSE-MIT에 있습니다.
+각 소스의 저작권 표시와 라이선스는 NOTICES, CHROMIUM-LICENSE, V8-LICENSE, SKIA-LICENSE, BOA-STRING-LICENSE, WPT-LICENSE.md, LGPL-2.1에 있습니다. 포함된 Blitz 그리기 모듈의 원본 라이선스는 paint/LICENSE-MIT에 있습니다.

@@ -1,4 +1,4 @@
-# Chromium Rust 0.11.0
+# Chromium Rust 0.12.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -20,6 +20,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.11.0에서는 V8의 숫자 출력과 문자열 입력 처리를 Rust로 옮겼습니다. `Number.prototype`의 `toString`, `toFixed`, `toExponential`, `toPrecision`을 지원합니다. `Number("0x1000000000000081")` 같은 긴 16진수 입력의 반올림도 수정했습니다. `examples/format.html`에서 같은 숫자를 네 가지 방법으로 볼 수 있습니다.
 
+0.12.0에서는 Blink의 이벤트 리스너 등록과 이벤트 전달 코드를 이식했습니다. `examples/events.html`에서 버튼을 누르면 캡처, 대상, 버블링 순서를 볼 수 있습니다. 버블링 중단을 누르면 버튼에서 `stopPropagation()`을 호출합니다.
+
 ## 실행 패키지
 
 Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽니다. 압축을 풀고 다음 명령을 실행하세요. 두 실행 파일은 같은 디렉터리에 두세요.
@@ -35,6 +37,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ./chromium-rust --temporary
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
+./chromium-rust --file examples/events.html
 ./chromium-rust --file examples/timers.html --screenshot timers.png --virtual-time-budget=1000
 ./chromium-rust --file examples/frames.html
 ./chromium-rust --file examples/frames.html --screenshot frames.png --virtual-time-budget=1000 --width=840 --height=590
@@ -95,7 +98,9 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM과 일반 이벤트 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM과 섀도 DOM 전파, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+
+`Event`, `CustomEvent`, `EventTarget`과 `dispatchEvent`를 지원합니다. 문서에 이미 있는 요소는 창, 문서와 상위 요소를 거쳐 이벤트를 전달합니다. `capture`, `once`, `passive`, `signal`을 처리하며 `AbortController.abort()`로 등록한 리스너를 취소할 수 있습니다. 사용자 클릭에서 `preventDefault()`를 호출하거나 인라인 `onclick`에서 `false`를 반환하면 링크 이동과 폼 제출을 취소합니다. 클릭은 기본 Event로 전달하므로 마우스 좌표나 포인터 속성은 제공하지 않습니다. `createElement` 등으로 만든 노드는 분리된 이벤트 대상으로만 동작합니다.
 
 스크립트 실행 시점에 창의 `innerWidth`, `innerHeight`, `devicePixelRatio`와 이미지의 `src`, `currentSrc`, `srcset`, `sizes`, `naturalWidth`, `naturalHeight`를 읽을 수 있습니다. 스크립트에서 이미지 속성을 바꾸어 다시 요청하는 기능은 아직 없습니다.
 
@@ -105,4 +110,4 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `requestAnimationFrame`과 `cancelAnimationFrame`은 같은 프레임 안에서의 취소와 다음 프레임 예약을 지원합니다. 프레임 간격은 Chromium의 기본값 16,666µs입니다. 실제 모니터의 수직 동기 신호는 사용하지 않습니다. `document.timeline.currentTime`은 마지막으로 실행한 프레임의 시각을 나타냅니다. `document.hidden`, `visibilityState`, `visibilitychange`는 탭 전환에 연동됩니다. `getElementsByTagName`은 JS에 전달된 노드에서 찾은 결과를 배열로 반환합니다. 동적인 HTMLCollection과 전체 Web Animations API는 지원하지 않습니다.
 
-`window.matchMedia`에서 `matches`, `media`, `onchange`, `addListener`와 `removeListener`, `change` 이벤트 등록과 해제를 지원합니다. 창의 크기 변경과 미디어 조건 변경은 다음 프레임에 순서대로 전달됩니다. 중첩 문서와 전체 DOM 이벤트 전파는 미지원입니다. CSS 스타일시트는 Stylo가 판정하며, 일부 쿼리와 기기 특성에서 JavaScript 결과와 차이가 있을 수 있습니다. 현재 화면 설정은 밝은 테마, 마우스 입력과 일반 색상 범위를 가정합니다.
+`window.matchMedia`에서 `matches`, `media`, `onchange`, `addListener`와 `removeListener`, `change` 이벤트 등록과 해제를 지원합니다. 창의 크기 변경과 미디어 조건 변경은 다음 프레임에 순서대로 전달됩니다. 미디어 쿼리 객체는 별도의 리스너 목록을 사용하며 중첩 문서를 지원하지 않습니다. CSS 스타일시트는 Stylo가 판정하며, 일부 쿼리와 기기 특성에서 JavaScript 결과와 차이가 있을 수 있습니다. 현재 화면 설정은 밝은 테마, 마우스 입력과 일반 색상 범위를 가정합니다.

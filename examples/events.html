@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>DOM 이벤트 전달 순서</title>
+<style>
+body{margin:0;background:#f5f5ef;color:#142f34;font:16px sans-serif}
+main{max-width:780px;margin:0 auto;padding:5vw}
+small{color:#126659;font:bold 13px monospace;letter-spacing:2px}
+h1{font-size:32px;letter-spacing:-1px;margin:12px 0 8px}
+p{line-height:1.55;margin:0;color:#506264}
+section{margin:28px 0 16px;border:1px solid #ced8cd;border-radius:18px;padding:22px;background:#fff}
+article{display:flex;align-items:center;gap:16px}
+b{color:#fff;background:#1b695f;border-radius:22px;width:42px;height:42px;line-height:42px;text-align:center}
+h2{font-size:19px;margin:0;flex:1}
+code{font:15px monospace;color:#375a5a}
+i{display:block;margin:3px 0 3px 20px;border-left:2px solid #becfc4;height:17px}
+button{border:0;border-radius:8px;padding:12px 20px;font:bold 15px sans-serif;color:#fff;background:#154f48}
+#toggle{background:#dfe7de;color:#204b43}
+footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#status{font-size:14px;color:#215e53;margin:0 0 20px}
+</style>
+<main>
+<small>CHROMIUM RUST / DOM</small>
+<h1>이벤트가 이동하는 경로</h1>
+<p>바깥 요소가 먼저 이벤트를 받고, 버튼에 도착한 이벤트가 다시 바깥으로 전달됩니다.</p>
+<section id="panel">
+<article><b id="step1"></b><h2>캡처</h2><code>section</code></article>
+<i></i>
+<article><b id="step2"></b><h2>대상</h2><button id="target">다시 실행</button></article>
+<i></i>
+<article><b id="step3"></b><h2>버블링</h2><code>section</code></article>
+</section>
+<p id="status"></p>
+<footer><button id="toggle">버블링 중단</button></footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const send = byId("target");
+const panel = byId('panel');
+const toggle = byId('toggle');
+let stop = false, runs = 0;
+function record(e) {
+    const badge = byId('step' + e.eventPhase);
+    badge.textContent = String(e.eventPhase);
+    badge.style.backgroundColor = '#1b695f';
+}
+panel.addEventListener('route', record, true);
+panel.addEventListener('route', record);
+function run() {
+    runs++;
+    byId('step3').textContent = '–';
+    byId('step3').style.backgroundColor = '#99aca3';
+    byId('target').dispatchEvent(new CustomEvent('route', {bubbles:true, detail:runs}));
+    byId('status').textContent = runs + '회 실행  ·  ' + (stop ? '버튼에서 전파를 중단했습니다.' : '세 단계를 모두 거쳤습니다.');
+}
+byId('target').addEventListener('route', e => {
+    record(e);
+    if (stop) e.stopPropagation();
+});
+send.onclick = run;
+toggle.onclick = () => {
+    stop = !stop;
+    toggle.textContent = stop ? '버블링 허용' : '버블링 중단';
+    run();
+};
+run();
+</script>
+</html>
