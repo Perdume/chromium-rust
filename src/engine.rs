@@ -146,7 +146,9 @@ impl Page {
         let mut buffer = Vec::new();
         VelloCpuImageRenderer::new(w, h).render_to_vec(
             |scene| {
-                blitz_paint::paint_scene(scene, &mut self.doc, 1., w, h, 0, 0);
+                blitz_paint::paint_scene(scene, &mut self.doc, 1., w, h, (0, 0), &|id| {
+                    self.images.density(id)
+                });
             },
             &mut buffer,
         );

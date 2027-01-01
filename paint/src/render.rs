@@ -12,12 +12,12 @@ use std::sync::Arc;
 
 use super::kurbo_css::CssBox;
 use crate::blend::convert_blend_mode;
+use crate::blink::{LayoutUnit, replaced::Natural};
 use crate::color::{Color, ToColorColor};
 use crate::debug_overlay::render_debug_overlay;
 use crate::filters::convert_filters;
 use crate::kurbo_css::NonUniformRoundedRectRadii;
 use crate::layers::LayerManager;
-use crate::sizing::compute_object_fit;
 use crate::text::{DrawTextContext, TextPaintOptions};
 use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
 use anyrender::{AntiAliasing, PaintScene, Scene};
@@ -121,6 +121,7 @@ pub struct BlitzDomPainter<'dom, 'a> {
     pub(crate) dom: &'dom BaseDocument,
     pub(crate) scale: f64,
     pub(crate) visual_zoom: f64,
+    pub(crate) image_density: &'a dyn Fn(NodeId) -> f32,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) initial_x: f64,
@@ -183,6 +184,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
 
         Self {
             dom,
+            image_density: &|_| 1.,
             scale,
             visual_zoom,
             width,
@@ -362,7 +364,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             !display.is_inline_flow() && !is_internal_table_box_other_than_cell
         };
         let element = node.element_data();
-        let clips_both_axes = element.and_then(|e| e.raster_image_data()).is_some()
+        // A decoded SVG used by HTML <img> is replaced content too. Keep
+        // inline <svg> governed by its own CSS overflow.
+        let clips_both_axes = element.is_some_and(|e| e.is_html_img() && e.image_data().is_some())
+            || element.and_then(|e| e.raster_image_data()).is_some()
             || element.and_then(|e| e.sub_doc_data()).is_some()
             || element.and_then(|e| e.text_input_data()).is_some()
             || contain_paint;
@@ -589,12 +594,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
         // rectangle passed to descendants to the visible (clipped) region so that content
         // scrolled out of view is culled rather than drawn and clipped away. The box used
         // here matches the clip applied to the content below.
+        let clip_box = if is_text_input {
+            cx.frame.text_input_clip_shape()
+        } else if cx.element.is_html_img() && should_clip {
+            crate::blink::rounded::image_content_clip(&cx.frame)
+        } else {
+            overflow_clip_shape(&cx.frame, clipped_axes)
+        };
         let child_clip_rect = if should_clip {
-            let clip_box = if is_text_input {
-                cx.frame.text_input_clip_shape()
-            } else {
-                overflow_clip_shape(&cx.frame, clipped_axes)
-            };
             clip_rect.intersect(screen_transform.transform_rect_bbox(clip_box.bounding_box()))
         } else {
             clip_rect
@@ -716,13 +723,6 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                         }
                         cx.stroke_devtools(scene);
 
-                        // TODO: allow layers with opacity to be unclipped (overflow: visible)
-                        let clip = if is_text_input {
-                            &cx.frame.text_input_clip_shape()
-                        } else {
-                            &overflow_clip_shape(&cx.frame, clipped_axes)
-                        };
-
                         // Clip layer if box requires clipping. Opacity set to 1.0
                         self.layer_manager.maybe_with_layer(
                             scene,
@@ -730,7 +730,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                             BlendMode::default(),
                             1.0, // opacity
                             cx.transform,
-                            clip,
+                            &clip_box,
                             None,
                             None,
                             |scene| {
@@ -1295,90 +1295,90 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    // LayoutReplaced::ComputeObjectFitAndPositionRect. Resolve percentages
+    // against *remaining* space (possibly negative) in CSS coordinates.
+    fn object_rect(&self, natural: Natural) -> Option<Rect> {
+        let content = self.frame.content_box();
+        if content.width() <= 0. || content.height() <= 0. {
+            return None;
+        }
+        let scale = self.scale as f32;
+        let bounds = taffy::Size {
+            width: content.width() as f32,
+            height: content.height() as f32,
+        };
+        let size = natural.object_size(
+            bounds,
+            self.style.clone_object_fit(),
+            scale,
+            (self.image_density)(self.node.id),
+        );
+        if size.width <= 0. || size.height <= 0. {
+            return None;
+        }
+        let position = self.style.get_object_position();
+        let dx = position
+            .horizontal
+            .resolve(CSSPixelLength::new((bounds.width - size.width) / scale));
+        let dy = position
+            .vertical
+            .resolve(CSSPixelLength::new((bounds.height - size.height) / scale));
+        let fixed = |px: f32| f64::from(LayoutUnit::from_float(px * scale).as_float());
+        let origin = content.origin() + Vec2::new(fixed(dx.px()), fixed(dy.px()));
+        Some(Rect::from_origin_size(
+            origin,
+            (f64::from(size.width), f64::from(size.height)),
+        ))
+    }
+
     #[cfg(feature = "svg")]
     fn draw_svg(&self, scene: &mut impl PaintScene) {
-        use style::properties::generated::longhands::object_fit::computed_value::T as ObjectFit;
-
         let Some(svg) = self.svg else {
             return;
         };
-
-        let content_box = self.frame.content_box();
-        let width = content_box.width() as f32;
-        let height = content_box.height() as f32;
-        let svg_size = svg.tree.size();
-
-        let x = content_box.origin().x;
-        let y = content_box.origin().y;
-
-        // An SVG with an aspect ratio but no natural size is sized by the default sizing
-        // algorithm, which for `none` and `scale-down` contains it within the content box.
-        let object_fit = match self.style.clone_object_fit() {
-            ObjectFit::None | ObjectFit::ScaleDown
-                if svg.intrinsic_width().is_none()
-                    && svg.intrinsic_height().is_none()
-                    && svg.viewbox_aspect_ratio().is_some() =>
-            {
-                ObjectFit::Contain
-            }
-            object_fit => object_fit,
+        let width = svg.intrinsic_width();
+        let height = svg.intrinsic_height();
+        let ratio = match (width, height) {
+            (Some(width), Some(height)) => taffy::Size { width, height },
+            _ => svg
+                .intrinsic_dimensions
+                .view_box
+                .map_or(taffy::Size::ZERO, |v| taffy::Size {
+                    width: v.width(),
+                    height: v.height(),
+                }),
         };
-        let object_position = self.style.get_object_position();
-
-        // Apply object-fit algorithm
-        let container_size = taffy::Size { width, height };
-        let object_size = taffy::Size {
-            width: svg_size.width(),
-            height: svg_size.height(),
+        let Some(rect) = self.object_rect(Natural {
+            width,
+            height,
+            ratio,
+        }) else {
+            return;
         };
-        let paint_size = compute_object_fit(container_size, Some(object_size), object_fit);
-
-        // Compute object-position
-        let x_offset = object_position.horizontal.resolve(
-            CSSPixelLength::new(container_size.width - paint_size.width) / self.scale as f32,
-        ) * self.scale as f32;
-        let y_offset = object_position.vertical.resolve(
-            CSSPixelLength::new(container_size.height - paint_size.height) / self.scale as f32,
-        ) * self.scale as f32;
-        let x = x + x_offset.px() as f64;
-        let y = y + y_offset.px() as f64;
-
-        let viewport = svg_viewport_affine(svg, paint_size.width, paint_size.height);
+        let Point { x, y } = rect.origin();
+        let viewport = svg_viewport_affine(svg, rect.width() as f32, rect.height() as f32);
         let transform = self.transform * Affine::translate(Vec2 { x, y }) * viewport;
 
         // An inline `<svg>`'s `transform` attribute is applied inside the tree, so its
         // viewport clip is left to `overflow`.
         if self.node.data.is_element_with_tag_name(&local_name!("svg")) {
-            self.with_replaced_content_clip(
-                scene,
-                container_size,
-                paint_size,
-                x_offset.px(),
-                y_offset.px(),
-                |scene| {
-                    self.draw_svg_image(scene, &svg.tree, transform);
-                },
-            );
+            self.with_replaced_content_clip(scene, rect, |scene| {
+                self.draw_svg_image(scene, &svg.tree, transform);
+            });
             return;
         }
 
         // An SVG image's root viewport clips its content, as does the content box when
         // the object-fit rect overflows it. The viewport is rounded out to whole pixels
         // so its clip doesn't anti-alias the content's own edges a second time.
-        let viewport_rect = Rect::new(
-            x,
-            y,
-            x + paint_size.width as f64,
-            y + paint_size.height as f64,
-        )
-        .expand();
+        let viewport_rect = rect.expand();
         self.context.layer_manager.maybe_with_layer(
             scene,
             true,
             BlendMode::default(),
             1.0,
             self.transform,
-            &viewport_rect.intersect(content_box),
+            &viewport_rect.intersect(self.frame.content_box()),
             None,
             None,
             |scene| {
@@ -1392,19 +1392,17 @@ impl ElementCx<'_, '_> {
     fn with_replaced_content_clip<S: PaintScene>(
         &self,
         scene: &mut S,
-        container_size: taffy::Size<f32>,
-        paint_size: taffy::Size<f32>,
-        x_offset: f32,
-        y_offset: f32,
+        rect: Rect,
         paint: impl FnOnce(&mut S),
     ) {
-        let overflows = x_offset < 0.0
-            || y_offset < 0.0
-            || x_offset + paint_size.width > container_size.width
-            || y_offset + paint_size.height > container_size.height;
+        let content = self.frame.content_box();
+        let overflows = rect.x0 < content.x0
+            || rect.y0 < content.y0
+            || rect.x1 > content.x1
+            || rect.y1 > content.y1;
         self.context.layer_manager.maybe_with_layer(
             scene,
-            overflows,
+            overflows && !self.element.is_html_img(),
             BlendMode::default(),
             1.0,
             self.transform,
@@ -1417,56 +1415,25 @@ impl ElementCx<'_, '_> {
 
     fn draw_image(&self, scene: &mut impl PaintScene) {
         if let Some(image) = self.element.raster_image_data() {
-            let content_box = self.frame.content_box();
-            if content_box.width() <= 0.0 || content_box.height() <= 0.0 {
-                return;
-            }
-            let x = content_box.origin().x;
-            let y = content_box.origin().y;
-
-            let object_fit = self.style.clone_object_fit();
-            let object_position = self.style.get_object_position();
-            let image_rendering = self.style.clone_image_rendering();
-            let quality = to_image_quality(image_rendering);
-
-            // Apply object-fit algorithm
-            let container_size = taffy::Size {
-                width: content_box.width() as f32,
-                height: content_box.height() as f32,
-            };
             let object_size = taffy::Size {
                 width: image.width as f32,
                 height: image.height as f32,
             };
-            let paint_size = compute_object_fit(container_size, Some(object_size), object_fit);
-
-            // Compute object-position
-            let x_offset = object_position.horizontal.resolve(
-                CSSPixelLength::new(container_size.width - paint_size.width) / self.scale as f32,
-            ) * self.scale as f32;
-            let y_offset = object_position.vertical.resolve(
-                CSSPixelLength::new(container_size.height - paint_size.height) / self.scale as f32,
-            ) * self.scale as f32;
-            let x = x + x_offset.px() as f64;
-            let y = y + y_offset.px() as f64;
-
-            let x_scale = paint_size.width as f64 / object_size.width as f64;
-            let y_scale = paint_size.height as f64 / object_size.height as f64;
+            let Some(rect) = self.object_rect(Natural::fixed(object_size)) else {
+                return;
+            };
+            let Point { x, y } = rect.origin();
+            let quality = to_image_quality(self.style.clone_image_rendering());
+            let x_scale = rect.width() / image.width as f64;
+            let y_scale = rect.height() / image.height as f64;
             let transform = self
                 .transform
                 .pre_translate(Vec2 { x, y })
                 .pre_scale_non_uniform(x_scale, y_scale);
 
-            self.with_replaced_content_clip(
-                scene,
-                container_size,
-                paint_size,
-                x_offset.px(),
-                y_offset.px(),
-                |scene| {
-                    scene.draw_image(to_peniko_image(image, quality).as_ref(), transform);
-                },
-            );
+            self.with_replaced_content_clip(scene, rect, |scene| {
+                scene.draw_image(to_peniko_image(image, quality).as_ref(), transform);
+            });
         }
     }
 

@@ -32,7 +32,7 @@ impl Client {
             .tls_config(tls.build())
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
-            .user_agent("ChromiumRust/0.5 (Linux; Blitz)")
+            .user_agent("ChromiumRust/0.6 (Linux; Blitz)")
             .build();
         Self { web: config.into() }
     }

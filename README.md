@@ -1,4 +1,4 @@
-# Chromium Rust 0.5.0
+# Chromium Rust 0.6.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -7,6 +7,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 0.4.0부터 Chromium 156.0.8078.159의 Blink, V8, Skia 원본에서 일부 함수를 Rust로 옮겨 실제 실행 경로에 연결했습니다. [소스 대응표 및 비교 방법](upstream/README.md)에서 이식한 범위와 검증 방법을 확인할 수 있습니다.
 
 0.5.0에서는 Blink의 반응형 이미지 선택과 크기 계산 일부를 옮겼습니다. 창 크기와 페이지 확대율이 바뀌면 `<picture>`의 `<source>`, `srcset`, `sizes`를 다시 평가합니다. `examples/responsive.html`은 네트워크 연결 없이 CSS 너비 600픽셀을 기준으로 서로 다른 SVG를 보여 줍니다.
+
+0.6.0에서는 Blink의 둥근 모서리, 종횡비, 이미지 배치 계산을 그리기 단계에 연결했습니다. PNG와 SVG에 `border-radius`를 적용하고 테두리와 안쪽 여백을 제외한 영역에 이미지를 그립니다. `object-fit`의 다섯 가지 값과 `object-position`을 처리할 때 페이지 배율과 이미지 후보의 픽셀 밀도를 반영합니다.
 
 ## 실행 패키지
 
@@ -60,7 +62,7 @@ Rust 1.101.0에서 확인했습니다. Boa와 Parley가 서로 다른 ICU4X 버�
 ```sh
 ./build.sh
 ./target/release/chromium-rust --file examples/sample.html
-cargo test --locked
+cargo test --workspace --locked
 cargo test --locked --manifest-path script/Cargo.toml
 PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 ```
@@ -71,11 +73,11 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 | --- | --- | --- |
 | 데스크톱 | x11rb, Rust로 작성한 탭과 주소창, 세션 관리 | Linux X11, 입력기와 접근성 지원 제한 |
 | HTML 및 CSS | Blitz, html5ever, Stylo, Taffy | 복잡한 레이아웃과 동적 웹 앱에서 표시 차이 발생 가능 |
-| 글꼴 및 그래픽 | Parley, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
+| 글꼴 및 그래픽 | Parley, 저장소의 Blitz 그리기 모듈과 Blink 계산 코드, Vello CPU | GPU 합성, WebGL, 동영상 재생 미지원 |
 | JavaScript | 별도 Rust 프로세스에서 Boa 실행 | 인라인 및 동일 출처의 일반 스크립트, 제한된 이벤트 지원 |
 | 네트워크 | ureq, rustls, RustCrypto, HTTP(S) 탐색, GET 양식 | 문서 8 MB, 개별 리소스 5 MB 한도, POST 미지원 |
 
-`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 픽셀로 그립니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
+`src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 스크립트에는 최대 2,048개 노드를 검사해 만든 제한된 문서 복사본을 전달합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
 `document.title`, `getElementById`, 단일 태그·클래스·ID의 `querySelector`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 모듈과 다른 출처의 스크립트, 완전한 실시간 DOM, 이벤트 전파, 타이머, Fetch API, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 

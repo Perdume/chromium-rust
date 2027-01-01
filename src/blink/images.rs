@@ -1,8 +1,9 @@
 // HTMLImageElement::FindBestFitImageFromPictureParent and SelectSourceURL.
 // See upstream/NOTICES for copyright and licensing.
-use super::{layout_unit::LayoutUnit, sizes::Media, srcset};
+use super::{sizes::Media, srcset};
 use crate::network::Resources;
 use blitz_dom::{BaseDocument, Node, NodeId, node::ImageData};
+use blitz_paint::blink::LayoutUnit;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use html5ever::{LocalName, QualName, local_name, ns};
 use std::{
@@ -204,6 +205,9 @@ impl Images {
             }),
             receive,
         }
+    }
+    pub fn density(&self, id: NodeId) -> f32 {
+        self.current.get(&id).map_or(1., |image| image.density)
     }
     pub fn pending(&self) -> bool {
         self.provider

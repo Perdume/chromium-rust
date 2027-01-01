@@ -152,3 +152,6 @@ fn disabled_scripts_skip_fetch() {
 
 #[path = "scripts/images.rs"]
 mod images;
+
+#[path = "scripts/paint.rs"]
+mod paint;

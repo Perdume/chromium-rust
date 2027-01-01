@@ -1,6 +1,6 @@
 [package]
 name = "chromium-rust"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Standalone experimental Rust browser for Linux"
 
@@ -12,7 +12,7 @@ anyrender = "0.16"
 anyrender_vello_cpu = "0.20"
 blitz-dom = {version = "=0.3.0-beta.8", default-features = false, features = ["svg", "scrollbars"]}
 blitz-html = "=0.3.0-beta.8"
-blitz-paint = {version = "=0.3.0-beta.8", features = ["scrollbars"]}
+blitz-paint = {path = "paint", features = ["scrollbars"]}
 blitz-traits = {version = "=0.3.0-beta.8", features = ["data-uri"]}
 clap = { version="4", features=["derive"] }
 png = "0.18"
@@ -33,3 +33,9 @@ debug=0
 [profile.release]
 opt-level=1
 codegen-units=16
+
+[workspace]
+members = ["paint"]
+default-members = [".", "paint"]
+exclude = ["script"]
+resolver = "3"

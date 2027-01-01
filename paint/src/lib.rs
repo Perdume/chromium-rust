@@ -4,6 +4,7 @@
 #![allow(clippy::collapsible_if)]
 
 mod blend;
+pub mod blink;
 mod color;
 mod debug_overlay;
 mod filters;
@@ -11,7 +12,6 @@ mod gradient;
 mod kurbo_css;
 mod layers;
 mod render;
-mod sizing;
 mod text;
 mod text_decorations;
 
@@ -51,8 +51,8 @@ pub fn paint_scene(
     visual_zoom: f64,
     width: u32,
     height: u32,
-    x_offset: u32,
-    y_offset: u32,
+    offset: (u32, u32),
+    image_density: &dyn Fn(NodeId) -> f32,
 ) {
     if visual_zoom <= 0.0 || !visual_zoom.is_finite() {
         return;
@@ -67,15 +67,16 @@ pub fn paint_scene(
     #[cfg(feature = "custom-widget")]
     build_custom_widget_scenes(&mut custom_widget_scenes, doc, scene);
 
-    let generator = BlitzDomPainter::new(
+    let mut generator = BlitzDomPainter::new(
         doc,
         visual_zoom,
         width,
         height,
-        x_offset as f64,
-        y_offset as f64,
+        offset.0 as f64,
+        offset.1 as f64,
         &custom_widget_scenes,
     );
+    generator.image_density = image_density;
     generator.paint_scene(scene);
 
     // println!(

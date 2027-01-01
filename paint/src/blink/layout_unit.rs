@@ -1,12 +1,32 @@
 // Conversion and scaling subset of Blink platform/geometry/layout_unit.h.
 // See upstream/NOTICES. Blink's LayoutUnit uses a signed 26.6 fixed point
 // value. Conversion from f32 truncates and saturates before ToInt().
-#[derive(Clone, Copy)]
-pub(super) struct LayoutUnit(i32);
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub struct LayoutUnit(i32);
 
 impl LayoutUnit {
     const DENOMINATOR: i32 = 64;
 
+    pub(super) fn from_raw(value: i32) -> Self {
+        Self(value)
+    }
+    pub(super) fn mul_div(self, multiplier: Self, divisor: Self) -> Self {
+        let result = i64::from(self.0) * i64::from(multiplier.0) / i64::from(divisor.0);
+        Self(result.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+    }
+    pub(crate) fn from_float(value: f32) -> Self {
+        Self((value * Self::DENOMINATOR as f32) as i32)
+    }
+    pub(crate) fn as_float(self) -> f32 {
+        self.0 as f32 / Self::DENOMINATOR as f32
+    }
+    pub(crate) fn snap_size_allowing_zero(self, location: Self) -> i32 {
+        let fraction = Self(location.0 % Self::DENOMINATOR);
+        Self(self.0.saturating_add(fraction.0)).round() - fraction.round()
+    }
+    pub(super) fn from_float_round(value: f32) -> Self {
+        Self((value * Self::DENOMINATOR as f32).round() as i32)
+    }
     pub fn from_float_floor(value: f32) -> Self {
         Self((value * Self::DENOMINATOR as f32).floor() as i32)
     }
@@ -18,8 +38,7 @@ impl LayoutUnit {
         Self(value.min((i32::MAX / Self::DENOMINATOR) as u32) as i32 * Self::DENOMINATOR)
     }
     pub fn scale(self, factor: f32) -> Self {
-        let px = self.0 as f32 / Self::DENOMINATOR as f32;
-        Self((px * factor * Self::DENOMINATOR as f32) as i32)
+        Self::from_float(self.as_float() * factor)
     }
     pub fn to_int(self) -> i32 {
         self.0 / Self::DENOMINATOR

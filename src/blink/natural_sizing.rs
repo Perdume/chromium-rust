@@ -1,7 +1,7 @@
 // NaturalSizingInfo, ConcreteObjectSizeImpl and ImageLoader's SVG defaults.
 // See upstream/NOTICES. Keep the ratio as two floats: Blink multiplies first.
-use super::layout_unit::LayoutUnit;
 use blitz_dom::node::SvgImageData;
+use blitz_paint::blink::LayoutUnit;
 
 fn concrete_size(width: Option<f32>, height: Option<f32>, ratio: Option<(f32, f32)>) -> (f32, f32) {
     let (dw, dh) = (300., 150.);
