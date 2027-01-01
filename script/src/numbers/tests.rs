@@ -14,7 +14,15 @@ fn eval(source: &str) {
     "#,
     ))
     .unwrap();
-    cx.eval(Source::from_bytes(source)).unwrap();
+    if let Err(err) = cx.eval(Source::from_bytes(source)) {
+        let message = err
+            .clone()
+            .into_opaque(&mut cx)
+            .unwrap()
+            .to_string(&mut cx)
+            .unwrap();
+        panic!("{}\n{err}", message.to_std_string_escaped());
+    }
 }
 
 #[test]
@@ -84,7 +92,12 @@ fn javascript_properties_conversion_order_and_sign() {
 
 #[test]
 fn accepts_only_ecmascript_space_and_valid_prefixes() {
-    assert_eq!((0..=u16::MAX).filter(|&c| whitespace(c)).count(), 25);
+    assert_eq!(
+        (0..=u16::MAX)
+            .filter(|&c| chromium_number::whitespace(c))
+            .count(),
+        25
+    );
     for ws in [
         "\u{feff}", "\n\u{a0}", "\u{2028}", "\u{3000}", "\u{2007}", "\u{b}",
     ] {
@@ -201,29 +214,30 @@ fn v8_differential() {
         let int = i32::from_ne_bytes(read(&mut reader));
         assert_eq!(double_to_i32(x), int, "ToInt32 {index} {x}");
         let radix = i32::from_ne_bytes(read(&mut reader));
-        for base in [Some(radix), None] {
+        for mode in ["parseInt", "parseFloat", "Number"] {
             let len = u32::from_ne_bytes(read(&mut reader)) as usize;
             assert!(len <= 1300);
             let mut text = vec![0; len];
             reader.read_exact(&mut text).unwrap();
             let expected = f64::from_ne_bytes(read(&mut reader));
             let units = text.iter().copied().map(u16::from);
-            let actual = match base {
-                Some(r) => parse_int(units, r),
-                None => parse_float(units),
+            let actual = match mode {
+                "parseInt" => parse_int(units, radix),
+                "parseFloat" => parse_float(units),
+                _ => chromium_number::string_to_number(units),
             };
             if !(expected.is_nan() && actual.is_nan()) {
                 assert_eq!(
                     actual.to_bits(),
                     expected.to_bits(),
-                    "{index} base {base:?} {:?} got {actual} expected {expected}",
+                    "{index} {mode} radix {radix} {:?} got {actual} expected {expected}",
                     String::from_utf8_lossy(&text)
                 );
             }
         }
     }
     assert_eq!(reader.read(&mut [0]).unwrap(), 0);
-    println!("V8 matched 100,000 each for DoubleToInt32, parseInt and parseFloat");
+    println!("V8 matched 100,000 each for DoubleToInt32, parseInt, parseFloat and StringToNumber");
 }
 
 #[test]
@@ -240,4 +254,96 @@ fn decimal_roundtrips_all_finite_binary_exponents() {
             );
         }
     }
+}
+
+#[test]
+fn upstream_number_formats() {
+    for source in [
+        include_str!("../../tests/upstream/number-tostring.js"),
+        include_str!("../../tests/upstream/number-tostring-func.js"),
+        include_str!("../../tests/upstream/number-tostring-small.js"),
+        include_str!("../../tests/upstream/number-tostring-big-integer.js"),
+        include_str!("../../tests/upstream/number-tostring-subnormal.js"),
+        include_str!("../../tests/upstream/to-precision.js"),
+    ] {
+        eval(source);
+    }
+}
+
+#[test]
+fn strict_number_coercion_and_utf16() {
+    eval(
+        r#"
+        for (const input of ['', '  ', '\uFEFF\u00a0\u2028']) assertEquals(0, Number(input));
+        for (const input of ['0x', '0b', '0o', '0x+1', '0x 2', '  -0b1', '+0x2',
+            '1 2', '+inf', '-infinity', 'InFinity', '+Infinity!', '0x1.1', '0b2', '0o8',
+            'e4', '1e+', '0x'+'f'.repeat(2000)+'x', '1\ud800', '\u00851', '1\u0000']) {
+            assertTrue(Number.isNaN(Number(input)));
+            assertTrue(Number.isNaN(+input));
+        }
+        assertEquals(Infinity,Number(' +Infinity\u2028'));
+        assertEquals(-Infinity,Number('\u2000-Infinity\t'));
+        assertEquals(-0,Number('-0.000e+5'));
+        assertEquals(0.5,+' +.5e0 ');
+        assertEquals(1,parseFloat('1e+'));
+        assertEquals(255,Number('  0Xff  '));
+        assertEquals(7,Number('0O7'));
+        assertEquals(9,+'0B1001');
+        assertEquals('1000000000000100',(-(-'0x1000000000000081')).toString(16));
+        assertEquals('1000000000000000',Number('0x1000000000000080').toString(16));
+        assertEquals('5e-324',String(+'2.4703282292062328e-324'));
+        assertEquals('1e+21', '' + 1e21);
+    "#,
+    );
+}
+
+#[test]
+fn number_format_receiver_and_argument_order() {
+    eval(
+        r#"
+        function throws(action, type) {
+            try {action();} catch (e) { assertTrue(e instanceof type); return; }
+            throw Error('Expected exception');
+        }
+        for (const name of ['toString','toFixed','toExponential','toPrecision']) {
+            const f = Number.prototype[name];
+            assertEquals(1,f.length);
+            assertEquals(name,f.name);
+            assertEquals(undefined,f.prototype);
+            const d = Object.getOwnPropertyDescriptor(Number.prototype, name);
+            assertTrue(d.writable && d.configurable && !d.enumerable);
+            let log = '';
+            const arg = {valueOf(){log+='a';return 10.9}};
+            throws(()=>f.call({valueOf(){log+='x';return 1}},arg), TypeError);
+            assertEquals('',log);
+            assertEquals(f.call(1.25,10), f.call(new Number(1.25),arg));
+            assertEquals('a',log);
+            throws(()=>f.call(NaN,1n), TypeError);
+            throws(()=>f.call(Infinity,Symbol()), TypeError);
+            throws(()=>f.call(1,Infinity), RangeError);
+            throws(()=>new f(), TypeError);
+        }
+        assertEquals('Infinity', Infinity.toPrecision(-1));
+        assertEquals('NaN', NaN.toExponential(101));
+        throws(()=>NaN.toFixed(101), RangeError);
+        throws(()=>Infinity.toString(37), RangeError);
+        throws(()=>0..toPrecision(null), RangeError);
+        assertEquals('0.00',(-0).toFixed(2));
+        assertEquals('-0.00',(-0.004).toFixed(2));
+        assertEquals('2',2.4.toFixed(-0.9));
+        assertEquals('1.3',1.25.toFixed(1));
+        assertEquals('1.25e+0',1.25.toExponential(undefined));
+        assertEquals('1e+1',9.99.toPrecision(1));
+        assertEquals('0.'+'0'.repeat(100),0..toFixed(100));
+        assertEquals('1.'+'0'.repeat(100)+'e+0',1..toExponential(100));
+        assertEquals('1.'+'0'.repeat(99),1..toPrecision(100));
+    "#,
+    );
+}
+
+#[test]
+fn upstream_unicode_string_to_number() {
+    eval(include_str!(
+        "../../tests/upstream/unicode-string-to-number.js"
+    ));
 }

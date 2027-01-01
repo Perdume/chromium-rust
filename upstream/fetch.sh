@@ -6,6 +6,7 @@ mkdir -p "${1:?provide a reference directory}"
 cd "$1"
 while read -r hash path; do
     case "$path" in
+        third_party/dragonbox/src/*) repo=jk-jeon/dragonbox; rev=beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44; rel=${path#third_party/dragonbox/src/} ;;
         v8/*) repo=v8/v8; rev=4d0da82b9233131707db95a3a965a30e653f2688; rel=${path#v8/} ;;
         third_party/fast_float/src/*) repo=fastfloat/fast_float; rev=b0ab987b3dfdde13fa1915f65ef2a5c068d9208c; rel=${path#third_party/fast_float/src/} ;;
         third_party/skia/*) repo=google/skia; rev=964be38291b5e4b795b8e1f8c6dbefc3b6705117; rel=${path#third_party/skia/} ;;

@@ -1,6 +1,6 @@
 # 원본 추적 및 검증
 
-기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다. V8 수치 비교에서 참조할 [fast_float](https://github.com/fastfloat/fast_float/tree/b0ab987b3dfdde13fa1915f65ef2a5c068d9208c)도 DEPS에 고정된 버전입니다.
+기준은 Linux용 [Chromium 156.0.8078.159](https://github.com/chromium/chromium/tree/cabfd9f86d24cac5d80b14fe5922086df8517f4d)입니다. 이 태그의 DEPS가 지정한 [V8](https://github.com/v8/v8/tree/4d0da82b9233131707db95a3a965a30e653f2688)과 [Skia](https://github.com/google/skia/tree/964be38291b5e4b795b8e1f8c6dbefc3b6705117) 커밋을 사용합니다. V8 수치 비교에서 참조할 [fast_float](https://github.com/fastfloat/fast_float/tree/b0ab987b3dfdde13fa1915f65ef2a5c068d9208c)과 [Dragonbox](https://github.com/jk-jeon/dragonbox/tree/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44)는 DEPS에 고정된 버전입니다.
 
 ## 원본 확보
 
@@ -38,8 +38,11 @@
 | Blink physical_size.cc, layout_unit.h | paint/src/blink/replaced.rs 및 layout_unit.rs | LayoutRatioFromSizeF, FitToAspectRatio, 고정소수점 MulDiv |
 | Blink layout_replaced.cc, layout_image_resource.cc | paint/src/blink/replaced.rs, paint/src/render.rs | ComputeObjectFitAndPositionRect, ApplyClampedZoom과 후보 밀도 보정 일부 |
 | V8 src/strings/uri.cc, src/builtins/builtins-global.cc | script/src/uri.rs | encodeURI, decodeURI, encodeURIComponent, decodeURIComponent, escape, unescape의 UTF-16 입력, 변환과 오류 처리 |
-| V8 src/numbers/conversions.cc, conversions-inl.h, src/runtime/runtime-numbers.cc, src/strings/char-predicates.h 및 .cc, src/init/bootstrapper.cc | script/src/numbers/mod.rs | parseInt의 진법 판별과 정수 누적, DoubleToInt32, 부호와 공백, parseFloat의 유효 접두사와 Infinity, 전역 함수 및 Number 속성 연결 |
-| V8 src/base/numbers/strtod.cc, double.h, diy-fp.h, cached-powers.cc | script/src/numbers/decimal.rs 및 powers.rs | DoubleStrtod, DiyFpStrtod 및 BignumStrtod의 반올림 판정, 캐시된 10의 거듭제곱 87개 |
+| V8 src/numbers/conversions.cc, conversions-inl.h, src/runtime/runtime-numbers.cc, src/strings/char-predicates.h 및 .cc, src/init/bootstrapper.cc | script/number/src/lib.rs, script/src/numbers/mod.rs | parseInt의 진법 판별과 정수 누적, DoubleToInt32, 부호와 공백, parseFloat의 유효 접두사와 Infinity, 전역 함수 및 Number 속성 연결 |
+| V8 src/base/numbers/strtod.cc, double.h, diy-fp.h, cached-powers.cc | script/number/src/decimal.rs 및 powers.rs | DoubleStrtod, DiyFpStrtod 및 BignumStrtod의 반올림 판정, 캐시된 10의 거듭제곱 87개 |
+| V8 src/base/numbers/{dtoa,bignum-dtoa,fixed-dtoa}.cc 및 src/numbers/conversions.cc | script/number/src/dtoa.rs | 이진 가수와 지수 분리, BignumDtoa 경계 계산과 반올림, 고정 소수점 계산, 지수 표기, 2~36진수 변환 |
+| V8 src/builtins/builtins-number.cc, number.tq 및 src/init/bootstrapper.cc | script/src/numbers/dtoa.rs | Number.prototype의 네 메서드, 수신 객체 검사와 인수 변환 순서, 자릿수 제한과 예외 |
+| V8 src/numbers/conversions.cc의 InternalStringToDouble, DoubleToStringView | script/number/src 및 script/boa_string/src/{str,lib}.rs | 문자열 전체를 읽는 숫자 변환, JsString에서 f64로의 변환과 역방향 문자열 생성 |
 | Skia src/core/SkColorPriv.h | src/skia.rs | SkAlpha255To256과 SkPMSrcOver의 8비트 채널 합성 |
 
 Rust 쪽은 객체 수명, 문자열, 벡터와 메모리 할당에 Rust 및 Boa의 자료형을 사용합니다. 이식한 함수와 다른 라이브러리가 담당하는 부분을 구분해야 합니다. 예를 들어 URI 함수는 Rust로 옮겨 JavaScript 전역 함수로 등록했고, JS 파싱과 바이트코드 실행에는 여전히 Boa를 사용합니다. 픽셀 합성은 최종 출력 단계에 적용하며 전체 래스터화는 Vello가 담당합니다.
@@ -50,16 +53,19 @@ Rust 쪽은 객체 수명, 문자열, 벡터와 메모리 할당에 Rust 및 Boa
 
 ```sh
 cargo test --workspace --locked
-cargo test --locked --manifest-path script/Cargo.toml
+cargo test --workspace --locked --manifest-path script/Cargo.toml
 ./upstream/fetch.sh ../reference
 python3 upstream/image-fixtures.py ../reference
 python3 upstream/media-fixtures.py ../reference
 python3 upstream/number-powers.py ../reference
 python3 upstream/timer-fixtures.py ../reference
-git diff --exit-code -- tests/upstream script/tests/upstream script/src/numbers/powers.rs
+git diff --exit-code -- tests/upstream script/tests/upstream script/number/src/powers.rs
 cmp script/tests/upstream/parse-int-float.js ../reference/v8/test/mjsunit/parse-int-float.js
 cmp script/tests/upstream/hex-parsing.js ../reference/v8/test/mjsunit/hex-parsing.js
 cmp script/tests/upstream/uri.js ../reference/v8/test/mjsunit/uri.js
+for file in script/tests/upstream/number-tostring*.js script/tests/upstream/to-precision.js script/tests/upstream/unicode-string-to-number.js; do
+    cmp "$file" "../reference/v8/test/mjsunit/${file##*/}"
+done
 wpt=../reference/third_party/blink/web_tests/external/wpt
 cmp script/tests/upstream/testharness.js "$wpt/resources/testharness.js"
 for file in script/tests/upstream/animation-frames/*.html; do
@@ -73,6 +79,7 @@ done
 ./upstream/compare-skia.sh ../reference
 ./upstream/compare-geometry.sh ../reference
 ./upstream/compare-numbers.sh ../reference
+./upstream/compare-format.sh ../reference
 ```
 
 - 일반 테스트에는 로컬 HTTP 서버, 실제 Rust JS 프로세스, 외부 스크립트의 지연 응답과 순서, MIME 차단, JS 비활성화, 경로가 빈 환경의 실행이 포함됩니다.
@@ -92,7 +99,9 @@ done
 - `compare-media.sh`는 미디어 조건 판정 중 HandleNegativeMediaFeatureValue, CompareValue, CompareDoubleValue와 LayoutUnit의 Epsilon을 추출합니다. 26.6 고정소수점 분모와 연산자 열거형을 제공하고 동일 입력 10만 쌍에 대해 정밀도 보정 전후의 판정 총 20만 건을 비교합니다. 일반 테스트에서 제외되는 compare_media를 이 스크립트가 별도로 실행합니다.
 - 선택적 비교 스크립트 다섯 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
-- `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
+- `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 및 전체 문자열 숫자 변환 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
+- `compare-format.sh`는 원본 V8의 다섯 문자열 출력 함수와 DoubleToAscii, FastDtoa, BignumDtoa, FastFixedDtoa, Dragonbox를 임시 실행 파일로 컴파일합니다. 메모리 복사와 해제, 정수 변환 및 나머지 계산에 표준 함수를 사용하고 비정규수를 유지합니다. 유한한 binary64 값 10만 건에 대해 10진수, 고정 소수점, 유효 자릿수, 자릿수를 지정하거나 생략한 지수 표기, 10진수 이외의 진법 출력을 비교합니다. 총 60만 문자열을 검사하며 일반 테스트에서 제외되는 `v8_format_differential`을 실행합니다.
+- 원본 mjsunit의 number-tostring 계열 스크립트 5개, to-precision.js와 unicode-string-to-number.js를 수정 없이 실행합니다. 별도 검사에서는 잘못된 수신 객체와 인수의 형 변환 순서, 음의 0과 긴 16진수의 반올림을 확인합니다. 실제 페이지의 제목과 본문에 네 메서드와 암시적 숫자 변환의 결과가 반영되는지도 검사합니다.
 - 테스트가 증명하는 범위는 해당 함수와 시나리오에 한정됩니다. Chromium 전체, Web Platform Tests 전체, Test262 전체, 샌드박스 및 사이트 격리의 동등성은 검증되지 않았습니다.
 
 ## 현재 차이
@@ -107,10 +116,10 @@ done
 
 헤드리스에서는 가상 시간에 맞춰 Date와 performance.now를 함께 진행합니다. 문서 로드 중에는 가상 시간을 멈추고, 로딩을 기다린 뒤 타이머나 프레임의 다음 실행 시점으로 이동합니다. 두 시점이 같으면 프레임을 먼저 실행합니다. Chromium의 가상 시간 제어와 네트워크 연동 전체를 재현하지 못합니다. 단일 출력에서 타이머 실행과 프레임 갱신은 합계 4,096회까지 허용하고 문서별 CPU와 메모리 제한도 적용합니다.
 
-자바스크립트 숫자 리터럴 파싱, 일반 Number 생성자와 암시적 형 변환에는 Boa가 관여합니다. V8의 parseFloat는 fast_float를 호출합니다. Rust 실행기는 유효한 접두사를 직접 읽은 뒤 이식한 Strtod를 사용합니다. 큰 수의 정수 연산에는 num-bigint를 사용합니다. QNaN 비트 패턴, JIT 최적화 및 GC 동작은 비교 대상에서 제외했습니다.
+자바스크립트 리터럴 파싱과 객체의 원시값 변환, Number 생성자의 호출 처리는 Boa에 남아 있습니다. boa_string 0.22.0을 저장소에 포함해 JsStr::to_number와 f64의 JsString 변환에 공용 chromium-number 모듈을 연결했습니다. 문자열 입력은 접두사 허용 여부에 따라 구분하고 십진수는 이식한 Strtod로 변환합니다. V8의 fast_float, Grisu와 Dragonbox 최적화는 이식하지 않았습니다. 최단 표기는 BignumDtoa의 경계 판정을 사용하고 자릿수 지정 시 한 번의 정수 나눗셈으로 반올림합니다. 고정 소수점은 20자리까지 u128로 처리합니다. 더 큰 정수 계산에는 num-bigint를 사용합니다. 지역별 숫자 서식과 QNaN 비트 패턴, JIT 최적화, GC 동작과 성능은 비교하지 않았습니다.
 
 HTML 토큰화는 html5ever에 의존합니다. 스트리밍 중 스크립트가 파서를 멈추는 동작은 아직 없으며, 이미 만들어진 문서에서 실행 순서를 관리합니다. 문자 인코딩을 지정하지 않으면 유효한 UTF-8을 우선하고 나머지는 Windows-1252로 처리합니다. 언어와 지역에 따른 자동 감지는 지원하지 않습니다. 창의 load 이벤트는 스크립트 큐와 선택한 이미지의 응답, 렌더러가 추적하는 주요 리소스를 기다립니다. CSS와 동적으로 추가되는 리소스의 완료 순서는 Chromium과 다를 수 있습니다. DOM은 제한된 복사본이며 전체 이벤트 전파나 동적 DOM 트리는 구현되지 않았습니다.
 
 반응형 이미지는 화면 너비와 높이, 방향, 해상도 및 일부 미디어 조건만 지원합니다. `sizes="auto"`는 지연 로드 표시가 있는 이미지의 명시된 너비 또는 300픽셀을 사용합니다. 실제 지연 로딩과 CSS 레이아웃 결과를 이용한 자동 너비 계산은 남아 있습니다. 고밀도 후보 재사용은 현재 문서에서 응답을 받은 이미지와 data URL에 한정합니다. Content-DPR 응답 헤더와 이미지 형식별 지원 범위, SVG 배율의 레이아웃 반영에는 차이가 있습니다. 0.5.0에서 예제의 SVG 모서리가 사각형으로 그려지던 문제는 0.6.0에서 수정했습니다. 현재 그리기는 타원형 모서리를 지원합니다. 비정형 corner-shape, 소수점 위치에서의 픽셀 정렬, 과도한 안쪽 반경의 처리, SVG 자동 레이아웃과 안티앨리어싱은 Blink와 다를 수 있습니다.
 
-각 소스의 저작권 표시와 라이선스는 NOTICES, CHROMIUM-LICENSE, V8-LICENSE, SKIA-LICENSE, LGPL-2.1에 있습니다. 포함된 Blitz 그리기 모듈의 원본 라이선스는 paint/LICENSE-MIT에 있습니다.
+각 소스의 저작권 표시와 라이선스는 NOTICES, CHROMIUM-LICENSE, V8-LICENSE, SKIA-LICENSE, BOA-STRING-LICENSE, LGPL-2.1에 있습니다. 포함된 Blitz 그리기 모듈의 원본 라이선스는 paint/LICENSE-MIT에 있습니다.

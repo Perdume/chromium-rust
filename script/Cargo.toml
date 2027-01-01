@@ -1,6 +1,6 @@
 [package]
 name="chromium-rust-js"
-version = "0.10.0"
+version = "0.11.0"
 edition="2024"
 
 [dependencies]
@@ -9,7 +9,7 @@ boa_gc = "0.22"
 boa_engine = { version = "0.22", default-features = false }
 serde_json="1"
 getrandom="0.4"
-num-bigint="0.5"
+chromium-number = { path = "number" }
 rustix={version="1",features=["process"]}
 
 [profile.dev]
@@ -17,3 +17,10 @@ debug=0
 
 [profile.release]
 opt-level=1
+
+[patch.crates-io]
+boa_string = { path = "boa_string" }
+
+[workspace]
+members = ["number", "boa_string"]
+resolver = "3"

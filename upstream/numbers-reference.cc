@@ -39,6 +39,7 @@ int main() {
   const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyz";
   const char* prefixes[] = {"", " ", "\t-", "+", "  +", "-", "-000", "0"};
   const char* suffixes[] = {"", ".e3", "_0", "x", "junk", "e", "e+", "e-"};
+  std::mt19937_64 strict_rng(0x36aed560ULL);
   for (int i = 0; i < 100000; ++i) {
     const double x = std::bit_cast<double>(rng());
     write_word(x);
@@ -97,5 +98,29 @@ int main() {
     write_word(uint32_t(decimal.size()));
     std::fwrite(decimal.data(), 1, decimal.size(), stdout);
     write_word(d);
+
+    std::string strict;
+    if (i % 2 == 0) {
+      strict = decimal;
+      if (i % 4 == 0) strict = std::to_string(x);
+    } else {
+      constexpr int bases[] = {2, 8, 16};
+      int index = strict_rng() % 3;
+      int base = bases[index];
+      strict = strict_rng()%7 == 0 ? "-0" : " 0";
+      strict += "bBoOxX"[index*2 + strict_rng()%2];
+      int count = strict_rng() % (i%11 == 1 ? 1100 : 80);
+      for (int j = 0; j < count; ++j) strict += alphabet[strict_rng()%base];
+      strict += strict_rng()%5 ? " " : "!";
+    }
+    auto first = reinterpret_cast<const uint8_t*>(strict.data());
+    std::vector<uint16_t> data(strict.begin(), strict.end());
+    data.push_back(0);
+    double converted = (i & 2)
+        ? InternalStringToDouble(first,first+strict.size(),ALLOW_NON_DECIMAL_PREFIX,0)
+        : InternalStringToDouble(data.data(),data.data()+strict.size(),ALLOW_NON_DECIMAL_PREFIX,0);
+    write_word(uint32_t(strict.size()));
+    std::fwrite(strict.data(), 1, strict.size(), stdout);
+    write_word(converted);
   }
 }

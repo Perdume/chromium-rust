@@ -1,4 +1,4 @@
-# Chromium Rust 0.10.0
+# Chromium Rust 0.11.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -18,6 +18,8 @@ Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, Web
 
 0.10.0에서는 Blink의 미디어 쿼리 판정과 변경 알림을 이식했습니다. `matchMedia`와 반응형 이미지의 조건을 공용 Rust 모듈에서 계산합니다. `examples/responsive.html`에서 창 너비를 바꾸면 CSS가 배경색을 바꾸고, `<picture>`가 풍경을 고르고, JavaScript가 풍경 이름과 화면 정보를 갱신합니다.
 
+0.11.0에서는 V8의 숫자 출력과 문자열 입력 처리를 Rust로 옮겼습니다. `Number.prototype`의 `toString`, `toFixed`, `toExponential`, `toPrecision`을 지원합니다. `Number("0x1000000000000081")` 같은 긴 16진수 입력의 반올림도 수정했습니다. `examples/format.html`에서 같은 숫자를 네 가지 방법으로 볼 수 있습니다.
+
 ## 실행 패키지
 
 Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽니다. 압축을 풀고 다음 명령을 실행하세요. 두 실행 파일은 같은 디렉터리에 두세요.
@@ -32,6 +34,7 @@ Linux x86-64와 glibc가 필요합니다. 창은 X11 또는 XWayland에서 엽�
 ./chromium-rust
 ./chromium-rust --temporary
 ./chromium-rust --file examples/numbers.html
+./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/timers.html --screenshot timers.png --virtual-time-budget=1000
 ./chromium-rust --file examples/frames.html
 ./chromium-rust --file examples/frames.html --screenshot frames.png --virtual-time-budget=1000 --width=840 --height=590
@@ -76,7 +79,7 @@ Rust 1.101.0에서 확인했습니다. Boa와 Parley가 서로 다른 ICU4X 버�
 ./build.sh
 ./target/release/chromium-rust --file examples/sample.html
 cargo test --workspace --locked
-cargo test --locked --manifest-path script/Cargo.toml
+cargo test --workspace --locked --manifest-path script/Cargo.toml
 PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 ```
 

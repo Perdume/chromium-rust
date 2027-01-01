@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>숫자 표기 비교</title>
+<style>
+body{margin:0;padding:5vw;background:#f6f7f2;color:#192c37;font:16px sans-serif}
+main{max-width:756px;margin:auto}
+small{font:14px monospace;letter-spacing:2px;color:#00675e}
+h1{font-size:32px;letter-spacing:-1px;margin:10px 0 14px}
+p{font:16px monospace;color:#475c68;margin:0 0 24px}
+section{border-top:1px solid #cad4d0;display:flex;justify-content:space-between;align-items:center;padding:18px 0;flex-wrap:wrap;gap:6px}
+code{font:16px monospace;color:#435262}
+strong{font:bold 22px monospace;color:#00675e;overflow-wrap:anywhere}
+button{color:white;background:#164c46;border:0;font:16px sans-serif;border-radius:8px;padding:12px 20px;margin-top:16px}
+</style>
+<main>
+<small>CHROMIUM RUST / NUMBER</small>
+<h1>같은 숫자, 네 가지 표기</h1>
+<p id="input"></p>
+<section><code>x.toFixed(1)</code><strong id="fixed"></strong></section>
+<section><code>x.toPrecision(4)</code><strong id="precision"></strong></section>
+<section><code>x.toExponential()</code><strong id="exponent"></strong></section>
+<section><code>x.toString(16)</code><strong id="hex"></strong></section>
+<button id="next">다음 숫자</button>
+</main>
+<script>
+const inputs = ["1.25", "0x1000000000000081", "-0.004", "1e21", "2.55"];
+let i = 0;
+function set(id, text) { document.getElementById(id).textContent = text; }
+function show() {
+    const x = Number(inputs[i]);
+    set("input", 'const x = Number("' + inputs[i] + '")');
+    set("fixed", x.toFixed(1));
+    set("precision", x.toPrecision(4));
+    set("exponent", x.toExponential());
+    set("hex", x.toString(16));
+}
+document.getElementById("next").addEventListener("click", () => {
+    i = (i + 1) % inputs.length;
+    show();
+});
+show();
+</script>
+</html>

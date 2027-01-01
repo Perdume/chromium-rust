@@ -257,3 +257,37 @@ fn virtual_timer_budget_applies_to_the_actual_frame() {
     fs::remove_file(path).unwrap();
     fs::remove_file(image).unwrap();
 }
+
+#[test]
+fn page_formats_numbers_after_implicit_conversion() {
+    let path =
+        std::env::temp_dir().join(format!("chromium-rust-format-{}.html", std::process::id()));
+    std::fs::write(
+        &path,
+        r#"<!doctype html><p id="result">pending</p><script>
+        const x = +'0x1000000000000081';
+        document.title = [x.toString(16), (1.25).toFixed(1),(-0.004).toFixed(2)].join(' ');
+        window.onload = () => {
+            document.getElementById('result').textContent =
+                [Number.MIN_VALUE.toExponential(), (9.99).toPrecision(1),
+                 (1e21).toFixed(2), (1e-6).toPrecision(), 1 / Number('-0')].join(' ');
+        };
+        </script>"#,
+    )
+    .unwrap();
+    let out = Command::new(binary())
+        .args(["--headless", "--file"])
+        .arg(&path)
+        .env("PATH", "")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "1000000000000100 1.3 -0.00\n5e-324 1e+1 1e+21 0.000001 -Infinity",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
