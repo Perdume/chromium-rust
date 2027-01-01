@@ -935,3 +935,130 @@ fn parser_image_is_ready_for_canvas() {
     let text = super::parser::run("parser-picture", &page);
     assert!(text.contains("true-8-16-16-255"), "{text}");
 }
+
+#[test]
+fn gradient_element() {
+    generated("fill-and-stroke-styles", "2d.gradient.", 53);
+}
+#[test]
+fn gradient_offscreen() {
+    group(
+        "/html/canvas/offscreen/fill-and-stroke-styles",
+        "2d.gradient.",
+        51,
+    );
+}
+
+#[test]
+fn gradient_state_and_geometry() {
+    let results = run(vec![
+        r##"
+    const surface=()=>new OffscreenCanvas(8,4).getContext("2d");
+    const pixel=(ctx,x,y)=>ctx.getImageData(x,y,1,1).data;
+    const red=[255,0,0,255],blue=[0,0,255,255],empty=[0,0,0,0];
+    test(()=>{
+        const c=surface(),g=c.createLinearGradient(.5,0,6.5,0);
+        assert_equals(g.addColorStop.length,2);
+        assert_throws_js(TypeError,()=>new CanvasGradient());
+        assert_throws_js(TypeError,()=>CanvasGradient.prototype.addColorStop.call(c,0,'red'));
+        assert_throws_dom("DataCloneError",()=>structuredClone(g));
+        const calls=[];
+        assert_throws_dom("IndexSizeError",()=>g.addColorStop(
+            {valueOf(){calls.push('offset');return -1;}},
+            {toString(){calls.push('color');return 'invalid';}}));
+        assert_throws_js(TypeError,()=>g.addColorStop(NaN,{toString(){calls.push('extra');}}));
+        assert_array_equals(calls,["offset","color"]);
+        assert_throws_dom("IndexSizeError",()=>c.createRadialGradient(0,0,-1e-80,0,0,1));
+        assert_throws_js(TypeError,()=>c.createRadialGradient(0,0,-1,0,0,Infinity));
+        assert_throws_js(TypeError,()=>c.createLinearGradient(0,0,1));
+        g.addColorStop(1,{toString(){g.addColorStop(0,"red");return "blue";}});
+        c.fillStyle=g;c.strokeStyle=g;
+        c.fillRect(0,0,8,1);c.save();
+        c.fillStyle="black";c.strokeStyle="white";
+        g.addColorStop(.5,"red");g.addColorStop(.5,"blue");
+        c.restore();
+        assert_equals(c.fillStyle,g);assert_equals(c.strokeStyle,g);
+        c.fillRect(0,1,8,1);
+        assert_approx_equals(pixel(c,3,0)[2],128,1);
+        assert_array_equals(pixel(c,2,1),red);
+        assert_array_equals(pixel(c,3,1),blue);
+        c.lineWidth=2;c.strokeRect(1,3,6,2);
+        assert_array_equals(pixel(c,1,2),red);
+        assert_array_equals(pixel(c,6,2),blue);
+        c.canvas.width=8;
+        assert_equals(c.fillStyle,"#000000");
+        assert_equals(c.strokeStyle,"#000000");
+    },"Conversions, live stops, saved references, stroke and reset");
+    test(()=>{
+        const c=surface(),g=c.createLinearGradient(.5,0,2.5,0);
+        g.addColorStop(0,"red");g.addColorStop(1,"blue");
+        c.beginPath();c.rect(1,0,5,3);c.translate(2,0);c.fillStyle=g;c.fill();
+        assert_array_equals(pixel(c,0,1),empty);
+        assert_array_equals(pixel(c,2,1),red);assert_array_equals(pixel(c,4,1),blue);
+        assert_array_equals(pixel(c,6,1),empty);
+        c.globalCompositeOperation="copy";c.fillStyle=c.createLinearGradient(0,0,0,0);
+        c.fillRect(0,0,1,1);
+        assert_array_equals(pixel(c,2,1),empty);
+    },"Sample paths in fill-time user space and composite transparent gradients");
+    test(()=>{
+        const c=surface(),g=c.createRadialGradient(1.5,1.5,1,5.5,1.5,1);
+        g.addColorStop(0,"black");g.addColorStop(1,"white");
+        c.fillStyle=g;c.fillRect(0,0,8,4);
+        assert_equals(pixel(c,1,1)[0],64);
+        assert_equals(pixel(c,3,1)[0],191);
+        assert_array_equals(pixel(c,2,3),empty);
+        const cone=c.createRadialGradient(.5,.5,0,4.5,.5,2);
+        cone.addColorStop(0,"black");cone.addColorStop(1,"white");
+        c.fillStyle=cone;c.fillRect(0,0,8,4);
+        assert_approx_equals(pixel(c,1,0)[0],128,1);
+        assert_equals(pixel(c,4,0)[0],255);
+        assert_array_equals(pixel(c,1,3),empty);
+    },"Choose the later positive-radius circle and exclude uncovered points");
+    test(()=>{
+        const c=surface();
+        for(const [turn,x,y] of [[0,3,2],[1,2,3],[2,1,2],[3,2,1],[-1,2,1],[4,3,2]]){
+            const g=c.createConicGradient(turn*Math.PI/2,2.5,2.5);
+            g.addColorStop(0,"red");g.addColorStop(1,"blue");
+            c.fillStyle=g;c.fillRect(0,0,8,4);
+            assert_array_equals(pixel(c,x,y),red);
+            assert_array_equals(pixel(c,2,2),red);
+        }
+    },"Conic seam and center select the first stop at exact quarter turns");
+    test(()=>{
+        const c=surface(),g=c.createLinearGradient(0,0,1,0);
+        g.addColorStop(0,"rgba(255,0,0,0)");g.addColorStop(1,"blue");
+        c.fillStyle=g;c.globalAlpha=.5;c.fillRect(0,0,1,1);
+        const p=pixel(c,0,0);assert_approx_equals(p[0],128,1);assert_approx_equals(p[2],128,1);
+        assert_equals(p[3],64);
+        c.fillStyle="color-mix(in srgb, red 25%, blue 75%)";
+        assert_equals(c.fillStyle,"#4000bf");
+        c.fillStyle="rgb(from blue b r g)";
+        assert_equals(c.fillStyle,"#ff0000");
+        c.fillStyle="color-mix(in srgb, red 0%, blue 0%)";
+        assert_equals(c.fillStyle,"#ff0000");
+    },"Interpolate unpremultiplied stops before global alpha and preserve invalid assignments");
+    "##
+        .into(),
+    ]);
+    assert_eq!(results, json!({"status":0,"count":5,"failures":[]}));
+}
+
+#[test]
+fn orbit_palette() {
+    let html = include_str!("../../examples/orbit.html").replace(
+        "</html>",
+        r#"<script>
+    const sample=()=>view.getImageData(373,170,1,1).data.join(",");
+    const amber=sample();
+    el("jade").click();
+    const jade=sample();
+    el("amber").click();
+    if(amber!==jade && amber===sample())document.title="orbit-cache-ok";
+    </script></html>"#,
+    );
+    let text = super::parser::run("orbit", &html);
+    assert!(
+        text.contains("orbit-cache-ok") && text.contains("호박색 고리"),
+        "{text}"
+    );
+}

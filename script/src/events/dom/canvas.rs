@@ -4,6 +4,7 @@ mod renderer;
 use renderer::Renderer;
 mod draw;
 pub(super) mod encode;
+mod gradient;
 pub(in crate::events) mod offscreen;
 mod paint;
 mod path;
@@ -20,9 +21,7 @@ struct Context2D {
     canvas: JsObject,
     #[unsafe_ignore_trace]
     pixels: Option<RgbaImage>,
-    #[unsafe_ignore_trace]
     paint: paint::Paint,
-    #[unsafe_ignore_trace]
     saved: Vec<paint::Paint>,
     #[unsafe_ignore_trace]
     path: path::Path,
@@ -66,10 +65,7 @@ pub(super) fn reset(o: &JsObject) {
             return;
         };
         state.pixels = None;
-        state.paint = paint::Paint {
-            opaque: state.paint.opaque,
-            ..Default::default()
-        };
+        state.paint = paint::Paint::new(state.paint.opaque);
         state.saved.clear();
         state.path = path::Path::default();
         state.dirty = true;
@@ -132,10 +128,7 @@ fn make_context(o: &JsObject, alpha: bool, cx: &mut Context) -> JsResult<JsObjec
         Context2D {
             canvas: o.clone(),
             pixels: None,
-            paint: paint::Paint {
-                opaque: !alpha,
-                ..Default::default()
-            },
+            paint: paint::Paint::new(!alpha),
             saved: Vec::new(),
             path: path::Path::default(),
             dirty: !alpha,
@@ -228,22 +221,15 @@ fn get_style(key: &str, this: &JsValue) -> JsResult<JsValue> {
         .unwrap()
         .paint
         .clone();
-    let [r, g, b, a] = match key {
-        "fillStyle" => p.fill,
-        "strokeStyle" => p.stroke,
-        "globalAlpha" => return Ok(p.alpha.into()),
-        "globalCompositeOperation" => return Ok(JsString::from(p.mode).into()),
-        "imageSmoothingEnabled" => return Ok(p.smooth.into()),
-        "lineWidth" => return Ok(p.line_width.into()),
+    Ok(match key {
+        "fillStyle" => p.fill.value(),
+        "strokeStyle" => p.stroke.value(),
+        "globalAlpha" => p.alpha.into(),
+        "globalCompositeOperation" => JsString::from(p.mode).into(),
+        "imageSmoothingEnabled" => p.smooth.into(),
+        "lineWidth" => p.line_width.into(),
         _ => unreachable!(),
-    };
-    let css = if a == 255 {
-        format!("#{r:02x}{g:02x}{b:02x}")
-    } else {
-        let alpha = (f64::from(a) * 1000. / 255.).round() / 1000.;
-        format!("rgba({r}, {g}, {b}, {alpha})")
-    };
-    Ok(JsString::from(css).into())
+    })
 }
 fn set_style(key: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
@@ -271,15 +257,12 @@ fn set_style(key: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> J
             }
         }
         "fillStyle" | "strokeStyle" => {
-            let css = v.to_string(cx)?.to_std_string_lossy();
-            if let Ok(color) = color::parse_color(css.trim()) {
-                let color = color.to_alpha_color::<color::Srgb>().to_rgba8();
-                let rgba = [color.r, color.g, color.b, color.a];
+            if let Some(style) = gradient::Style::from_value(v, cx)? {
                 let mut state = obj.downcast_mut::<Context2D>().unwrap();
                 if key == "fillStyle" {
-                    state.paint.fill = rgba;
+                    state.paint.fill = style;
                 } else {
-                    state.paint.stroke = rgba;
+                    state.paint.stroke = style;
                 }
             }
         }
@@ -401,6 +384,9 @@ fn rect(args: &[JsValue], cx: &mut Context) -> JsResult<Rect> {
 fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
     match name {
+        "createLinearGradient" | "createRadialGradient" | "createConicGradient" => {
+            return gradient::create(name, args, cx);
+        }
         "beginPath" | "moveTo" | "lineTo" | "closePath" | "rect" | "fill" | "clip" => {
             return path::invoke(name, &obj, args, cx);
         }
@@ -575,6 +561,9 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
         class.accessor(JsString::from(key), Some(get), Some(set), ACCESS);
     }
     for (key, len) in [
+        ("createLinearGradient", 4),
+        ("createRadialGradient", 6),
+        ("createConicGradient", 3),
         ("beginPath", 0),
         ("closePath", 0),
         ("moveTo", 2),
@@ -621,6 +610,7 @@ fn bind_context(class: &mut ClassBuilder<'_>, name: &'static str) -> JsResult<()
     Ok(())
 }
 pub(super) fn install(host: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    cx.register_global_class::<gradient::Gradient>()?;
     cx.register_global_class::<Renderer>()?;
     cx.register_global_class::<Context2D>()?;
     cx.register_global_class::<OffscreenContext>()?;

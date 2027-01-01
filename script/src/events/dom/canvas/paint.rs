@@ -1,15 +1,19 @@
 // Canvas2DRecorderContext state and Porter-Duff operators. See upstream/NOTICES.
 use image::{Rgba, RgbaImage};
 
-#[derive(Clone)]
+use super::gradient::Style;
+use boa_gc::{Finalize, Trace};
+#[derive(Clone, Trace, Finalize)]
 pub(super) struct Paint {
     pub opaque: bool,
+    #[unsafe_ignore_trace]
     pub clip: Option<std::rc::Rc<[u8]>>,
-    pub fill: [u8; 4],
-    pub stroke: [u8; 4],
+    pub fill: Style,
+    pub stroke: Style,
     pub line_width: f64,
     pub alpha: f64,
     pub smooth: bool,
+    #[unsafe_ignore_trace]
     pub mode: &'static str,
     pub transform: [f64; 6],
 }
@@ -29,13 +33,13 @@ pub(super) const MODES: [&str; 12] = [
     "xor",
     "lighter",
 ];
-impl Default for Paint {
-    fn default() -> Self {
+impl Paint {
+    pub fn new(opaque: bool) -> Self {
         Self {
-            opaque: false,
+            opaque,
             clip: None,
-            fill: [0, 0, 0, 255],
-            stroke: [0, 0, 0, 255],
+            fill: Style::Solid([0, 0, 0, 255]),
+            stroke: Style::Solid([0, 0, 0, 255]),
             line_width: 1.,
             alpha: 1.,
             smooth: true,
@@ -190,14 +194,16 @@ impl Paint {
         if name == "strokeRect" {
             let radius = self.line_width / 2.;
             let inside = area.expand(-radius);
+            let brush = self.stroke.prepare();
             self.render(dest, area.expand(radius), |x, y| {
-                (!inside.contains(x, y)).then_some(Rgba(self.stroke))
+                (!inside.contains(x, y)).then(|| brush.sample(x, y))
             });
+        } else if name == "clearRect" {
+            self.mode = "clear";
+            self.render(dest, area, |_, _| Some(Rgba([0; 4])));
         } else {
-            if name == "clearRect" {
-                self.mode = "clear";
-            }
-            self.render(dest, area, |_, _| Some(Rgba(self.fill)));
+            let brush = self.fill.prepare();
+            self.render(dest, area, |x, y| Some(brush.sample(x, y)));
         }
     }
 }

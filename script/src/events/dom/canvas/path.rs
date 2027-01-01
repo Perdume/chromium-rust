@@ -1,7 +1,7 @@
 // CanvasPath stores vertices in canvas coordinates when commands are issued.
 // The current path is independent of the saved drawing state.
 use super::*;
-use image::Rgba;
+
 type Point = [f64; 2];
 #[derive(Default)]
 pub(super) struct Path {
@@ -161,6 +161,14 @@ pub(super) fn invoke(
         state.paint.clip = Some(mask.into());
     } else {
         let mut style = state.paint.clone();
+        // The mask is in device coordinates. A gradient uses the
+        // current user space, even for a path built before a transform.
+        let [a, b, c, d, e, f] = style.transform;
+        let det = a * d - b * c;
+        if det == 0. || !det.is_finite() {
+            return Ok(JsValue::undefined());
+        }
+        let brush = style.fill.prepare();
         style.transform = paint::IDENTITY;
         let dest = state.pixels.get_or_insert_with(|| style.blank(w, h));
         let [left, top, width, height] = bounds;
@@ -168,8 +176,10 @@ pub(super) fn invoke(
             dest,
             paint::Area::new(left as f64, top as f64, width as f64, height as f64),
             |x, y| {
-                (mask[(y as usize - top) * width + x as usize - left] != 0)
-                    .then_some(Rgba(style.fill))
+                (mask[(y as usize - top) * width + x as usize - left] != 0).then(|| {
+                    let (u, v) = (x - e, y - f);
+                    brush.sample((d * u - c * v) / det, (a * v - b * u) / det)
+                })
             },
         );
         state.dirty = true;

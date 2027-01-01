@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,802개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 1,927개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -88,6 +88,8 @@
 | Blink OffscreenCanvas, OffscreenCanvasModule, HTMLCanvasElementModule, OffscreenCanvasRenderingContext2D, V8ScriptValueSerializer | script/src/events/dom/canvas/{offscreen,paint}.rs, script/src/events/dom/canvas.rs, script/src/events/messaging/clone.rs | 2D 컨텍스트, 불투명 버퍼, 크기 변경, 비트맵 소유권 이전, 원래 요소에 표시, 전송 목록 검사와 분리 |
 | Blink WindowProperties::AnonymousNamedGetter, WindowNameCollection::ElementMatches | script/src/events/dom/{lists,bridge}.rs | 현재 문서의 id 및 form, img, embed, object의 name으로 창에서 요소를 조회하고 여러 요소가 일치할 때 실시간 HTMLCollection 반환 |
 | Blink Canvas2DRecorderContext::drawImage, CanvasRenderingContext::AdjustRectForCanvas, ClipRectsToImageRect, gfx::RectF | script/src/events/dom/canvas/draw.rs | 인자 변환 후 원본 복사, 음수 크기 정규화, 원본과 출력 사각형의 비례 자르기, 픽셀 샘플링 |
+| Blink CanvasGradient, CanvasStyle, Gradient::SortStopsIfNecessary, Color::GetColorInterpolationSpace | script/src/events/dom/canvas/gradient/{mod,colors}.rs, canvas/paint.rs | 색상 위치 검증, 안정 정렬, 양 끝 색 연장, 알파를 곱하기 전 보간, 변경된 그라디언트 재사용 |
+| Blink Canvas2DRecorderContext::createLinearGradient, createRadialGradient, createConicGradient, Skia SkRasterPipeline_opts.h와 SkConicalGradient | script/src/events/dom/canvas/gradient/geometry.rs, canvas/path.rs | 그릴 때의 좌표 변환, 선형 투영, 원 두 개로 정한 방사형 영역, 회전각과 원뿔형 각도 계산 |
 | Blink CanvasRenderingContext2DState, CanvasPath, AffineTransform, blend_mode.cc | script/src/events/dom/canvas.rs, canvas/{paint,path}.rs | 행렬과 그리기 상태, 전역 투명도, 합성 연산, 직선 경로의 nonzero·evenodd 채우기와 클리핑 |
 | Blink ImageData::ValidateAndCreate, HTMLCanvasElement, BaseRenderingContext2D | script/src/events/bitmap/data.rs, script/src/events/dom/{canvas,bridge,mod}.rs, src/script/tree.rs | RGBA 배열의 종류·크기 검증, 캔버스 크기 초기화, 읽기와 쓰기, 변경한 픽셀을 렌더러로 전달 |
 | Blink UniversalGlobalScope::atob 및 btoa, platform/wtf/text/base64.cc | script/src/events/binary_strings.rs | Latin-1 변환, ASCII 공백과 패딩 처리, 유효하지 않은 입력에 InvalidCharacterError 발생 |
@@ -192,6 +194,7 @@ done
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
+./upstream/compare-gradient.sh ../reference
 ./upstream/compare-mutations.sh ../reference
 ./upstream/compare-module-credentials.sh ../reference
 ./upstream/compare-modules.sh ../reference
@@ -287,6 +290,9 @@ done
 - `tests/scripts/bitmap.rs`에서 Window용 Base64 WPT 380개, ImageData 생성과 배열 동작 27개, MIME이 잘못 지정된 Blob과 큰 좌표의 ImageBitmap 검사 8개를 실행합니다. Base64는 원본 JSON을 HTTP로 가져오며 캔버스 검사는 원본 HTML과 공용 JS 및 CSS를 사용합니다. 자체 검사는 배열의 오프셋, 분리된 버퍼, 전송 도중의 재진입, 늦게 도착한 결과의 폐기와 최종 PNG의 픽셀을 확인합니다.
 - `compare-bitmap.sh`가 고정 버전의 NormalizedCropRect와 ParseDstSize를 추출합니다. 폭과 높이의 부호 및 지정 여부를 바꾼 100,000건에서 정규화된 좌표와 크기를 비교합니다. C++ 참조 프로그램은 이 검사를 할 때만 빌드합니다. 디코딩, 보간 및 픽셀 합성 전체에 대한 일치 검사는 남아 있습니다.
 - ImageData는 Uint8ClampedArray, Float16Array, Float32Array를 유지합니다. 그리기와 비트맵 변환에는 8비트 RGBA를 사용하므로 원본의 부동소수점 정밀도나 광색역을 유지하지 않습니다. colorSpaceConversion은 입력값만 검증합니다. `image` 크레이트의 보간 방식은 Skia와 다르며 사각형과 경로는 픽셀 중심의 포함 여부로 그립니다.
+- `compare-gradient.sh`는 Blink의 색상 위치 추가·정렬 함수와 Skia의 단위 각도, 반지름, 같은 반지름을 갖는 두 원의 위치 계산 및 색상 구간 선택 코드를 추출합니다. 스칼라 연산으로 10만 건을 생성해 Rust와 대조합니다. 색상 구간 검사는 같은 위치를 반복해 넣고 해당 위치의 색상 인덱스를 대조합니다. 서로 다른 반지름의 비동심원은 Rust에서 이차방정식을 풀어 반지름이 양수인 마지막 원을 선택하며, 이 경우는 WPT와 별도 픽셀 검사로 확인합니다.
+- `tests/scripts/bitmap.rs`에서 Canvas 그라디언트 WPT 104개 문서를 변경 없이 실행합니다. HTML Canvas 53개와 Window의 OffscreenCanvas 51개입니다. 그라디언트 수정 후 상태 복원, 색상 변환 중 재진입, 경로를 만든 뒤 좌표계 변경, 90도 단위 회전과 예제의 색상 전환도 검사합니다. 일반 경로의 stroke, 글자, 보간 방식 선택 속성 및 Worker 검사는 포함하지 않았습니다.
+- 그라디언트의 기존 CSS 색은 sRGB에서, 지원하는 새 색 구문이 포함된 경우에는 Oklab에서 보간합니다. `color-mix`의 중첩 표현식, 상대 색상의 산술식과 광색역 출력은 지원하지 않습니다. 정밀도가 낮은 경계 사례와 디더링, Skia의 모든 렌더링 경로에 대한 픽셀 일치는 검증하지 않았습니다.
 - `compare-encode.sh`는 고정한 Blink의 MIMETypeRegistry, ImageEncoderUtils 및 ComputeJpegQuality를 작은 문자열 어댑터와 함께 빌드합니다. MIME 대소문자와 지원하지 않는 형식, 품질 경계 및 임의의 64비트 부동소수점 입력을 섞은 100,000건에서 MIME과 JPEG 품질 선택을 대조합니다. JPEG의 픽셀과 인코딩 바이트 전체를 대조하는 검사는 아닙니다.
 - `tests/scripts/bitmap.rs`로 실행한 추가 Window용 WPT는 원본 HTML 203개 문서의 검사 216개입니다. 내보내기 24개, OffscreenCanvas 생성 및 제어권 이전 6개, 크기와 초기화 32개, 픽셀 17개, 상태 16개, 변환 22개, 이미지 그리기 25개, 합성 74개입니다. 자체 검사에서는 Blob을 다시 디코딩해 픽셀을 읽고, MessagePort와 구조화 복제에서 전송 후 상태 및 인자 변환 중 재진입을 확인합니다.
 - `imageBitmapRendering-transferFromImageBitmap`과 `-flipped`는 원본 테스트 문서 및 기대 결과 문서 네 개를 640 × 500으로 렌더링합니다. 기준 그림에 빨강, 초록, 파랑 영역이 있는지 확인하고 각 쌍의 RGBA 전체를 대조합니다. 별도의 `createImageBitmap-drawImage-closed.html`에서는 같은 출처의 PNG를 읽고 닫힌 비트맵의 그리기 오류를 확인합니다. 누락된 상대 경로 `/html/canvas/element/images/red.png`와 없는 이미지 검사용 경로는 404로 응답합니다.
@@ -313,7 +319,7 @@ done
 - 한 문서에서 화면 너비와 배율을 6가지로 바꾸며 Stylo 스타일시트와 matchMedia 리스너가 각각 그린 띠의 색과 이벤트 횟수를 확인합니다. 별도 테스트에서 중복 등록과 해제, 한 번만 호출하는 옵션, 객체의 handleEvent, 콜백 순서, 숨겨진 탭에서의 프레임 처리를 검사합니다.
 - CSSOM View의 matchMedia.html, MediaQueryListEvent.html 및 MediaQueryList-addListener-removeListener.html에서 iframe을 사용하기 전 동기 검사 9개를 실행합니다. 원본 HTML을 저장하고 테스트할 때 첫 promise_test 이후와 iframe 생성 도우미를 제외합니다. 애니메이션 프레임 검사와 같은 원본 WPT 실행기를 사용합니다. 세 파일 전체의 통과를 의미하지 않습니다.
 - `compare-media.sh`는 미디어 조건 판정 중 HandleNegativeMediaFeatureValue, CompareValue, CompareDoubleValue와 LayoutUnit의 Epsilon을 추출합니다. 26.6 고정소수점 분모와 연산자 열거형을 제공하고 동일 입력 10만 쌍에 대해 정밀도 보정 전후의 판정 총 20만 건을 비교합니다. 일반 테스트에서 제외되는 compare_media를 이 스크립트가 별도로 실행합니다.
-- 선택적 비교 스크립트 열한 개는 C++ 컴파일러를 사용합니다. Skia 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
+- `compare-skia.sh`는 C++ 컴파일러를 사용합니다. 이 검사는 해시가 일치하는 헤더에서 두 함수를 추출해 임시 프로그램으로 컴파일합니다. 같은 입력 100만 쌍의 RGBA 결과를 Rust와 바이트 단위로 비교합니다.
 - `compare-geometry.sh`는 해시가 확인된 C++ 파일에서 모서리와 종횡비 계산 함수를 추출합니다. `geometry-reference.cc`는 크기와 고정소수점 값 등을 전달할 최소 자료형을 제공합니다. 생성된 10만 세트에 대해 Rust의 반경 제한, 반경 증감, 종횡비 유지 확대 및 축소 결과를 비교합니다. 일반 테스트에서 제외되는 `compare_geometry`는 이 스크립트가 별도로 실행합니다. 자료형 전체와 픽셀 출력을 비교하는 검사는 아닙니다.
 - `compare-numbers.sh`는 C++20 환경에서 해시가 일치하는 V8 코드와 fast_float 헤더를 사용합니다. 문자열 핸들 대신 원시 버퍼를 사용하며 Abseil의 128비트 연산은 컴파일러의 128비트 정수로 대체합니다. 생성한 ASCII 입력에 대해 V8의 1바이트 및 2바이트 버퍼 경로를 번갈아 사용합니다. DoubleToInt32, parseInt, parseFloat 및 전체 문자열 숫자 변환 각 10만 건을 비교합니다. 부동소수점은 비트 단위로 비교하되 NaN은 종류를 구분하지 않습니다. 유니코드 공백과 홀로 남은 서로게이트는 Rust 단위 테스트가 담당합니다. 이 스크립트가 일반 테스트에서 제외되는 `v8_differential`을 별도로 실행합니다.
 - `compare-format.sh`는 원본 V8의 다섯 문자열 출력 함수와 DoubleToAscii, FastDtoa, BignumDtoa, FastFixedDtoa, Dragonbox를 임시 실행 파일로 컴파일합니다. 메모리 복사와 해제, 정수 변환 및 나머지 계산에 표준 함수를 사용하고 비정규수를 유지합니다. 유한한 binary64 값 10만 건에 대해 10진수, 고정 소수점, 유효 자릿수, 자릿수를 지정하거나 생략한 지수 표기, 10진수 이외의 진법 출력을 비교합니다. 총 60만 문자열을 검사하며 일반 테스트에서 제외되는 `v8_format_differential`을 실행합니다.

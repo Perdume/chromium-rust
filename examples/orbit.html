@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>토성의 고리</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090e1e;color:#f5f2ec;font:16px sans-serif}
+main{max-width:1050px;margin:auto;padding:30px 5vw}
+header,footer,section,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header,footer{font:13px monospace;color:#98aac9}
+header{border-bottom:1px solid #2b3650;padding-bottom:14px}
+header b{letter-spacing:3px;color:#c4d6f4}
+section{margin:18px 0}
+h1{margin:0;font-size:31px;letter-spacing:-1px}
+nav{gap:6px}
+button{padding:8px 15px;border:1px solid #374360;background:transparent;color:#ccdaef;font:bold 14px sans-serif;border-radius:18px}
+button.on{background:#fbe1ae;color:#352214;border-color:#fbe1ae}
+#jade.on{background:#99edd7;color:#092f32;border-color:#99edd7}
+#iris.on{background:#dfc1ff;color:#351953;border-color:#dfc1ff}
+canvas{display:block;width:100%;height:auto;border-radius:10px}
+footer{margin-top:16px}
+#status{font:15px sans-serif;color:#dddfe9}
+</style>
+<main>
+<header><b>ORBIT &nbsp; / &nbsp; 06</b><span>CHROMIUM RUST 0.48</span></header>
+<section><h1>토성의 고리</h1>
+<nav><button id="amber" class="on">호박색</button><button id="jade">비취색</button><button id="iris">보랏빛</button></nav></section>
+<canvas width="800" height="400" id="orbit"></canvas>
+<footer><span id="status">행성을 그리는 중</span><span>800 × 400 px</span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const buffer=new OffscreenCanvas(1600,800);
+const ctx=buffer.getContext("2d");ctx.scale(1.6,1.6);
+const view=el("orbit").getContext("2d");
+const palettes={
+  amber:["#fffbd0","#ffce84","#cf794c","#603946","#281c35","#ba6338"],
+  jade:["#f5ffd6","#88f9d8","#2da6a5","#115175","#131d44","#3bcda7"],
+  iris:["#fff3fa","#e4afff","#9460d7","#4e3685","#1e1841","#b36aff"]
+};
+function ramp(gradient,stops){
+  for(const [offset,color] of stops)gradient.addColorStop(offset,color);
+  return gradient;
+}
+function rect(color,x,y,w,h){
+  ctx.fillStyle=color;ctx.fillRect(x,y,w,h);
+}
+function circle(x,y,r){
+  ctx.beginPath();
+  for(let i=0;i<160;i++){
+    const a=i*Math.PI/80;
+    ctx.lineTo(x+r*Math.cos(a),y+r*Math.sin(a));
+  }
+  ctx.closePath();
+}
+function satellite(x,y,r){
+  circle(x,y,r);
+  ctx.fillStyle=ramp(ctx.createRadialGradient(x-.56*r,y-.6*r,0,x,y,r),
+    [[0,"#fff8db"],[.36,"#c3d4df"],[.69,"#45527a"],[.93,"#10152f"],[1,"#374469"]]);
+  ctx.fill();
+}
+function halo(x,y,r,color){
+  rect(ramp(ctx.createRadialGradient(x,y,0,x,y,r),[[0,color],[1,color.slice(0,7)+"00"]]),x-r,y-r,2*r,2*r);
+}
+function ring(side,inner,outer,paint){
+  ctx.beginPath();
+  for(let i=0;i<=128;i++){
+    const a=i*Math.PI/128;
+    ctx.lineTo(outer*Math.cos(a),side*.255*outer*Math.sin(a));
+  }
+  for(let i=128;i>=0;i--){
+    const a=i*Math.PI/128;
+    ctx.lineTo(inner*Math.cos(a),side*.255*inner*Math.sin(a));
+  }
+  ctx.closePath();ctx.fillStyle=paint;ctx.fill();
+}
+function rings(side,p){
+  const [light,sand,copper,shade,night]=p;
+  const glint=ramp(ctx.createConicGradient(0,0,0),[
+    [0,copper],[.045,sand],[.18,light],[.31,sand],[.445,light],
+    [.5,sand],[.57,copper],[.69,shade],[.76,night],[.88,shade],[1,copper]
+  ]);
+  for(const [inner,outer,alpha] of [
+    [200,213,.13],[215,233,.31],[235,239,.56],[241,281,.87],
+    [282,295,.59],[298,302,1],[314,332,.64],[334,345,.81],
+    [346,349,.37],[354,358,.87],[371,373,.51],[389,390,.3]
+  ]){
+    ctx.globalAlpha=alpha;ring(side,inner,outer,glint);
+  }
+  ctx.globalAlpha=1;
+}
+function draw(kind){
+  const p=palettes[kind], [light,sand,copper,shade,night,glow]=p;
+  let seed=971;
+  const next=()=>{seed=seed*16807%2147483647;return seed/2147483647;};
+  rect(ramp(ctx.createLinearGradient(0,0,830,500),
+    [[0,"#243058"],[.4,"#101b3d"],[.8,"#070d21"],[1,"#1a1d40"]]),0,0,1000,500);
+  halo(314,200,430,glow+"42");
+  halo(814,414,287,"#4a4fb448");
+  for(let i=0;i<570;i++){
+    const x=next()*1000,y=next()*500,r=next()**5*1.7+.7;
+    rect(["#ffffff56","#f5f6fedb","#ffdfb484","#b5c6ff8c"][i%4],x,y,r,r);
+  }
+  for(const [x,y,r] of [[77,202,5],[317,75,4],[704,404,6],[812,60,4],[925,256,5],[124,446,4]]){
+    halo(x,y,5*r,"#b8dbff67");rect("#fffada",x-r,y,2*r+1,1);rect("#fffada",x,y-r,1,2*r+1);
+  }
+  satellite(185,103,33);satellite(867,351,17);
+  ctx.save();ctx.translate(502,248);ctx.rotate(-.34);
+  halo(0,0,234,glow+"94");
+  rings(-1,p);
+  ctx.save();
+  circle(0,0,166);ctx.clip();
+  rect(ramp(ctx.createLinearGradient(0,-166,0,166),[
+    [0,light],[.17,sand],[.255,copper],[.28,sand],[.34,light],[.44,sand],
+    [.46,copper],[.49,sand],[.59,sand],[.66,copper],[.8,sand],[1,shade]
+  ]),-166,-166,332,332);
+  for(let i=0;i<80;i++){
+    const y=next()*332-166;
+    rect(i%3?light+"29":shade+"33",-166,y,332,.8+next()*3);
+  }
+  rect(ramp(ctx.createRadialGradient(-103,-104,0,-45,-44,222),
+    [[0,light+"bf"],[.36,light+"0a"],[.58,shade+"43"],[.81,night+"d9"],[1,"#0b0e25"]]),-166,-166,332,332);
+  rect(ramp(ctx.createRadialGradient(0,0,134,0,0,166),
+    [[0,sand+"00"],[.83,sand+"00"],[1,sand+"52"]]),-166,-166,332,332);
+  ring(1,266,409,night+"6b");ring(1,415,432,night+"5c");
+  ctx.restore();
+  rings(1,p);
+  ctx.restore();
+  satellite(767,381,8);
+  view.drawImage(buffer,0,0,800,400);
+  return view.getImageData(0,0,800,400);
+}
+const scenes=new Map();
+function show(kind){
+  for(const id of Object.keys(palettes))el(id).className=id===kind?"on":"";
+  if(scenes.has(kind))view.putImageData(scenes.get(kind),0,0);
+  else scenes.set(kind,draw(kind));
+  el("status").textContent=el(kind).textContent+" 고리 · 선형 배경, 방사형 대기, 원뿔형 반사광";
+}
+for(const id of Object.keys(palettes))el(id).onclick=()=>show(id);
+show("amber");
+</script>
+</html>

@@ -43,3 +43,4 @@ script/tests/upstream/html/canvas/element/transformations/2d.*.html whitespace=-
 script/tests/upstream/html/canvas/offscreen/manual/the-offscreen-canvas/offscreencanvas.*.html whitespace=-blank-at-eof
 script/tests/upstream/html/semantics/embedded-content/the-canvas-element/toDataURL.*.html whitespace=-blank-at-eof
 script/tests/upstream/images/broken.png whitespace=cr-at-eol
+script/tests/upstream/html/canvas/element/fill-and-stroke-styles/2d.gradient.*.html whitespace=-blank-at-eof

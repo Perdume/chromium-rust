@@ -1,4 +1,4 @@
-# Chromium Rust 0.47.0
+# Chromium Rust 0.48.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -136,7 +136,11 @@ HTML Canvas의 `toDataURL()`과 `toBlob()`, OffscreenCanvas의 `convertToBlob()`
 
 Canvas에서 읽을 수 있는 이미지 원본은 지원하는 래스터 형식의 `data:` URL과 같은 출처의 HTTP(S) 이미지입니다. 리디렉션 도중 다른 출처를 거쳤거나 원본을 안전하게 확보하지 못한 경우 픽셀 접근을 차단합니다. HTML에서 읽은 이미지의 원본 보관 한도는 문서당 4 MB이고 스크립트에서 지정한 HTTP(S) 이미지의 다운로드 한도는 요청당 4 MB입니다. 교차 출처 이미지를 캔버스에 그린 뒤 읽기만 제한하는 동작, 이미지 CORS 설정, SVG를 Canvas에 그리기와 애니메이션 재생은 미구현입니다.
 
-곡선과 일반 경로의 테두리, 글자, 그라디언트, `Path2D`, `DOMMatrix`, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
+0.48.0의 [토성의 고리](examples/orbit.html)는 선형 그라디언트로 배경을, 방사형으로 행성의 명암을, 원뿔형으로 고리의 반사광을 그립니다. 호박색, 비취색, 보랏빛 중 하나를 고를 수 있습니다. 이 예제는 OffscreenCanvas에 두 배 크기로 그려 축소하고, 한 번 표시한 그림은 픽셀을 저장해 다시 사용합니다.
+
+Canvas 2D의 `createLinearGradient`, `createRadialGradient`, `createConicGradient`와 `CanvasGradient.addColorStop`을 지원합니다. 사각형의 채우기와 테두리, 다각형 채우기에 적용할 수 있습니다. 같은 위치에 여러 색을 추가하면 경계가 생기며, 저장한 그리기 상태를 복원해도 그라디언트에 나중에 추가한 색이 반영됩니다. 두 색의 `color-mix()`와 `rgb(from …)` 채널 선택은 일부 구문만 해석합니다.
+
+곡선과 일반 경로의 테두리, 글자, `Path2D`, `DOMMatrix`, 동영상을 원본으로 쓰는 그리기, WebGL은 미구현입니다. 안티앨리어싱, 색 관리와 보간 필터는 Chromium과 차이가 있습니다. 작업 프로세스의 메모리 한도 때문에 한 면은 최대 8,192픽셀, 픽셀 버퍼 하나는 최대 16 MiB로 제한합니다. 한 번에 화면으로 전달하는 변경된 Canvas와 이미지의 RGBA 데이터 합계는 최대 8 MiB입니다.
 
 ## 실행 패키지
 
