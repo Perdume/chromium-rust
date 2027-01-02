@@ -1,6 +1,6 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.86.0.
+Rust translations and modifications for chromium-rust 0.87.0.
 Blitz DOM 0.3.0-beta.8, modified for font requests, form states, HTML serialization,
 shadow and adopted stylesheets, resolved CSS values, animation updates, CSS effect queries, playback controls, effect timing, CSS keyframe queries and
 pointer hit testing, is included
@@ -16359,6 +16359,146 @@ third_party/blink/renderer/core/css/cssom/style_value_factory.cc
 // found in the LICENSE file.
 
 third_party/blink/renderer/core/css/cssom/style_value_factory.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/bindings/core/v8/script_custom_element_definition.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/bindings/core/v8/script_custom_element_definition_builder.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/bindings/core/v8/v8_html_constructor.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/ce_reactions_scope.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/ce_reactions_scope.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_construction_stack.cc
+// Copyright 2023 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_construction_stack.h
+// Copyright 2023 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_definition.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_definition.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_definition_builder.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_descriptor.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_descriptor_hash.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction_factory.cc
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction_factory.h
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction_queue.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction_queue.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction_stack.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_reaction_stack.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_registry.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_registry.h
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_registry.idl
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_registry_assignment.h
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_upgrade_sorter.cc
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/html/custom/custom_element_upgrade_sorter.h
 // Copyright 2016 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.

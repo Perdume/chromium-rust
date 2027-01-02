@@ -29,15 +29,44 @@ fn require_child(p: &JsObject, child: &JsObject, cx: &mut Context) -> JsResult<(
 pub(super) fn replace_all(p: &JsObject, nodes: Vec<JsObject>, cx: &mut Context) -> JsResult<()> {
     splice(p, nodes, None, None, true, cx)
 }
-// Build the final order before detaching any node. A reference which is
-// itself being inserted is advanced to the first surviving sibling.
-#[allow(clippy::mutable_key_type)] // JsObject equality and hashing use identity.
+// Node::moveBefore preserves focus and passes a single move reaction
+// to elements that implement connectedMoveCallback.
+pub(super) fn move_before(p: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+    let child = node(required(args, 0)?)?;
+    let reference = required(args, 1)?;
+    let anchor = if reference.is_null_or_undefined() {
+        None
+    } else {
+        Some(node(reference)?)
+    };
+    if !matches!(kind(&child), 1 | 3 | 4 | 7 | 8)
+        || shadow::including_root(p) != shadow::including_root(&child)
+    {
+        return Err(event::exception("HierarchyRequestError", cx)?);
+    }
+    splice_impl(p, vec![child], anchor, None, false, true, cx)?;
+    Ok(JsValue::undefined())
+}
 pub(super) fn splice(
     p: &JsObject,
     inputs: Vec<JsObject>,
     anchor: Option<JsObject>,
     remove: Option<JsObject>,
     clear: bool,
+    cx: &mut Context,
+) -> JsResult<()> {
+    splice_impl(p, inputs, anchor, remove, clear, false, cx)
+}
+// Build the final order before detaching any node. A reference which is
+// itself being inserted is advanced to the first surviving sibling.
+#[allow(clippy::mutable_key_type)] // JsObject equality and hashing use identity.
+fn splice_impl(
+    p: &JsObject,
+    inputs: Vec<JsObject>,
+    anchor: Option<JsObject>,
+    remove: Option<JsObject>,
+    clear: bool,
+    atomic: bool,
     cx: &mut Context,
 ) -> JsResult<()> {
     if !matches!(kind(p), 1 | 9 | 11) || inputs.iter().any(|v| shadow::includes(v, p)) {
@@ -109,6 +138,16 @@ pub(super) fn splice(
     }) {
         return hierarchy(cx);
     }
+    let removed = if clear {
+        old.as_slice()
+    } else {
+        remove
+            .as_ref()
+            .filter(|c| !seen.contains(*c))
+            .map(std::slice::from_ref)
+            .unwrap_or_default()
+    };
+    let changes = custom::changes(p, &moving, removed, cx);
     let mut slots = slots::Snapshot::default();
     slots.watch(p);
     slots.incoming(p, &moving);
@@ -150,19 +189,12 @@ pub(super) fn splice(
             .enqueue(&prev, cx)?;
             range::child_edit(&prev, idx, std::slice::from_ref(child), 0, cx);
             update(&prev, |n| n.children.remove(idx));
-            set_parent(child, None);
+            if !atomic {
+                set_parent(child, None);
+            }
             select::changed(&prev, &[], std::slice::from_ref(child));
         }
     }
-    let removed = if clear {
-        old.as_slice()
-    } else {
-        remove
-            .as_ref()
-            .filter(|c| !seen.contains(*c))
-            .map(std::slice::from_ref)
-            .unwrap_or_default()
-    };
     if !moving.is_empty() || !removed.is_empty() {
         Change {
             added: &moving,
@@ -190,7 +222,10 @@ pub(super) fn splice(
     slots.signal(cx);
     select::changed(p, &moving, removed);
     validity::checkable::moved(&moving);
-    scripts::inserted(p, &moving, cx);
+    changes.invoke(atomic, cx);
+    if !atomic {
+        scripts::inserted(p, &moving, cx);
+    }
     Ok(())
 }
 

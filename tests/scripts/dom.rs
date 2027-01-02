@@ -1824,3 +1824,58 @@ fn css_typed_map_crash_regressions() {
         );
     }
 }
+
+#[test]
+fn custom_elements_wpt() {
+    run_wpt(
+        "custom-elements",
+        &[
+            ("CustomElementRegistry-getName.html", 4),
+            ("Document-createElement-customized-builtins.html", 4),
+            ("Document-createElementNS-customized-builtins.html", 3),
+            ("Document-createElementNS-prefix-timing.html", 3),
+            ("Document-createElementNS.html", 4),
+            ("HTMLElement-constructor-customized-builtins.html", 2),
+            ("HTMLElement-constructor.html", 12),
+            ("attribute-changed-callback.html", 13),
+            ("connected-callbacks-template.html", 1),
+            ("reaction-timing.html", 3),
+        ],
+        &["resources/custom-elements-helpers.js"],
+        49,
+    );
+}
+
+#[test]
+fn custom_elements_style_wpt() {
+    run_wpt(
+        "custom-elements-style",
+        &[("attribute-changed-callback.html", 10)],
+        &[],
+        10,
+    );
+}
+
+#[test]
+fn custom_elements_when_defined_reentry() {
+    let output = std::process::Command::new(super::binary())
+        .env("PATH", "")
+        .env_remove("DISPLAY")
+        .args([
+            "--headless",
+            "--virtual-time-budget=0",
+            "--file",
+            "script/tests/upstream/custom-elements-crash/when-defined-reentry-crash.html",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Test passes if it does not crash.")
+    );
+}

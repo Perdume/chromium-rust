@@ -53,7 +53,8 @@ pub(super) fn root_node(o: &JsObject, v: &JsValue, cx: &mut Context) -> JsResult
 
 #[path = "../../../../src/blink/shadow_names.rs"]
 mod names;
-use names::{custom_name, valid_host};
+pub(super) use names::custom_name;
+use names::valid_host;
 
 fn create(data: Root, cx: &mut Context) -> JsObject {
     let root = chars(11, JsString::default(), owner(&data.host), cx);
@@ -112,6 +113,9 @@ pub(super) fn declarative(nodes: &[JsObject], cx: &mut Context) -> JsResult<()> 
     Ok(())
 }
 pub(super) fn attach(o: &JsObject, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    if custom::shadow_disabled(o) {
+        return Err(event::exception("NotSupportedError", cx)?);
+    }
     if kind(o) != 1 {
         return Err(invalid("Expected Element"));
     }
@@ -248,7 +252,12 @@ pub(super) fn transfer(
         }
         child
     };
+    let old = owner(&moved);
     adopt(&moved, Some(doc.clone()));
+    if !import && let Some(old) = old.filter(|d| d != doc) {
+        custom::adopted(&moved, &old, doc, cx);
+    }
+
     Ok(moved.into())
 }
 

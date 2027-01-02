@@ -2295,6 +2295,148 @@ document.title=ok?'checked':'error '+errors;
     }
 
     #[test]
+    fn custom_element_upgrade_changes_layout() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}length-bar{display:block;height:10px;background:green}</style>
+<length-bar size="20"></length-bar>
+<script>
+const log=[],bar=document.querySelector('length-bar');
+class LengthBar extends HTMLElement {
+  static observedAttributes=['size'];
+  constructor(){super();log.push('new')}
+  connectedCallback(){log.push('in')}
+  disconnectedCallback(){log.push('out')}
+  attributeChangedCallback(key,old,value,ns){log.push([key,old,value,ns].join(':'));this.attributeStyleMap.set('width',CSS.px(+value))}
+}
+const promise=customElements.whenDefined('length-bar');
+promise.then(c=>{log.push(c===LengthBar);document.title=log.join('/')});
+customElements.define('length-bar',LengthBar);
+log.push(bar instanceof LengthBar,customElements.getName(LengthBar),getComputedStyle(bar).width);
+bar.remove();bar.setAttribute('size',80);document.body.append(bar);
+log.push(getComputedStyle(bar).width);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(
+            page.title,
+            "new/size::20:/in/true/length-bar/20px/out/size:20:80:/in/80px/true"
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 80) * 4;
+        assert_eq!(image[at - 4..at], [0, 128, 0, 255]);
+        assert_eq!(image[at..at + 4], [255; 4]);
+    }
+
+    #[test]
+    fn custom_element_move_preserves_focus() {
+        let mut page = shadow_page(
+            r#"<!doctype html><body><section></section><article></article>
+<script>
+const log=[],left=document.querySelector('section'),right=document.querySelector('article');
+class Box extends HTMLElement {
+  connectedCallback(){log.push('in')}
+  disconnectedCallback(){log.push('out')}
+}
+class Moving extends Box {
+  connectedMoveCallback(){log.push(this.parentNode===right?'move':'wrong')}
+}
+customElements.define('moving-box',Moving);
+customElements.define('plain-box',Box);
+const child=document.createElement('moving-box'),input=document.createElement('input');
+child.append(input);
+try{right.moveBefore(child,null)}catch(e){log.push(e.name)}
+left.append(child);input.focus();
+right.moveBefore(child,null);
+log.push(document.activeElement===input);
+const second=new Box();
+left.append(second);right.moveBefore(second,child);
+log.push(right.firstChild===second);
+document.title=log.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(
+            page.title,
+            "HierarchyRequestError/in/move/true/in/out/in/true"
+        );
+    }
+
+    #[test]
+    fn custom_element_shadow_order_and_registration_errors() {
+        let mut page = shadow_page(
+            r#"<!doctype html><body><script>
+const log=[],reg=customElements,host=document.createElement('div'),root=host.attachShadow({mode:'closed'});
+root.innerHTML='<my-box title=shadow></my-box>';
+host.innerHTML='<my-box title=light></my-box>';
+class Box extends HTMLElement {
+  constructor(){super();log.push(this.title)}
+  static get disabledFeatures(){
+    try{reg.define('nested-box',class extends HTMLElement{})}catch(e){log.push(e.name)}
+    return [];
+  }
+}
+try{reg.define('my-box',class extends HTMLElement{static get disabledFeatures(){throw new Error("getter")}})}catch(e){log.push(e.message)}
+reg.define('my-box', Box);
+try{reg.define('dup-box',Box)}catch(e){log.push(e.name)}
+log.push(host.firstChild instanceof Box);
+reg.upgrade(host);reg.upgrade(host);
+log.push(host.firstChild instanceof Box,root.firstChild instanceof Box);
+host.innerHTML='<my-box title=detached></my-box>';
+reg.whenDefined('font-face').catch(e=>{log.push(e.name);document.title=log.join('/')});
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(
+            page.title,
+            "getter/NotSupportedError/NotSupportedError/false/shadow/light/true/true/detached/SyntaxError"
+        );
+    }
+
+    #[test]
+    fn custom_element_fragment_reentrant_upgrade() {
+        let mut page = shadow_page(
+            r#"<!doctype html><body><script>
+const log=[];
+customElements.define('x-parent',class extends HTMLElement {
+  connectedCallback(){const c=this.firstChild;c.remove();this.append(c)}
+});
+customElements.define('x-child',class extends HTMLElement {
+  constructor(){super();log.push('new')}
+  connectedCallback(){log.push('in')}
+  disconnectedCallback(){log.push('out')}
+});
+document.body.innerHTML='<x-parent><x-child></x-child></x-parent>';
+document.title=log.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(page.title, "new/in");
+    }
+
+    #[test]
+    fn custom_element_invalid_constructor_result() {
+        let mut page = shadow_page(
+            r#"<!doctype html><body><script>
+let attempts=0,errors=0;
+window.addEventListener('error',e=>{e.preventDefault();errors++});
+customElements.define('bad-node',class extends HTMLElement {
+  constructor(){attempts++;return new EventTarget()}
+});
+const item=document.createElement('bad-node');
+document.body.append(item);customElements.upgrade(item);
+document.title=[attempts,errors,item instanceof HTMLUnknownElement,item.localName].join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(page.title, "1/1/true/bad-node");
+    }
+
+    #[test]
     fn shadow_reassign_on_closed_root_click_and_restyle() {
         let mut page = shadow_page(
             r#"<!doctype html>

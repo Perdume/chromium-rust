@@ -184,6 +184,7 @@ pub fn resume(
                     .enqueue(p, cx)?;
                     range::child_edit(p, at, &[], 1, cx);
                     edit::link(p, &item);
+                    custom::inserted(&item, cx);
                     select::changed(p, std::slice::from_ref(&item), &[]);
                 } else {
                     edit::splice(p, vec![item], before, None, false, cx)?;

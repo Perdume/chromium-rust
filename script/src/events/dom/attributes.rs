@@ -15,7 +15,7 @@ impl Name {
             ns: String::new(),
         }
     }
-    fn local(&self) -> &str {
+    pub(super) fn local(&self) -> &str {
         if !self.ns.is_empty()
             && let Some((_, local)) = self.qualified.split_once(':')
         {
@@ -215,7 +215,7 @@ fn change(
     Change {
         attribute: Some(key),
         namespace: (!plain).then_some(name.ns.as_str()),
-        old,
+        old: old.clone(),
         ..Change::default()
     }
     .enqueue(o, cx)?;
@@ -237,6 +237,7 @@ fn change(
     if plain && key == "name" && select::tag(o, "SLOT") {
         slots.watch(o)
     }
+    let reaction = get(o, |n| n.custom.is_some()).then(|| (name.clone(), value.clone()));
     store(o, i, name, value, replacement);
     slots.signal(cx);
     if let Some(key) = checkable {
@@ -256,6 +257,9 @@ fn change(
     }
     if prepare {
         scripts::inserted(o, &[], cx);
+    }
+    if let Some((name, value)) = reaction {
+        custom::attribute(o, &name, old, value, cx)
     }
     Ok(())
 }

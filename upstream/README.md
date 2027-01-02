@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,673개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,725개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -807,4 +807,19 @@ CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순
 
 `tests/scripts/dom.rs`의 원본 WPT 60개 문서에서 309건을 확인했습니다. 속성 파싱과 객체 생성 60건, 문자열 변환 41건, 인라인 스타일 78건, 스타일시트 규칙 85건, 계산된 스타일 45건입니다. 0.85.0에서 실패한 4건이 이 안에 포함됩니다. `.any.js`는 Window 환경에서 실행합니다. 별도 충돌 재현 문서 2개는 표현할 수 없는 테두리 단축 속성과 문서에서 분리된 요소를 대상으로 실행 종료 상태와 오류 출력, 본문을 확인합니다. `src/engine.rs`에서 잘못된 목록 수정의 원자성, 사용자 정의 속성의 대소문자, 대체 값 순환과 요소 너비 80px 경계도 검사합니다.
 
-`the-stylepropertymap/inline/attribute-changed-callback.html`은 사용자 정의 요소 등록 단계에서 중단돼 포함하지 않았습니다. 모든 속성의 목록 문법과 전용 객체, 중첩 함수 안의 변수 참조 분해, 단축 속성의 계산값 직렬화, 애니메이션 중 모든 캐시 무효화 경로 및 작업자 환경은 아직 원본과의 일치를 검증하지 못했습니다. 깊은 대체 값이나 과도하게 긴 문자열을 제한하는 자체 한도도 있습니다.
+`the-stylepropertymap/inline/attribute-changed-callback.html`은 0.86.0에서 사용자 정의 요소 등록 단계까지 실행됐고 0.87.0에서 통과했습니다. 모든 속성의 목록 문법과 전용 객체, 중첩 함수 안의 변수 참조 분해, 단축 속성의 계산값 직렬화, 애니메이션 중 모든 캐시 무효화 경로 및 작업자 환경은 아직 원본과의 일치를 검증하지 못했습니다. 깊은 대체 값이나 과도하게 긴 문자열을 제한하는 자체 한도도 있습니다.
+
+## 사용자 정의 요소와 이동 콜백 (0.87.0)
+
+| Chromium 원본 | Rust 구현 |
+| --- | --- |
+| `core/html/custom/custom_element.{h,cc}`, `core/dom/document.cc` | `src/blink/shadow_names.rs`에서 이름의 첫 글자, 하이픈, ASCII 대문자와 금지 문자, 예약 이름 8개를 검사합니다. Shadow DOM과 요소 등록이 검사 함수를 공유합니다. |
+| `custom_element_registry.{idl,cc}`, `custom_element_upgrade_sorter.cc`, `bindings/core/v8/script_custom_element_definition_builder.cc` | `script/src/events/dom/custom.rs`가 등록 중 재진입을 검사하고 프로토타입에서 콜백을 읽습니다. 등록된 이름과 생성자, 대기 중인 Promise를 보관합니다. 전역 레지스트리에 등록하면 닫힌 섀도 트리를 포함한 문서 순서로 기존 요소를 찾습니다. |
+| `v8_html_constructor.cc`, `script_custom_element_definition.cc`, `custom_element_definition.cc`, `custom_element_construction_stack.cc` | `custom/construction.rs`에서 새 요소의 생성과 기존 요소의 업그레이드를 처리합니다. 기존 요소는 생성자에서 한 번만 가져올 수 있습니다. 생성 결과의 노드 유형과 소속 문서, 이름과 속성 등을 검사합니다. |
+| `custom_element_reaction*.cc`, `ce_reactions_scope.cc`, `core/dom/node.cc` | `custom/reactions.rs`, `edit.rs`, `parser.rs`, `attributes.rs`, `bridge.rs`, `shadow.rs`가 속성 변경과 트리 편집에 따른 콜백을 호출합니다. 삽입 전에 업그레이드와 연결 콜백을 구분해 부모 콜백이 자식을 다시 삽입해도 같은 업그레이드를 반복하지 않습니다. 이동 콜백이 없으면 분리와 연결 콜백을 순서대로 호출합니다. |
+
+`compare-custom-element-names.sh`는 고정한 Blink의 `IsValidName`, `ParseElementLocalName` 본문과 예약 이름 목록을 추출합니다. 검사용 C++ 프로그램에는 빈 임베더 이름 목록을 사용합니다. ASCII 128자를 세 위치에 넣은 이름 384개, 예약 이름 8개, 한글과 비 BMP 문자 등을 포함한 추가 사례 22개에서 Rust의 등록 성공 및 오류 유형을 대조합니다. 브라우저와 스크립트 실행 파일에는 이 프로그램을 링크하지 않습니다.
+
+`tests/scripts/dom.rs`에 원본 WPT 11개 문서의 59건을 추가했습니다. 사용자 정의 요소 49건과 CSS Typed OM의 인라인 스타일 변경 10건입니다. 별도로 `when-defined-reentry-crash.html`에서 실행 종료 상태, 오류 출력과 본문을 확인합니다. `src/engine.rs`는 80px 경계 양쪽 픽셀, 이동 시 포커스와 콜백, 등록 실패 후 재시도와 닫힌 섀도 트리의 순서, HTML 조각 재삽입, 잘못된 생성 결과를 검사합니다.
+
+추가로 실행한 `CustomElementRegistry.html`, `Document-createElement.html`, `adopted-callback.html`, `connected-callbacks*.html` 중 일반 문서와 HTML 조각 문서, `disconnected-callbacks.html`, `custom-element-reaction-queue.html`, `enqueue-custom-element-callback-reactions-inside-another-callback.html`은 일부 실패 또는 시간 초과로 통과 수에서 제외했습니다. 다른 창의 레지스트리와 iframe, 비활성 문서 사이의 소유권 변경, 중첩 반응 큐 전체 순서는 미완성입니다. 강한 참조 유지 검사는 GC 보조 스크립트가 없어 실행하지 않았습니다. 폼 연동, 범위별 레지스트리 초기화, 모든 내장 요소 확장도 남아 있습니다. `:defined`는 스크립트 선택자에서 처리하며 스타일시트 적용과 다시 그리기는 아직 검증하지 못했습니다.

@@ -6,6 +6,7 @@ pub(super) mod canvas;
 mod tokens;
 use std::collections::BTreeMap;
 pub(crate) mod cssom;
+mod custom;
 mod edit;
 pub(crate) mod fonts;
 mod geometry;
@@ -48,6 +49,9 @@ pub(in crate::events) struct Node {
     qualified: Option<JsString>,
     xml: bool,
     mime: Option<JsString>,
+    custom: Option<boa_gc::Gc<custom::Definition>>,
+    custom_failed: bool,
+    is_value: Option<JsString>,
     inline_style: Option<JsObject>,
     typed_style: Option<JsObject>,
     computed_map: Option<JsObject>,
@@ -221,6 +225,9 @@ fn target(
             qualified: None,
             xml: false,
             mime: None,
+            custom: None,
+            custom_failed: false,
+            is_value: None,
             inline_style: None,
             typed_style: None,
             computed_map: None,
@@ -394,6 +401,7 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
     }
 
     update(&new, |n| {
+        n.is_value = get(o, |old| old.is_value.clone());
         n.started = get(o, |old| old.started);
         n.namespace = get(o, |old| old.namespace.clone());
         n.qualified = get(o, |old| old.qualified.clone());
@@ -438,6 +446,7 @@ fn copy_node(o: &JsObject, deep: bool, cx: &mut Context) -> JsResult<JsValue> {
             }
         }
     }
+    custom::upgrade_tree(&result, cx);
     Ok(result.into())
 }
 
@@ -670,7 +679,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "classList" => tokens::classes(o, cx)?,
         "attributes" => attributes::map(o, cx)?,
         "type" => attr(o, "type").unwrap_or_default().into(),
-        "id" | "className" => attr(o, if key == "id" { "id" } else { "class" })
+        "id" | "title" | "className" => attr(o, if key == "className" { "class" } else { key })
             .unwrap_or_default()
             .into(),
         _ => JsValue::undefined(),
@@ -811,9 +820,14 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         }
         "slot" | "name" | "type" | "alt" | "media" | "src" | "href" | "charset" | "language"
         | "integrity" => change_attr(o, key.into(), Some(text), cx)?,
-        "id" | "className" | "classList" => change_attr(
+        "id" | "title" | "className" | "classList" => change_attr(
             o,
-            if key == "id" { "id" } else { "class" }.into(),
+            if matches!(key, "id" | "title") {
+                key
+            } else {
+                "class"
+            }
+            .into(),
             Some(text),
             cx,
         )?,
@@ -863,6 +877,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             shadow::declarative(&templates, cx)?;
             Ok(JsValue::undefined())
         }
+        "moveBefore" => edit::move_before(o, args, cx),
         "getRootNode" => shadow::root_node(o, first, cx),
         "attachShadow" => shadow::attach(o, required(args, 0)?, cx),
         "adoptNode" | "importNode" => shadow::transfer(o, args, name == "importNode", cx),
@@ -894,7 +909,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             {
                 return Err(event::exception("NamespaceError", cx)?);
             }
-            Ok(element_ns(&ns, &tag, owner(o), cx).into())
+            custom::create(element_ns(&ns, &tag, owner(o), cx), args.get(2), cx)
         }
         "createElement" => {
             let tag = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
@@ -911,7 +926,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             if get(o, |n| n.xml) {
                 return Ok(element_ns("", &tag, owner(o), cx).into());
             }
-            Ok(element(&tag, owner(o), cx).into())
+            custom::create(element(&tag, owner(o), cx), args.get(1), cx)
         }
         "createTextNode" | "createComment" => Ok(chars(
             if name == "createTextNode" { 3 } else { 8 },
@@ -1126,7 +1141,11 @@ fn matches_compound(item: &JsObject, q: &str) -> bool {
     while !rest.is_empty() {
         if let Some(s) = rest.strip_prefix(':') {
             let end = s.find(['.', '#', '[', ':']).unwrap_or(s.len());
-            if !validity::matches(item, &s[..end]) {
+            if !(if &s[..end] == "defined" {
+                custom::defined(item)
+            } else {
+                validity::matches(item, &s[..end])
+            }) {
                 return invert;
             }
             rest = &s[end..];
@@ -1217,6 +1236,7 @@ fn bind(
                     | "style"
                     | "data"
                     | "id"
+                    | "title"
                     | "className"
                     | "type"
                     | "text"
@@ -1263,6 +1283,9 @@ fn prototype(
     let mut b = ConstructorBuilder::new(
         cx,
         NativeFunction::from_copy_closure(move |target, args, cx| {
+            if !target.is_undefined() && name.starts_with("HTML") && name.ends_with("Element") {
+                return custom::construct(target, name, cx);
+            }
             if !target.is_undefined() && name == "CSSStyleSheet" {
                 return sheets::rules::construct(args, cx);
             }
@@ -1353,13 +1376,22 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     )?;
     let element = prototype("Element", 1, &node, cx)?;
     let html_element = prototype("HTMLElement", 255, &element, cx)?;
+    bind(&html_element, &[], &["title"], cx)?;
     let select = prototype("HTMLSelectElement", 1, &html_element, cx)?;
     let option = prototype("HTMLOptionElement", 1, &html_element, cx)?;
     let optgroup = prototype("HTMLOptGroupElement", 1, &html_element, cx)?;
     let form = prototype("HTMLFormElement", 1, &html_element, cx)?;
     let (node_list, html_collection) = lists::install(cx)?;
     let options = prototype("HTMLOptionsCollection", 255, &html_collection, cx)?;
-    let controls = validity::install(&html_element, &select, &form, cx)?;
+    let mut controls = validity::install(&html_element, &select, &form, cx)?;
+    for (tag, name) in [
+        ("P", "HTMLParagraphElement"),
+        ("DIV", "HTMLDivElement"),
+        ("SPAN", "HTMLSpanElement"),
+    ] {
+        controls.insert(tag, prototype(name, 1, &html_element, cx)?);
+    }
+    custom::install(&html_element, cx)?;
     select::install(&select, &option, &optgroup, &form, &options, cx)?;
     let body = prototype("HTMLBodyElement", 1, &html_element, cx)?;
     let offscreen = canvas::install(&host, cx)?;
@@ -1548,6 +1580,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         bind(
             p,
             &[
+                ("moveBefore", 2),
                 ("append", 0),
                 ("prepend", 0),
                 ("replaceChildren", 0),

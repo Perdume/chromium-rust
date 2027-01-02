@@ -1,4 +1,4 @@
-# Chromium Rust 0.86.0
+# Chromium Rust 0.87.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -377,6 +377,27 @@ console.log(map.getAll("transition-duration").join(", ")); // 1s, 2s
 ```
 
 `map.get()`으로 읽은 값을 고치면 해당 객체만 바뀝니다. `map.set()`으로 다시 지정하면 요소에 반영됩니다. 너비가 50%인 요소의 경우 `computedStyleMap().get("width")`가 백분율을 유지할 때 `getComputedStyle()`은 레이아웃에서 정한 픽셀 너비를 반환할 수 있습니다.
+
+0.87.0에서는 `customElements.define()`으로 등록한 클래스가 문서에 이미 있는 요소에도 적용됩니다. 아래 예제는 `size` 속성이 바뀔 때마다 초록색 막대의 너비를 조절합니다. 실행 후 탭 제목은 `80px`입니다.
+
+```html
+<!doctype html><style>length-bar { display: block; height: 10px; background: green }</style>
+<length-bar size="20"></length-bar>
+<script>
+class LengthBar extends HTMLElement {
+  static observedAttributes = ["size"];
+  attributeChangedCallback(name, oldValue, value) {
+    this.attributeStyleMap.set("width", CSS.px(Number(value)));
+  }
+}
+customElements.define("length-bar", LengthBar);
+const bar = document.querySelector("length-bar");
+bar.setAttribute("size", "80");
+document.title = getComputedStyle(bar).width;
+</script>
+```
+
+`whenDefined()`로 등록을 기다리고 `get()`과 `getName()`으로 이름과 생성자를 찾을 수 있습니다. 분리된 하위 트리에는 `upgrade()`를 사용할 수 있습니다. 같은 문서 안에서 `moveBefore()`로 요소를 옮기면 포커스가 유지됩니다. 요소에 `connectedMoveCallback()`이 있으면 이동 시 이 메서드를 호출합니다. 별도 창과 문서 사이의 동작, 폼 연동과 ShadowRoot별 레지스트리는 아직 불완전합니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

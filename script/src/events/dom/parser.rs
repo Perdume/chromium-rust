@@ -319,6 +319,21 @@ pub(super) fn replace(
         o.clone()
     };
     let nodes = parse_nodes(&p, text, false, cx)?;
+    // Fragment parsing queues upgrades even in a detached element.
+    // A connected parent already schedules them through splice.
+    let pending = if custom::active(cx)
+        && !shadow::connected(&p)
+        && get(&p, |n| n.local_name() != "template")
+        && owner(&p)
+            == cx
+                .global_object()
+                .get(js_string!("document"), cx)?
+                .as_object()
+    {
+        nodes.clone()
+    } else {
+        Vec::new()
+    };
     if outer {
         let prev = sibling(o, false, false);
         let next = sibling(o, true, false);
@@ -331,6 +346,9 @@ pub(super) fn replace(
         }
     } else {
         edit::replace_all(&contents(&p, cx), nodes, cx)?;
+    }
+    for root in pending {
+        custom::upgrade_tree(&root, cx);
     }
     Ok(())
 }

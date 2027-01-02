@@ -69,3 +69,5 @@ script/tests/upstream/css-animation-reftests/animation-opacity-pause-and-set-tim
 script/tests/upstream/css-animation-reftests/animation-transform-pause-and-set-time-ref.html whitespace=-blank-at-eof
 script/tests/upstream/effect-timing-baseline/getComputedTiming-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/animation-rate-reftest/reftest-wait.js whitespace=-blank-at-eof
+script/tests/upstream/custom-elements/HTMLElement-constructor-customized-builtins.html whitespace=-blank-at-eof
+script/tests/upstream/custom-elements/HTMLElement-constructor.html whitespace=-blank-at-eof
