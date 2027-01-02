@@ -152,7 +152,7 @@ fn append(entries: &mut FormEntries, o: &JsObject, active: bool, cx: &mut Contex
 }
 
 fn connected(form: &JsObject) -> bool {
-    kind(&root(form)) == 9
+    shadow::connected(form)
 }
 
 // Direct submit skips both constraint validation and the submit event.

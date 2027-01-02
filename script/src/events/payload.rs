@@ -65,6 +65,20 @@ impl<const P: u8> Class for Subclass<P> {
                 get("buttons", cx)?.to_u32(cx)?.into(),
                 get("clientX", cx)?.to_i32(cx)?.into(),
                 get("clientY", cx)?.to_i32(cx)?.into(),
+                {
+                    let value = get("relatedTarget", cx)?;
+                    if value.is_null_or_undefined() {
+                        JsValue::null()
+                    } else {
+                        storage(
+                            &value
+                                .as_object()
+                                .ok_or_else(|| invalid("Expected EventTarget"))?,
+                            cx,
+                        )?;
+                        value
+                    }
+                },
             ]
         } else if P == FORM_DATA {
             let data = get("formData", cx)?
@@ -209,7 +223,7 @@ impl<const P: u8> Class for Subclass<P> {
             Attribute::CONFIGURABLE,
         );
         let keys: &[&str] = if P == MOUSE {
-            &["button", "buttons", "clientX", "clientY"]
+            &["button", "buttons", "clientX", "clientY", "relatedTarget"]
         } else if P == FORM_DATA {
             &["formData"]
         } else if P == SUBMIT {
@@ -262,6 +276,7 @@ impl<const P: u8> Class for Subclass<P> {
 fn create<const P: u8>(name: &str, values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
     let mut e = Event::new(JsString::from(name), cx);
     e.bubbles = matches!(P, FORM_DATA | SUBMIT);
+    e.composed = P == SUBMIT && !values[0].is_null();
     e.cancelable = P == SUBMIT || P == ERROR || (P == REJECTION && name == "unhandledrejection");
     e.fields = Some(Fields { kind: P, values });
     let obj = Event::from_data(e, cx)?;
@@ -356,7 +371,9 @@ pub(super) fn submit(submitter: Option<JsObject>, cx: &mut Context) -> JsResult<
 }
 
 pub(super) fn mouse_click(cx: &mut Context) -> JsResult<JsObject> {
-    let event = create::<MOUSE>("click", vec![0.into(); 4], cx)?;
+    let mut fields = vec![0.into(); 4];
+    fields.push(JsValue::null());
+    let event = create::<MOUSE>("click", fields, cx)?;
     {
         let mut e = event.downcast_mut::<Event>().unwrap();
         e.bubbles = true;
@@ -367,4 +384,21 @@ pub(super) fn mouse_click(cx: &mut Context) -> JsResult<JsObject> {
 }
 pub(super) fn is_click(e: &Event) -> bool {
     e.name == "click" && e.fields.as_ref().is_some_and(|f| f.kind == MOUSE)
+}
+
+// ShadowRootReferenceTarget is enabled for the corresponding Blink tests.
+// A native submit event and its submitter retarget to the same host.
+pub(super) fn local_submit(e: &Event) -> bool {
+    e.fields
+        .as_ref()
+        .is_some_and(|f| f.kind == SUBMIT && !f.values[0].is_null())
+}
+
+pub(super) fn related(e: &Event) -> Option<JsObject> {
+    e.fields.as_ref().filter(|f| f.kind == MOUSE)?.values[4].as_object()
+}
+pub(super) fn set_related(e: &mut Event, value: Option<JsObject>) {
+    if let Some(fields) = e.fields.as_mut().filter(|f| f.kind == MOUSE) {
+        fields.values[4] = nullable(value);
+    }
 }

@@ -377,17 +377,69 @@ fn dispatch(
     let node = receiver
         .downcast_ref::<Target>()
         .is_some_and(|data| data.dom.is_some());
+    let mut clear_target = false;
+    // Freeze targets, slot crossings and closed intervals before callbacks.
+    // A distributed child enters a slot's tree and exits at its host with
+    // its original target, even for a non-composed event.
+    let related = payload::related(&object.downcast_ref::<Event>().unwrap());
+    let mut scopes = vec![(
+        0usize,
+        related.as_ref().map(|r| dom::shadow::retarget(r, receiver)),
+    )];
+    let mut closed = vec![];
     if node {
-        while let Some(parent) = path
-            .last()
-            .unwrap()
-            .downcast_ref::<Target>()
-            .and_then(|d| d.parent.clone())
-        {
-            if load && parent == cx.global_object() {
+        let crosses = {
+            let e = object.downcast_ref::<Event>().unwrap();
+            e.composed && !(trusted && payload::local_submit(&e))
+        };
+        let mut adjusted = 0;
+        let mut slots = Vec::new();
+        loop {
+            let last = path.last().unwrap();
+            let Some(data) = last.downcast_ref::<Target>() else {
+                break;
+            };
+            if data.dom.is_none() {
                 break;
             }
-            path.push(parent);
+            let parent = data.parent.clone();
+            drop(data);
+            let next = if let Some(slot) = dom::slots::assigned_slot(last, false) {
+                slots.push(path.len());
+                slot
+            } else if let Some(parent) = parent {
+                parent
+            } else if let Some(shadow) = dom::shadow::info(last) {
+                let start = slots.pop();
+                if shadow.closed {
+                    closed.push((start.unwrap_or(0), path.len()))
+                }
+                if start.is_none() {
+                    if !crosses {
+                        clear_target = true;
+                        break;
+                    }
+                    adjusted = path.len();
+                }
+                shadow.host.clone()
+            } else {
+                break;
+            };
+            if load && next == cx.global_object() {
+                break;
+            }
+            let relative = related.as_ref().map(|r| dom::shadow::retarget(r, &next));
+            let target_node = if adjusted == path.len() {
+                &next
+            } else {
+                &path[adjusted]
+            };
+            if relative.as_ref() == Some(target_node) && related.as_ref() != Some(receiver) {
+                clear_target = true;
+                break;
+            }
+            path.push(next);
+            scopes.push((adjusted, relative));
         }
     }
     {
@@ -395,6 +447,7 @@ fn dispatch(
         e.trusted = trusted;
         e.target = Some(target.clone());
         e.path = path.clone();
+        e.closed_ranges = closed;
     }
     let activation = if node && payload::is_click(&object.downcast_ref::<Event>().unwrap()) {
         path.iter()
@@ -404,15 +457,39 @@ fn dispatch(
         None
     };
     if node {
-        for item in path.iter().skip(1).rev() {
-            invoke(item, object, 1, Some(true), cx);
-        }
-        invoke(receiver, object, 2, Some(true), cx);
-        invoke(receiver, object, 2, Some(false), cx);
-        if bubbles {
-            for item in path.iter().skip(1) {
-                invoke(item, object, 3, Some(false), cx);
+        let visit = |index: usize, capture: bool, cx: &mut Context| {
+            let (adjusted, ref relative) = scopes[index];
+            let at_target = adjusted == index;
+            if !capture && !bubbles && !at_target {
+                return;
             }
+            {
+                let mut e = object.downcast_mut::<Event>().unwrap();
+                e.target = Some(
+                    if adjusted == 0 {
+                        target
+                    } else {
+                        &path[adjusted]
+                    }
+                    .clone(),
+                );
+                e.path_index = index;
+                payload::set_related(&mut e, relative.clone());
+            }
+            let phase = if at_target {
+                2
+            } else if capture {
+                1
+            } else {
+                3
+            };
+            invoke(&path[index], object, phase, Some(capture), cx);
+        };
+        for i in (0..path.len()).rev() {
+            visit(i, true, cx);
+        }
+        for i in 0..path.len() {
+            visit(i, false, cx);
         }
     } else {
         invoke(receiver, object, 2, None, cx);
@@ -421,6 +498,23 @@ fn dispatch(
     e.current = None;
     e.phase = 0;
     e.path.clear();
+    e.closed_ranges.clear();
+    e.path_index = 0;
+    payload::set_related(
+        &mut e,
+        if clear_target {
+            None
+        } else {
+            scopes.last().and_then(|s| s.1.clone())
+        },
+    );
+    if clear_target {
+        e.target = None
+    } else if let Some(&(index, _)) = scopes.last()
+        && index != 0
+    {
+        e.target = Some(path[index].clone());
+    }
     e.stopped = false;
     e.immediate = false;
     let allowed = !e.canceled;

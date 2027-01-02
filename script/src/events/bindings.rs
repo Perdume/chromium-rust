@@ -13,6 +13,7 @@ fn handlers(proto: &JsObject, cx: &mut Context) -> JsResult<()> {
         "input",
         "submit",
         "formdata",
+        "slotchange",
         "invalid",
         "reset",
         "focus",

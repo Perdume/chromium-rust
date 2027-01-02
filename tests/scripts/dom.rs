@@ -484,12 +484,9 @@ fn attributes_namespace_regressions() {
     let result: serde_json::Value = serde_json::from_str(&title).unwrap();
     assert_eq!(result["status"], 0);
     assert_eq!(result["count"], 24);
-    // Track the two missing platform behaviors separately from the passing
-    // WPT suite. Any new failure or duplicate is a regression.
-    let mut remaining = vec![
-        "A namespaced slot attribute does not assign a slot",
-        "A namespaced src attribute does not navigate an iframe",
-    ];
+    // A namespaced slot is now ignored during distribution. Keep the
+    // remaining iframe navigation failure visible.
+    let mut remaining = vec!["A namespaced src attribute does not navigate an iframe"];
     for failure in result["failures"].as_array().unwrap() {
         let name = failure[0].as_str().unwrap();
         let Some(i) = remaining.iter().position(|n| *n == name) else {
@@ -1061,6 +1058,7 @@ fn submission_wpt() {
             ("has-formelement.html", 3),
             ("input-type-checkbox.html", 7),
             ("radio-click-events.html", 4),
+            ("radio-disconnected-group-owner.html", 8),
             ("radio-groupname-case.html", 7),
             ("radio-input-cancel.html", 2),
             ("radio-morphed.html", 1),
@@ -1069,55 +1067,160 @@ fn submission_wpt() {
             ("set-formelement.html", 8),
         ],
         &[],
-        90,
+        98,
     );
 }
 
 #[test]
 fn submission_shadow_regressions() {
-    use super::events::{HARNESS, REPORT};
-    let (radio, _) = super::modules::serve_raw("/radio.html", |path, _, _, _| {
-        let (mime, data) = match path {
-            "/resources/testharness.js" => ("text/javascript", HARNESS),
-            "/resources/testharnessreport.js" => ("text/javascript", REPORT),
-            "/radio.html" => (
-                "text/html",
-                include_str!(
-                    "../../script/tests/upstream/dom-form-data-partial/radio-disconnected-group-owner.html"
-                ),
-            ),
-            _ => panic!("unexpected request {path}"),
-        };
-        ("200 OK".into(), mime.into(), data.as_bytes().to_vec())
-    });
-    let radio: serde_json::Value = serde_json::from_str(&radio).unwrap();
-    let submit = super::file_api::run(vec![
-        include_str!("../../script/tests/upstream/dom-form-data-partial/SubmitEvent.window.js")
-            .to_owned(),
+    let result = super::file_api::run(vec![
+        include_str!("../../script/tests/upstream/SubmitEvent.window.js").to_owned(),
     ]);
-    // Run the whole files and account for the two cases requiring attachShadow.
-    for (result, count, missing) in [
-        (
-            radio,
-            8,
-            "Shadow roots in disconnected trees can serve as radio group containers.",
-        ),
-        (
-            submit,
-            7,
-            "SubmitEvent.submitter remains set after dispatch in a shadow tree",
-        ),
-    ] {
-        assert_eq!(result["status"], 0, "{result}");
-        assert_eq!(result["count"], count, "{result}");
-        assert_eq!(result["failures"].as_array().unwrap().len(), 1, "{result}");
-        assert_eq!(result["failures"][0][0], missing, "{result}");
-        assert!(
-            result["failures"][0][1]
-                .as_str()
-                .unwrap()
-                .contains("not a callable function"),
-            "{result}"
-        );
-    }
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":7,"failures":[]})
+    );
+}
+
+#[test]
+fn shadow_wpt() {
+    super::events::run_wpt(
+        "dom-shadow",
+        &[
+            ("Document-prototype-adoptNode.html", 2),
+            ("Document-prototype-importNode.html", 2),
+            ("Element-interface-attachShadow.html", 6),
+            ("Element-interface-shadowRoot-attribute.html", 3),
+            ("Extensions-to-Event-Interface.html", 16),
+            ("HTMLSlotElement-interface.html", 18),
+            ("Node-prototype-cloneNode.html", 4),
+            ("ShadowRoot-interface.html", 12),
+            ("Slottable-mixin.html", 4),
+            (
+                "assign-slottables-after-removing-shadow-tree-from-document.html",
+                1,
+            ),
+            ("attach-shadow-non-html-namespace.html", 304),
+            ("event-inside-slotted-node.html", 20),
+            ("form-control-form-attribute.html", 3),
+            ("getElementById-dynamic-001.html", 1),
+            ("getElementById-dynamic-002.html", 1),
+            ("imperative-slot-api-cross-shadow-root.html", 2),
+            ("imperative-slot-api-disconnected.html", 1),
+            ("imperative-slot-api-slotchange.html", 13),
+            ("imperative-slot-api.html", 16),
+            ("input-type-radio.html", 1),
+            ("inserting-fragment-under-shadow-host.html", 1),
+            ("shadow-root-clonable.html", 6),
+            ("slotchange-event.html", 32),
+            ("slotchange.html", 17),
+            ("slots-fallback-in-document.html", 2),
+            ("slots-fallback.html", 13),
+            ("slots-outside-shadow-dom.html", 1),
+            ("slots.html", 26),
+        ],
+        &[
+            "common.js",
+            "resources/event-path-test-helpers.js",
+            "resources/shadow-dom.js",
+        ],
+        528,
+    );
+}
+
+#[test]
+fn shadow_boundaries() {
+    let result=super::file_api::run(vec![r#"
+    test(()=>{
+        const h=document.createElement('div'), root=h.attachShadow({mode:'open'});
+        const child=root.appendChild(document.createElement('section'));
+        const hidden=child.attachShadow({mode:'closed',clonable:true});
+        hidden.innerHTML='<input id="k">';
+        const input=hidden.firstChild;
+        assert_equals(child.shadowRoot,null);
+        assert_equals(hidden.parentNode,null);
+        assert_false(h.contains(child));
+        assert_false(input.isConnected);
+        assert_equals(input.getRootNode(),hidden);
+        assert_equals(input.getRootNode({composed:true}),h);
+        assert_throws_dom("HierarchyRequestError",()=>hidden.append(h));
+        assert_throws_dom("HierarchyRequestError",()=>hidden.append(root));
+        document.body.append(h);
+        assert_true(input.isConnected);
+        assert_equals(input.getRootNode({composed:true}),document);
+        assert_equals(document.getElementById('k'),null);
+        input.focus();
+        assert_equals(document.activeElement,h);
+        assert_equals(root.activeElement,child);
+        assert_equals(hidden.activeElement,input);
+        h.remove();
+        document.body.append(h);
+        assert_equals(root.activeElement,null);
+        assert_equals(hidden.activeElement,null);
+        assert_equals(document.activeElement,document.body);
+        const other=document.implementation.createHTMLDocument();
+        other.adoptNode(h);
+        assert_false(input.isConnected);
+        assert_equals(input.ownerDocument,other);
+        assert_equals(hidden.ownerDocument,other);
+        assert_equals(input.getAttributeNode("id").ownerDocument,other);
+    },"Host ancestry, focus and adoption span nested roots while selectors do not");
+    test(()=>{
+        const h=document.createElement("div");
+        const r=h.attachShadow({mode:"closed"});
+        const button=r.appendChild(document.createElement("button"));
+        const seen=[];
+        h.addEventListener("x",e=>{
+            seen.push(e.eventPhase,e.target===h,e.composedPath().length);
+            button.remove();
+        },true);
+        r.addEventListener("x",e=>seen.push(e.eventPhase,e.target===button,e.composedPath().length),true);
+        h.addEventListener("x",e=>seen.push(e.eventPhase,e.target===h,e.composedPath().length));
+        const evt=new Event("x",{composed:true});
+        button.dispatchEvent(evt);
+        assert_array_equals(seen,[2,true,1,1,true,3,2,true,1]);
+        assert_equals(evt.target,h);
+        assert_array_equals(evt.composedPath(),[]);
+        r.append(button);
+        const local=new Event("x",{bubbles:true});
+        button.dispatchEvent(local);
+        assert_equals(local.target,null);
+    },"Capture freezes closed paths before a callback moves the target");
+    test(()=>{
+        const h=document.createElement("span");
+        h.innerHTML='<template shadowrootmode=open><span>inert</span></template>';
+        assert_equals(h.shadowRoot,null);
+        h.setHTMLUnsafe('<template shadowrootmode=open shadowrootclonable><b>first</b></template>');
+        const root=h.shadowRoot;
+        assert_equals(root.innerHTML,"<b>first</b>");
+        assert_throws_dom("NotSupportedError",()=>h.attachShadow({mode:"closed"}));
+        const copy=document.importNode(h,false);
+        assert_equals(copy.shadowRoot.innerHTML,root.innerHTML);
+        assert_not_equals(copy.shadowRoot,root);
+        assert_equals(h.attachShadow({mode:"open"}),root);
+        assert_equals(root.innerHTML,"");
+        assert_throws_dom("NotSupportedError",()=>h.attachShadow({mode:"open"}));
+    },"Only an existing declarative root of matching mode can be reattached");
+    test(()=>{
+        const h=document.createElement("div");
+        const root=h.attachShadow({mode:"open"});
+        const list=root.styleSheets;
+        root.innerHTML='<style>p{color:red}</style><style type="text/plain">no</style>';
+        assert_true(list instanceof StyleSheetList);
+        assert_equals(list.length,0);
+        document.body.append(h);
+        assert_equals(list.length,1);
+        assert_equals(list[0].ownerNode,root.firstChild);
+        assert_true(list[0] instanceof CSSStyleSheet);
+        assert_equals(list.item(0),root.firstChild.sheet);
+        assert_equals(list.item(1),null);
+        assert_equals(document.styleSheets.length,0);
+        h.remove();
+        assert_equals(list.length,0);
+    },"Inline stylesheet lists are live and confined to the owning tree");
+    "#.to_owned()]);
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":4,"failures":[]})
+    );
 }

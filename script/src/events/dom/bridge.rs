@@ -192,6 +192,7 @@ pub fn resume(
             }
         }
     }
+    shadow::declarative(&nodes[old..], cx)?;
     for o in &nodes[old..] {
         scripts::parsed(o);
     }
@@ -224,6 +225,7 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
         }
         initialize(data, i, o, doc, cx)?;
     }
+    shadow::declarative(nodes, cx)?;
     for o in nodes {
         scripts::parsed(o);
     }

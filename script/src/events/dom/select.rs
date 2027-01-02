@@ -74,7 +74,7 @@ fn select_of(option: &JsObject) -> Option<JsObject> {
 }
 pub(super) fn form_of(select: &JsObject) -> Option<JsObject> {
     if let Some(id) = attr(select, "form")
-        && kind(&root(select)) == 9
+        && shadow::connected(select)
     {
         if id.is_empty() {
             return None;

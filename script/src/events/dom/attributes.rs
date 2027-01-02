@@ -227,7 +227,18 @@ fn change(
     let checkable =
         (plain && matches!(key, "type" | "checked" | "name" | "form") && select::tag(o, "INPUT"))
             .then(|| key.to_owned());
+    let mut slots = slots::Snapshot::default();
+    if plain
+        && key == "slot"
+        && let Some(p) = parent(o)
+    {
+        slots.watch(&p)
+    }
+    if plain && key == "name" && select::tag(o, "SLOT") {
+        slots.watch(o)
+    }
     store(o, i, name, value, replacement);
+    slots.signal(cx);
     if let Some(key) = checkable {
         validity::checkable::changed(o, &key);
     }

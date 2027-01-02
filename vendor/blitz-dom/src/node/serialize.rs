@@ -119,7 +119,7 @@ impl Node {
     /// Example output:
     ///
     /// ```text
-    /// <html><head /><body><main id="main"><div class="arbitrary-class" /></main></body></html>
+    /// <html><head></head><body><main id="main"><div class="arbitrary-class"></div></main></body></html>
     /// ```
     pub fn outer_html(&self) -> String {
         let mut output = String::new();
@@ -175,7 +175,13 @@ impl Node {
     fn write_outer_html_in_style(&self, writer: &mut String, opts: SerializeOpts, nesting: usize) {
         const INDENT: &str = "  ";
         let style = opts.style;
-        let has_children = !self.children.is_empty();
+        // Templates hold a separate DocumentFragment. Its contents must
+        // survive serialization and reparsing, including nested templates.
+        let children = self
+            .element_data()
+            .and_then(|el| el.template_contents)
+            .map_or(&self.children, |id| &self.tree()[id].children);
+        let has_children = !children.is_empty();
         let current_color = opts
             .resolve_current_color
             .then(|| self.primary_styles())
@@ -290,7 +296,30 @@ impl Node {
                 {
                     writer.push_str(" style=\"background-color:initial!important\"");
                 }
-                if !has_children {
+                // In HTML a self-closing slash on e.g. an empty slot is
+                // ignored and subsequent siblings would become its children.
+                let close = has_children
+                    || (!opts.xml_namespaces
+                        && matches!(style, OutputStyle::Normal)
+                        && data.name.ns == ns!(html)
+                        && !matches!(
+                            data.name.local.as_ref(),
+                            "area"
+                                | "base"
+                                | "br"
+                                | "col"
+                                | "embed"
+                                | "hr"
+                                | "img"
+                                | "input"
+                                | "link"
+                                | "meta"
+                                | "param"
+                                | "source"
+                                | "track"
+                                | "wbr"
+                        ));
+                if !close {
                     writer.push_str(" /");
                 }
                 writer.push('>');
@@ -298,8 +327,8 @@ impl Node {
                     writer.push('\n');
                 }
 
-                if has_children {
-                    for &child_id in &self.children {
+                if close {
+                    for &child_id in children {
                         self.tree()[child_id].write_outer_html_in_style(writer, opts, nesting + 1);
                     }
 

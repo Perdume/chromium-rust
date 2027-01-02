@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 struct Queue {
     serial: u64,
     active: BTreeMap<u64, JsObject>,
+    slots: Vec<JsObject>,
 }
 fn queue(cx: &mut Context) -> &mut Queue {
     cx.host_defined_mut().get_mut::<Queue>().unwrap()
@@ -216,14 +217,25 @@ impl Class for Observer {
 
 fn activate(obj: &JsObject, cx: &mut Context) {
     let priority = obj.downcast_ref::<Observer>().unwrap().priority;
-    let pending = &mut queue(cx).active;
-    let first = pending.is_empty();
-    pending.insert(priority, obj.clone());
+    let q = queue(cx);
+    let first = q.active.is_empty() && q.slots.is_empty();
+    q.active.insert(priority, obj.clone());
+    if first {
+        cx.enqueue_job(PromiseJob::new(deliver).into())
+    }
+}
+pub(super) fn signal_slot(slot: JsObject, cx: &mut Context) {
+    let q = queue(cx);
+    let first = q.active.is_empty() && q.slots.is_empty();
+    if !q.slots.contains(&slot) {
+        q.slots.push(slot);
+    }
     if first {
         cx.enqueue_job(PromiseJob::new(deliver).into())
     }
 }
 fn deliver(cx: &mut Context) -> JsResult<JsValue> {
+    let slots = std::mem::take(&mut queue(cx).slots);
     // Snapshot the set, not each record queue. An earlier callback may add
     // records to a later observer or disconnect it before its turn.
     for obj in std::mem::take(&mut queue(cx).active).into_values() {
@@ -239,6 +251,12 @@ fn deliver(cx: &mut Context) -> JsResult<JsValue> {
         if let Err(e) = callback.call(&this, &[records, this.clone()], cx) {
             crate::report_exception(e, cx)
         }
+    }
+    for slot in slots {
+        let mut event = Event::new(js_string!("slotchange"), cx);
+        event.bubbles = true;
+        let object = Event::from_data(event, cx)?;
+        dispatch(&slot, &slot, &object, true, cx)?;
     }
     Ok(JsValue::undefined())
 }

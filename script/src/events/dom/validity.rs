@@ -695,10 +695,10 @@ pub(super) fn install(
 // Limited to connected HTML controls. A focus handler can synchronously
 // transfer focus again, so never carry a mutable document borrow into JS.
 pub(super) fn focused(doc: &JsObject) -> Option<JsObject> {
-    get(doc, |n| n.focused.clone()).filter(|v| root(v) == *doc)
+    get(doc, |n| n.focused.clone()).filter(|v| shadow::including_root(v) == *doc)
 }
 pub(super) fn focus(o: &JsObject, enter: bool, cx: &mut Context) -> JsResult<JsValue> {
-    let Some(doc) = owner(o).filter(|d| root(o) == *d) else {
+    let Some(doc) = owner(o).filter(|d| shadow::including_root(o) == *d) else {
         return Ok(JsValue::undefined());
     };
     let old = focused(&doc);
@@ -713,6 +713,7 @@ pub(super) fn focus(o: &JsObject, enter: bool, cx: &mut Context) -> JsResult<JsV
     let fire = |v: &JsObject, key: &str, cx: &mut Context| -> JsResult<()> {
         let mut event = Event::new(JsString::from(key), cx);
         event.bubbles = matches!(key, "focusin" | "focusout");
+        event.composed = true;
         let e = Event::from_data(event, cx)?;
         dispatch(v, v, &e, true, cx)?;
         Ok(())
@@ -722,7 +723,7 @@ pub(super) fn focus(o: &JsObject, enter: bool, cx: &mut Context) -> JsResult<JsV
         fire(&v, "blur", cx)?;
         fire(&v, "focusout", cx)?
     }
-    if enter && focused(&doc).is_none() && root(o) == doc {
+    if enter && focused(&doc).is_none() && shadow::including_root(o) == doc {
         update(&doc, |n| n.focused = Some(o.clone()));
         fire(o, "focus", cx)?;
         if focused(&doc).as_ref() == Some(o) {

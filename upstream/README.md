@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,051개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,111개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -29,7 +29,8 @@
 - 원본의 `fetch_font_face_rules`는 스타일시트에서 찾은 모든 글꼴을 미리 요청합니다. `src/net.rs`에서 이 요청에 `Sec-Fetch-Dest: font`를 표시합니다. 브라우저의 `src/network.rs`는 글꼴 선택기가 있는 문서에서 이 표시를 읽고 중복 요청을 전송하지 않습니다. 페이지의 직접적인 Fetch API 호출과 이미지 요청은 이 경로를 거치지 않습니다.
 - 0.67.0에서 `src/stylo/dom.rs`의 `:valid`, `:invalid` 판정을 DOM 요소의 유효성 상태와 연결했습니다.
 - 0.68.0에서 `src/stylo/dom.rs`의 체크박스 상태를 `:indeterminate`와 연결했습니다. `assets/default.css`는 체크박스와 라디오 버튼에 기본 모양을 지정합니다. `paint/src/render/form_controls.rs`는 체크박스의 중간 상태를 가로선으로 표시하고 `appearance: none`이면 기본 모양을 그리지 않습니다.
-- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 세 개의 차이를 출력합니다.
+- 0.69.0에서 `src/node/serialize.rs`가 HTML을 직렬화할 때 중첩된 template의 별도 문서 조각을 읽도록 수정했습니다. 빈 slot 등 종료 태그가 필요한 요소에는 종료 태그를 써서 다시 파싱할 때 형제 관계를 보존합니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 네 개의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -92,6 +93,9 @@
 | Blink core/fileapi/file_reader.cc, file_reader_data.cc, core/events/progress_event.cc | script/src/events/{reader,payload}.rs, script/src/timers/mod.rs | 읽기 상태 전환, 중단과 재진입, 진행 이벤트, 바이트 버퍼 및 바이너리 문자열, 텍스트와 데이터 URL 변환 |
 | Blink modules/encoding/text_encoder.cc, text_decoder.cc | script/src/blob/{encoder,decoder}.rs | UTF-16 단위 수와 UTF-8 바이트 수, 분할 입력과 오류 처리, BOM 옵션. 라벨 표와 코덱은 encoding_rs 사용 |
 | Blink core/messaging/message_channel.cc, message_port.cc, core/events/message_event.cc, bindings/core/v8/serialization/post_message_helper.cc, v8_script_value_serializer.cc, v8_script_value_deserializer.cc, serialized_script_value.cc, V8 src/objects/value-serializer.cc | script/src/events/messaging/{mod,clone}.rs, script/src/events/payload.rs | 두 포트 연결, 전송 목록 확인, 큐 이전, 객체 그래프, 가변 버퍼와 뷰 복사. V8의 WriteJSMap, WriteJSSet, WriteJSError에 따른 순서와 순환 참조 처리. 문서 안에서 Rust 객체로 전달 |
+| Blink core/dom/{element,node,shadow_root,tree_scope,tree_scope_adopter,slot_assignment}, core/html/html_slot_element | script/src/events/dom/{shadow,slots,edit,bridge,mod}.rs | 루트 생성, 트리별 검색, 복제와 문서 이동, 이름과 수동 배정, 대체 콘텐츠 |
+| Blink core/dom/events/{event_path,event_dispatcher}, core/dom/mutation_observer | script/src/events/{mod,event,payload,dom/mutations}.rs | 이벤트 대상과 경로 조정, 닫힌 루트 필터링, slotchange 전달 |
+| Blink core/css/{style_sheet_list,style_sheet,css_style_sheet}, core/html/html_style_element | script/src/events/dom/sheets.rs | 연결된 인라인 스타일시트 목록과 소유 노드 |
 | Blink core/html/forms/{form_data,form_data_event,submit_event,html_form_element,html_select_element,html_button_element,input_type,base_checkable_input_type,hidden_input_type,submit_input_type,image_input_type}, core/loader/form_submission | script/src/events/dom/validity/{submission,checkable}.rs, script/src/web_url/params/body.rs, script/src/main.rs, src/{engine,script}.rs | 폼의 항목 순서, 제출 버튼, 체크 상태, 이벤트 취소와 GET 탐색 |
 | Blink core/html/forms/{listed_element,validity_state,html_form_element,html_form_control_element,html_field_set_element,html_button_element,html_output_element}, core/html/html_object_element | script/src/events/dom/{validity,select,lists,bridge}.rs, src/script/tree.rs | 검사 대상, 첫 legend 예외, 폼 소유자와 목록, 사용자 지정 오류, invalid 및 submit 이벤트, CSS 상태 |
 | Blink core/html/forms/{html_input_element,html_text_area_element,text_control_element,input_type,step_range}, 각 입력 유형의 ValueMissing, TypeMismatch, PatternMismatch, ParseToNumber | script/src/events/dom/validity.rs, script/src/events/dom/validity/limits.rs | 필수 값과 라디오 그룹, 이메일과 URL, 패턴, 날짜·시간·숫자 범위와 간격 |
@@ -248,6 +252,7 @@ done
 ./upstream/compare-select.sh ../reference
 ./upstream/compare-validity.sh ../reference
 ./upstream/compare-entry-list.sh ../reference
+./upstream/compare-shadow.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -420,13 +425,14 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-shadow.sh`는 고정된 Blink 소스에서 `IsValidShadowHostName`, `Node::TreeRoot`, `Node::ShadowIncludingRoot`, `Node::getRootNode` 본문을 추출합니다. WPT의 HTML 태그 이름 111개를 소문자와 대문자로 비교합니다. 16단계로 중첩한 트리에서 문서 연결 여부 두 가지, 노드 50개, composed 생략과 false 및 true를 조합해 루트 조회 300건을 비교합니다. C++ 어댑터가 각 노드의 부모, 호스트, 문서 및 트리 소속을 제공합니다. 사용자 정의 요소 이름과 화면 배치는 이 비교에서 제외합니다.
 - `compare-entry-list.sh`는 선택 목록, 버튼, 일반 입력, 체크박스, 숨겨진 입력, 제출 및 이미지 입력을 처리하는 Blink 함수 본문 9개를 추출합니다. 제출 버튼, 이름 유무, 체크 상태, 텍스트 방향, 옵션별 선택 및 비활성 상태 등을 조합한 4,096가지 경우에 Rust가 만든 이름과 값의 순서를 대조합니다. C++ 어댑터에서 컨트롤의 순서와 이미지 좌표 (0, 0)를 고정합니다. 이 비교에서는 레이아웃, 이벤트, 파일 내용과 네트워크 전송을 검사하지 않습니다.
 - `compare-validity.sh`는 Blink의 `HTMLSelectElement`, `ListedElement`, `ValidityState`에서 함수 본문 10개를 추출합니다. 옵션 두 개에 대해 multiple, required, disabled, 사용자 지정 오류, size 0~3, 선두 hr, 첫 값의 유무, 각 옵션의 선택 여부를 조합한 1,024가지 상태를 비교합니다. 비교 항목은 안내 옵션 여부, 필수 값 누락, 사용자 지정 오류, 유효성, 메시지의 종류입니다. C++ 어댑터는 첫 목록 항목과 검사 대상 여부를 제공하고 지역별 문구 대신 메시지의 종류만 구분합니다. 실제 선택 변경은 별도의 `compare-select.sh`에서 비교합니다.
 - `tests/scripts/dom.rs`는 `dom-validity`의 WPT HTML 원본 46개와 `support/validator.js`로 933건을 검사합니다. 별도 테스트는 검사 도중 다른 입력란을 제거하고 새로 추가하는 경우, 폼 외부의 입력란, submitter 검사, 중첩 호출, 사용자 지정 메시지의 줄바꿈과 UTF-16 처리를 확인합니다. 렌더링 테스트에서는 옵션 선택과 사용자 지정 오류 변경 전후에 form과 fieldset의 배경색을 픽셀로 비교합니다.
 - `compare-select.sh`는 Blink의 `HTMLSelectElement`와 `HTMLOptionElement`에서 초기화, 인덱스 조회와 설정, 선택 상태 변경을 담당하는 함수 본문 9개를 추출합니다. 세 옵션의 기본값과 비활성 여부, multiple과 size를 조합한 256가지 목록에서 인덱스 5개와 선택 조작 8가지를 적용합니다. 각 순서에서 초기화 직후, 인덱스 설정 후, 옵션별 대입 후와 다시 초기화한 뒤 총 61,440개 상태를 대조합니다. 각 상태에는 첫 선택 인덱스와 각 옵션의 선택 여부 및 스크립트 대입으로 기본값과 분리됐는지가 포함됩니다. C++ 어댑터는 평면 목록을 사용하며 팝업, 스타일, 접근성, 자동 완성과 이벤트 전달을 생략합니다.
 - `tests/scripts/dom.rs`는 `dom-select`의 WPT 원본 29개와 도우미 파일 1개로 194건을 검사합니다. 별도 검사에서는 폼 초기화 취소와 재진입, 다른 목록으로 이동, 네임스페이스, 잘못된 인덱스와 삽입 위치를 다룹니다. 두 프레임에서 `option:checked`의 조회 결과와 픽셀을 확인합니다. `src/engine.rs`에서는 `examples/palette.html`의 다음 잉크, 옵션, 초기화를 차례로 클릭해 텍스트와 색을 비교합니다.
 - `compare-attributes.sh`는 Blink의 `NamedNodeMap::NamedPropertyEnumerator`, `NamedPropertyQuery`, `AttributeCollection::FindHinted`와 `FindWithPrefix` 본문을 추출합니다. 요소와 문서의 HTML 여부에 따라 네 속성에 대소문자, 접두사, 비ASCII 문자, 숫자와 메서드 이름을 조합합니다. 16,384가지 입력에서 각 이름의 존재 여부, 처음 나온 순서, 원래 이름과 소문자 힌트로 조회한 인덱스 131,072개를 비교합니다. 테스트 어댑터는 Blink의 문자열과 배열을 단순화하며 열거 결과에서 중복을 제거합니다. 프로토타입에 같은 이름이 있는 경우는 JS 테스트에서 별도로 검사합니다.
-- `tests/scripts/dom.rs`에서 `dom-attributes`의 WPT 원본 11개 파일과 도우미 2개를 사용해 131건을 검사합니다. `dom-attributes-partial/namespaced-attribute-mutations.html`에서는 24건 중 22건이 통과했습니다. `attributes_namespace_regressions`는 실패한 2건의 이름을 확인하며 추가 실패를 감지합니다. 슬롯 배정과 iframe 주소 처리가 남아 있습니다. 이름공간이 있는 type과 selected 속성은 입력 유형과 옵션의 선택 상태를 바꾸지 않습니다. 접두사를 바꾸는 `setAttributeNodeNS`는 Blink의 `Element::SetAttributeInternal`처럼 기존 속성의 이름을 유지하고 값과 노드 연결을 바꿉니다. `AttributeCollection::FindHinted`는 접두사가 없는 속성을 먼저 찾습니다. 이 때문에 WPT와 다른 3건은 `dom-attributes-baseline/Element-setAttributeNodeNS-expected.txt`와 실패 문구까지 비교합니다. 이 세 건은 표준 통과 수에서 제외합니다.
+- `tests/scripts/dom.rs`에서 `dom-attributes`의 WPT 원본 11개 파일과 도우미 2개를 사용해 131건을 검사합니다. `dom-attributes-partial/namespaced-attribute-mutations.html`에서는 24건 중 23건이 통과합니다. `attributes_namespace_regressions`는 이름공간이 있는 slot 속성이 배정에 영향을 주지 않는지 검사하고 iframe 주소 처리에서 남은 실패 한 건의 이름을 확인합니다. 이름공간이 있는 type과 selected 속성은 입력 유형과 옵션의 선택 상태를 바꾸지 않습니다. 접두사를 바꾸는 `setAttributeNodeNS`는 Blink의 `Element::SetAttributeInternal`처럼 기존 속성의 이름을 유지하고 값과 노드 연결을 바꿉니다. `AttributeCollection::FindHinted`는 접두사가 없는 속성을 먼저 찾습니다. 이 때문에 WPT와 다른 3건은 `dom-attributes-baseline/Element-setAttributeNodeNS-expected.txt`와 실패 문구까지 비교합니다. 이 세 건은 표준 통과 수에서 제외합니다.
 - `src/script.rs`와 `script/src/events/dom/bridge.rs`는 파서에서 속성 순서와 네임스페이스를 스크립트 엔진으로 전송합니다. `inline.rs`와 `src/script/tree.rs`는 일반 style 속성의 대입·제거를 화면에 반영합니다. 이름공간이 있는 동명 속성은 스타일, 이미지 요청이나 스크립트 준비를 시작하지 않습니다.
 - `compare-collections.sh`는 고정된 Blink의 `HTMLCollection::UpdateIdNameCache`, `namedItem`, `SupportedPropertyNames`를 추출합니다. 3개 요소에 HTML 여부와 id, name을 각각 할당합니다. 빈 문자열과 세 이름으로 만든 32,768개 조합에서 네 가지 조회 결과와 중복을 제외한 열거 순서를 비교합니다. C++ 자료구조와 메모리 할당을 단순화했으며 `document.all`은 이 비교에 포함하지 않습니다.
 - `tests/scripts/dom.rs`에서 HTMLCollection, NodeList와 두 태그 조회 메서드에 대한 WPT 문서 13개와 Window 스크립트 3개를 실행합니다. 총 128개 중 127개가 표준 기대값과 일치합니다. 나머지 하나는 HTMLCollection을 프로토타입으로 삼은 객체에서 기존 이름에 새 값을 쓰면 원래 요소를 계속 읽는 경우입니다. [Chromium의 공식 결과](https://github.com/chromium/chromium/blob/cabfd9f86d24cac5d80b14fe5922086df8517f4d/third_party/blink/web_tests/external/wpt/dom/collections/HTMLCollection-as-prototype-expected.txt)와 실패 문자열 전체를 비교합니다.
@@ -465,7 +471,7 @@ WebAssembly.Memory는 한 객체당 1,024페이지(64 MiB)로 제한합니다. �
 
 파서가 멈출 때마다 script, style, link를 포함한 요소의 연결 상태를 비교합니다. 한 번에 새 속성과 전체 텍스트 등을 4 MB 예산 안에서 처리합니다. 속성이나 텍스트가 제한을 초과하거나 실행 프로세스가 중단되면 해당 문서의 스크립트 처리를 중지합니다. JS가 사용하는 노드와 이벤트 대상은 부모 정보를 공유합니다. 문서로 보내는 응답은 한 번에 16 MiB 이내이며, 렌더러는 누적 16,384개 요소와 512단계 깊이까지 허용합니다. 요소는 분리한 뒤에도 문서가 닫힐 때까지 보존합니다. 문자와 주석은 부모별로 순서를 보존해 전송합니다. 변경된 부모에서 기존 자식을 분리한 뒤 새 순서로 다시 연결합니다. 최상위 HTML 요소의 교체는 차단합니다. 전체 XML DOM, 사용자 정의 요소 반응, 모든 Range 경계 보정, 모든 Web IDL 바인딩 및 실시간 컬렉션의 모든 속성 동작은 구현하지 않았습니다.
 
-MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽입을 관찰합니다. 파서가 잘못된 마크업을 복구하면서 기존 노드를 재배치하는 경우에는 변경 기록의 순서나 개수가 다를 수 있습니다. slotchange와 사용자 정의 요소 반응은 지원하지 않습니다. 파서는 HTML 조각을 부모 요소의 문맥에서 읽습니다. DOMParser가 만든 분리 문서는 전체 브라우징 컨텍스트가 없으며 외부 리소스와 스크립트를 실행하지 않습니다. XML의 네임스페이스가 있는 속성과 CDATA 보존, 속성 이름에 포함된 고립 서로게이트, 특수 컬렉션의 이름 처리, CSS 선택자 문법과 오류 처리에는 차이가 있습니다. 네임스페이스가 다른 문서 사이에서 노드 이동과 직렬화, SVG 전체 렌더링 일치는 검증하지 못했습니다. 인라인 스타일은 일부 선언만 JS 속성으로 읽을 수 있습니다. CSSStyleDeclaration의 우선순위와 직렬화, 개별 속성 대입을 style 속성 값에 반영하는 처리는 완성되지 않았습니다. Trusted Types 검사도 구현하지 않았습니다. 클래스와 태그 조회는 접근할 때마다 하위 트리를 순회하며 Blink의 캐시 및 무효화 최적화는 구현하지 않았습니다. 호환 모드의 CSS 레이아웃 일치도 검증하지 못했습니다. Range는 Selection, 기하 정보, 모든 문서 경계와 예외 조건을 지원하지 않습니다.
+MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽입을 관찰합니다. 파서가 잘못된 마크업을 복구하면서 기존 노드를 재배치하는 경우에는 변경 기록의 순서나 개수가 다를 수 있습니다. slotchange는 관찰자 콜백이 끝난 뒤 전달합니다. 사용자 정의 요소 반응은 지원하지 않습니다. 파서는 HTML 조각을 부모 요소의 문맥에서 읽습니다. DOMParser가 만든 분리 문서는 전체 브라우징 컨텍스트가 없으며 외부 리소스와 스크립트를 실행하지 않습니다. XML의 네임스페이스가 있는 속성과 CDATA 보존, 속성 이름에 포함된 고립 서로게이트, 특수 컬렉션의 이름 처리, CSS 선택자 문법과 오류 처리에는 차이가 있습니다. 네임스페이스가 다른 문서 사이에서 노드 이동과 직렬화, SVG 전체 렌더링 일치는 검증하지 못했습니다. 인라인 스타일은 일부 선언만 JS 속성으로 읽을 수 있습니다. CSSStyleDeclaration의 우선순위와 직렬화, 개별 속성 대입을 style 속성 값에 반영하는 처리는 완성되지 않았습니다. Trusted Types 검사도 구현하지 않았습니다. 클래스와 태그 조회는 접근할 때마다 하위 트리를 순회하며 Blink의 캐시 및 무효화 최적화는 구현하지 않았습니다. 호환 모드의 CSS 레이아웃 일치도 검증하지 못했습니다. Range는 Selection, 기하 정보, 모든 문서 경계와 예외 조건을 지원하지 않습니다.
 
 0.14에서 실패하던 `MutationObserver-document.html`의 4개 항목은 기본 검사에 포함했습니다. 다음 차이는 통과 수에 포함하지 않았습니다. 아래 경로는 Chromium의 `third_party/blink/web_tests/external/wpt/` 기준입니다.
 
@@ -487,7 +493,7 @@ import map의 integrity 항목은 리디렉션 전 요청 URL로 찾고 최종 �
 
 일반 스크립트의 실행 오류에는 Boa가 보존한 안쪽 JS 프레임의 소스 위치와 인라인 스크립트의 시작 줄을 사용합니다. 구문 오류에는 코드가 한 줄에만 있으면 파서의 줄 번호를 사용합니다. 위치를 모를 때는 0을 반환합니다. 여러 줄의 구문 오류, HTML 안에서 시작하는 첫 줄의 열 오프셋, 동적으로 생성한 함수, 의존 모듈 실행 오류와 Promise 거부 처리에는 차이가 남아 있습니다. 임의 객체의 오류 메시지를 만들 때 사용자 정의 getter와 toString을 호출하지 않습니다. V8과의 모든 메시지 문구 일치, 중첩 예외의 콘솔 전달과 다른 창으로 오류를 전달하는 동작은 검증하지 못했습니다.
 
-섀도 DOM, iframe, 동적 대상 재지정, 일부 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOM API가 만드는 예외에는 Blink의 기본 메시지를 사용합니다. 잘못된 태그 이름과 이유 없는 중단에는 별도 메시지를 적용합니다. 다른 메서드의 상세 문구와 V8의 스택 형식은 아직 재현하지 않았습니다. 스택에는 최대 10개의 JS 프레임을 기록합니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
+iframe, 일부 특수 이벤트 클래스, 포인터와 키보드 입력, AbortSignal.any 및 timeout, EventTarget.when은 지원하지 않습니다. DOM API가 만드는 예외에는 Blink의 기본 메시지를 사용합니다. 잘못된 태그 이름과 이유 없는 중단에는 별도 메시지를 적용합니다. 다른 메서드의 상세 문구와 V8의 스택 형식은 아직 재현하지 않았습니다. 스택에는 최대 10개의 JS 프레임을 기록합니다. 실제 사용자 클릭과 스크립트로 발생한 클릭의 isTrusted 값을 구별합니다. 스크립트에서 호출한 click은 브라우저의 탐색 동작까지 실행하지 않습니다. 기본 passive 정책은 반영하지 않습니다.
 
 공용 blink-media 모듈은 HTML 이미지 선택과 JS에 사용합니다. CSS 스타일시트의 미디어 조건은 별도 Stylo 구현이 처리합니다. 모든 CSS 단위와 사용자 정의 미디어, 복잡한 계산식의 직렬화 및 브라우저별 기능을 지원하지 않습니다. 현재 화면을 마우스 입력, 밝은 색상 테마, sRGB 및 채널당 8비트로 가정합니다. 실제 모니터 대신 문서 뷰포트를 기기 크기의 근사값으로 씁니다. 브라우저 자체의 시작 화면 테마는 웹 콘텐츠의 prefers-color-scheme에 연결되지 않습니다.
 
@@ -519,7 +525,17 @@ HTML 토큰화는 html5ever에 의존합니다. 다운로드와 디코딩이 끝
 
 스크립트 실행기가 연결된 창에서 사용자가 버튼을 누르거나 Enter로 제출하면 유효성 검사와 취소 가능한 `submit` 이벤트를 거칩니다. 제출 버튼의 `formaction`과 `formmethod`를 반영하고 `formdata` 처리 후의 항목으로 HTTP(S) GET 주소를 만듭니다. 실행기가 없는 경우에는 기존 Blitz의 GET 경로를 사용합니다. 스크립트에서 직접 호출한 `requestSubmit()`, `submit()`, `click()`은 이벤트 처리 후 페이지를 이동하지 않습니다. `submit()`은 검사와 submit 이벤트를 생략합니다. 폼의 기본 POST 탐색, 다른 창이나 프레임을 대상으로 하는 제출, 이미지 버튼의 실제 클릭 좌표, textarea의 강제 줄바꿈, 파일 선택기는 미구현입니다. 별도로 `fetch`에 FormData를 넘기는 multipart POST는 로컬 서버에서 한글, 줄바꿈과 중복 항목의 전송을 검사합니다.
 
-`dom-form-data`의 WPT 원본 18개에서 90건이 통과합니다. `dom-form-data-partial`의 원본 2개에서는 15건 중 13건이 통과합니다. `SubmitEvent.window.js`와 `radio-disconnected-group-owner.html`에서 각각 한 건씩 `attachShadow()`가 필요해 실패합니다. 회귀 검사에서는 이 두 실패의 이름과 오류도 확인합니다.
+`dom-form-data`의 WPT 원본 19개에서 98건, `SubmitEvent.window.js`에서 7건이 통과합니다. 0.68.0에서 실패했던 분리된 섀도 트리의 라디오 그룹과 제출 후 submitter 보존도 포함됩니다.
+
+### 섀도 DOM과 슬롯
+
+`attachShadow()`와 선언형 `template shadowrootmode`를 처리합니다. `innerHTML`에 넣은 템플릿은 자동으로 루트를 만들지 않습니다. `setHTMLUnsafe()`의 HTML 조각 파싱은 선언형 루트를 허용합니다. 같은 모드로 다시 연결하면 기존 선언형 루트를 한 번 비워 재사용할 수 있습니다. `clonable`을 지정한 호스트를 얕게 복제해도 루트 내부는 깊게 복제합니다.
+
+검색과 폼 소유자 판정은 각 트리의 경계를 지킵니다. `isConnected`와 문서 간 이동은 호스트 연결도 따라갑니다. 포커스, 이벤트 대상 및 마우스의 `relatedTarget`은 관찰 위치에 맞춰 조정합니다. 이벤트 전달 전에 경로를 계산하므로 콜백이 요소를 옮겨도 경로가 유지됩니다. 외부에서 `composedPath()`를 읽으면 닫힌 루트 내부를 숨깁니다.
+
+이름에 따른 첫 슬롯 배정, 수동 `assign()`, `assignedNodes()`, `assignedElements()`, 중첩 슬롯과 대체 콘텐츠 펼치기를 지원합니다. 변경 알림은 MutationObserver와 같은 마이크로태스크에 모아 슬롯별로 한 번씩 보냅니다. `dom-shadow`에서 원본 HTML 28개와 도우미 3개를 사용한 528건이 통과합니다. 별도로 살펴본 `dom/nodes/Node-isConnected.html`에서는 일반 노드 검사가 통과했고 iframe 검사는 하위 문서가 없어 실패했습니다.
+
+현재 스크립트 트리의 슬롯 배정은 레이아웃과 페인트에 반영되지 않습니다. `styleSheets`는 연결된 인라인 style 요소의 목록과 소유자를 제공합니다. 루트별 CSS 규칙과 선택자 적용, 외부 스타일시트, `adoptedStyleSheets`, 전체 CSSOM은 남아 있습니다. 포커스 위임 동작, 사용자 정의 요소 레지스트리, 참조 대상 지정, 전체 HTML 파서의 삽입 시점과 스크립트 실행 순서도 완성되지 않았습니다. 슬롯 변경 전후에 트리를 순회하므로 큰 트리에서 Blink와 성능 차이가 날 수 있습니다.
 
 ### 라이선스
 

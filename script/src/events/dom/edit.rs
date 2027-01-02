@@ -4,6 +4,13 @@ use super::*;
 use std::collections::HashSet;
 
 fn set_parent(child: &JsObject, p: Option<JsObject>) {
+    if p.is_none()
+        && let Some(doc) = owner(child)
+        && let Some(focused) = get(&doc, |n| n.focused.clone())
+        && shadow::includes(child, &focused)
+    {
+        update(&doc, |n| n.focused = None);
+    }
     child.downcast_mut::<Target>().unwrap().parent = p;
 }
 pub(super) fn link(p: &JsObject, child: &JsObject) {
@@ -33,7 +40,7 @@ pub(super) fn splice(
     clear: bool,
     cx: &mut Context,
 ) -> JsResult<()> {
-    if !matches!(kind(p), 1 | 9 | 11) || inputs.iter().any(|v| contains(v, p)) {
+    if !matches!(kind(p), 1 | 9 | 11) || inputs.iter().any(|v| shadow::includes(v, p)) {
         return hierarchy(cx);
     }
     for r in anchor.iter().chain(&remove) {
@@ -102,6 +109,16 @@ pub(super) fn splice(
     }) {
         return hierarchy(cx);
     }
+    let mut slots = slots::Snapshot::default();
+    slots.watch(p);
+    slots.incoming(p, &moving);
+    for child in &moving {
+        if let Some(old) = parent(child)
+            && old != *p
+        {
+            slots.watch(&old)
+        }
+    }
     // Blink removes an incoming child before starting the replacement
     // scope. Fragment contents are removed in a single operation. For
     // replace-all, existing children belong to the combined record.
@@ -166,17 +183,11 @@ pub(super) fn splice(
     for child in &moving {
         set_parent(child, Some(p.clone()));
         if owner(child) != doc {
-            for item in std::iter::once(child.clone()).chain(descendants(child)) {
-                update(&item, |n| {
-                    n.owner = doc.clone();
-                    for a in n.attrs.iter().filter_map(|e| e.node.as_ref()) {
-                        update(a, |v| v.owner = doc.clone());
-                    }
-                });
-            }
+            shadow::adopt(child, doc.clone());
         }
     }
     update(p, |n| n.children = next);
+    slots.signal(cx);
     select::changed(p, &moving, removed);
     validity::checkable::moved(&moving);
     scripts::inserted(p, &moving, cx);

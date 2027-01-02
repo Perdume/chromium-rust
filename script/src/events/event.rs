@@ -8,6 +8,8 @@ pub(super) struct Event {
     pub target: Option<JsObject>,
     pub current: Option<JsObject>,
     pub path: Vec<JsObject>,
+    pub path_index: usize,
+    pub closed_ranges: Vec<(usize, usize)>,
     pub phase: u8,
     pub initialized: bool,
     pub trusted: bool,
@@ -30,6 +32,8 @@ impl Event {
             target: None,
             current: None,
             path: Vec::new(),
+            path_index: 0,
+            closed_ranges: vec![],
             phase: 0,
             initialized: true,
             trusted: false,
@@ -193,7 +197,21 @@ impl Class for Event {
                 js_string!("composedPath"),
                 0,
                 NativeFunction::from_fn_ptr(|t, _, cx| {
-                    let path = event(t)?.downcast_ref::<Self>().unwrap().path.clone();
+                    let o = event(t)?;
+                    let path = {
+                        let e = o.downcast_ref::<Self>().unwrap();
+                        e.path
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| {
+                                !e.closed_ranges.iter().any(|&(start, end)| {
+                                    (start..end).contains(i)
+                                        && !(start..end).contains(&e.path_index)
+                                })
+                            })
+                            .map(|(_, v)| v.clone())
+                            .collect::<Vec<_>>()
+                    };
                     Ok(JsArray::from_iter(path.into_iter().map(JsValue::from), cx).into())
                 }),
             )

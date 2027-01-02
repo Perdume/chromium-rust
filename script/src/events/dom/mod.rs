@@ -16,6 +16,9 @@ pub(crate) mod pictures;
 mod range;
 mod scripts;
 mod select;
+pub(super) mod shadow;
+mod sheets;
+pub(super) mod slots;
 mod validity;
 pub(super) use validity::checkable::before_click;
 pub(crate) use validity::submission::{activates_form, disabled_click};
@@ -64,6 +67,11 @@ pub(in crate::events) struct Node {
     attr_map: Option<JsObject>,
     attr_owner: Option<JsObject>,
     content: Option<JsObject>,
+    manual_slot: Option<JsObject>,
+    manual_nodes: Vec<JsObject>,
+    sheet: Option<JsObject>,
+    attached: Option<JsObject>,
+    shadow: Option<Box<shadow::Root>>,
     registrations: Vec<boa_gc::Gc<mutations::Registration>>,
     owner: Option<JsObject>,
 }
@@ -110,6 +118,12 @@ pub(super) struct Prototypes {
     offscreen: JsObject,
     details: JsObject,
     fragment: JsObject,
+    css_sheet: JsObject,
+    sheet_list: JsObject,
+    style_element: JsObject,
+    slot: JsObject,
+    shadow: JsObject,
+    html_element: JsObject,
     text: JsObject,
     comment: JsObject,
     doc: JsObject,
@@ -135,7 +149,16 @@ fn parent(o: &JsObject) -> Option<JsObject> {
     if kind(o) == 9 {
         None
     } else {
-        o.downcast_ref::<Target>().unwrap().parent.clone()
+        // The event chain can terminate at Window. Only DOM nodes can
+        // provide tree ancestry, including a host for slot assignment.
+        o.downcast_ref::<Target>()
+            .unwrap()
+            .parent
+            .clone()
+            .filter(|p| {
+                p.downcast_ref::<Target>()
+                    .is_some_and(|target| target.dom.is_some())
+            })
     }
 }
 fn children(o: &JsObject) -> Vec<JsObject> {
@@ -202,6 +225,11 @@ fn target(
             resetting: false,
             registrations: vec![],
             content: None,
+            manual_slot: None,
+            manual_nodes: vec![],
+            sheet: None,
+            attached: None,
+            shadow: None,
             classes: None,
             quirks: false,
             started: false,
@@ -231,6 +259,8 @@ fn make(
 ) -> JsObject {
     let p = &cx.get_data::<State>().unwrap().prototypes;
     let proto = match kind {
+        1 if name == "STYLE" => &p.style_element,
+        1 if name == "SLOT" => &p.slot,
         1 if name == "SELECT" => &p.select,
         1 if name == "OPTION" => &p.option,
         1 if name == "OPTGROUP" => &p.optgroup,
@@ -240,7 +270,7 @@ fn make(
         1 if name == "CANVAS" => &p.canvas,
         1 if name == "DETAILS" => &p.details,
         1 if name == "SCRIPT" => &p.script,
-        1 => p.controls.get(name).unwrap_or(&p.element),
+        1 => p.controls.get(name).unwrap_or(&p.html_element),
         2 => &p.attribute,
         3 => &p.text,
         8 => &p.comment,
@@ -364,24 +394,31 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
 }
 #[allow(clippy::mutable_key_type)] // GC object identity remains stable.
 fn copy_node(o: &JsObject, deep: bool, cx: &mut Context) -> JsResult<JsValue> {
-    if kind(o) == 9 {
+    if kind(o) == 9 || shadow::host(o).is_some() {
         return Err(event::exception("NotSupportedError", cx)?);
     }
     let result = shallow(o, cx);
-    if deep {
+    {
         let mut templates = std::collections::HashSet::new();
-        let mut stack = vec![(o.clone(), result.clone())];
-        while let Some((from, to)) = stack.pop() {
+        let mut stack = vec![(o.clone(), result.clone(), deep)];
+        while let Some((from, to, with_children)) = stack.pop() {
+            if let Some((source, copy)) = shadow::copy(&from, &to, cx) {
+                stack.push((source, copy, true));
+            }
+            if !with_children {
+                continue;
+            }
+
             if let Some(content) = get(&from, |n| n.content.clone()) {
                 if !templates.insert(content.clone()) {
                     return Err(event::exception("HierarchyRequestError", cx)?);
                 }
-                stack.push((content, parser::contents(&to, cx)));
+                stack.push((content, parser::contents(&to, cx), true));
             }
             for child in children(&from) {
                 let new = shallow(&child, cx);
                 edit::link(&to, &new);
-                stack.push((child, new));
+                stack.push((child, new, true));
             }
         }
     }
@@ -453,6 +490,11 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "style" => inline::style(o, cx)?,
         "ownerElement" => nullable(get(o, |n| n.attr_owner.clone())),
         "specified" => true.into(),
+        "styleSheets" => return sheets::list(o, cx),
+        "sheet" => sheets::sheet(o, cx),
+        "assignedSlot" => nullable(slots::assigned_slot(o, true)),
+        "slot" => attr(o, "slot").unwrap_or_default().into(),
+        "name" if select::tag(o, "SLOT") => attr(o, "name").unwrap_or_default().into(),
         "name" => get(o, |n| n.name.clone()).into(),
         "value" => get(o, |n| n.text.clone()).into(),
         "localName" if k == 2 && get(o, |n| n.namespace.is_none()) => {
@@ -478,7 +520,9 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         .unwrap_or_else(JsValue::null),
         "length" => get(o, |n| n.text.len()).into(),
         "nodeType" => i32::from(k).into(),
-        "isConnected" => (kind(&root(o)) == 9).into(),
+        "isConnected" => shadow::connected(o).into(),
+        "host" | "shadowRoot" | "mode" | "delegatesFocus" | "slotAssignment" | "clonable"
+        | "serializable" => return shadow::read(o, key),
         "ownerDocument" => nullable(get(o, |n| n.owner.clone())),
         "currentScript" => nullable(get(o, |n| n.current_script.clone())),
         "scripts" => {
@@ -551,8 +595,10 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
         "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),
         "activeElement" => {
-            if let Some(active) = validity::focused(o) {
+            if let Some(active) = shadow::active(o) {
                 active.into()
+            } else if kind(o) == 11 {
+                JsValue::null()
             } else {
                 read(o, "body", cx)?
             }
@@ -724,7 +770,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         "value" | "nodeValue" | "textContent" if kind(o) == 2 => {
             attributes::set_value(o, text, cx)?
         }
-        "type" | "alt" | "src" | "charset" | "language" | "integrity" => {
+        "slot" | "name" | "type" | "alt" | "src" | "charset" | "language" | "integrity" => {
             change_attr(o, key.into(), Some(text), cx)?
         }
         "id" | "className" | "classList" => change_attr(
@@ -760,7 +806,22 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         "contains" => {
             Ok((!required(args, 0)?.is_null_or_undefined() && contains(o, &node(first)?)).into())
         }
-        "getRootNode" => Ok(root(o).into()),
+        "assign" | "assignedNodes" | "assignedElements" => slots::method(o, name, args, cx),
+        "setHTMLUnsafe" => {
+            if kind(o) != 1 && shadow::host(o).is_none() {
+                return Err(invalid("Expected Element or ShadowRoot"));
+            }
+            let text = required(args, 0)?.to_string(cx)?;
+            parser::replace(o, false, &text, cx)?;
+            let templates = descendants(&parser::contents(o, cx))
+                .filter(|v| select::tag(v, "TEMPLATE"))
+                .collect::<Vec<_>>();
+            shadow::declarative(&templates, cx)?;
+            Ok(JsValue::undefined())
+        }
+        "getRootNode" => shadow::root_node(o, first, cx),
+        "attachShadow" => shadow::attach(o, required(args, 0)?, cx),
+        "adoptNode" | "importNode" => shadow::transfer(o, args, name == "importNode", cx),
         "hasChildNodes" => Ok(get(o, |n| !n.children.is_empty()).into()),
         "createRange" => range::create(o, cx),
         "splitText" => Ok(range::split(o, required(args, 0)?.to_u32(cx)? as usize, cx)?.into()),
@@ -1049,34 +1110,37 @@ fn bind(
             .get(getter)
             .enumerable(true)
             .configurable(true);
-        if matches!(
-            key,
-            "textContent"
-                | "innerText"
-                | "nodeValue"
-                | "value"
-                | "style"
-                | "data"
-                | "id"
-                | "className"
-                | "type"
-                | "text"
-                | "alt"
-                | "src"
-                | "integrity"
-                | "crossOrigin"
-                | "referrerPolicy"
-                | "width"
-                | "height"
-                | "open"
-                | "noModule"
-                | "defer"
-                | "language"
-                | "charset"
-                | "classList"
-                | "innerHTML"
-                | "outerHTML"
-        ) {
+        if (key == "name" && !keys.contains(&"ownerElement"))
+            || matches!(
+                key,
+                "slot"
+                    | "textContent"
+                    | "innerText"
+                    | "nodeValue"
+                    | "value"
+                    | "style"
+                    | "data"
+                    | "id"
+                    | "className"
+                    | "type"
+                    | "text"
+                    | "alt"
+                    | "src"
+                    | "integrity"
+                    | "crossOrigin"
+                    | "referrerPolicy"
+                    | "width"
+                    | "height"
+                    | "open"
+                    | "noModule"
+                    | "defer"
+                    | "language"
+                    | "charset"
+                    | "classList"
+                    | "innerHTML"
+                    | "outerHTML"
+            )
+        {
             let setter = FunctionObjectBuilder::new(
                 cx.realm(),
                 NativeFunction::from_copy_closure(move |this, args, cx| {
@@ -1185,17 +1249,18 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         cx,
     )?;
     let element = prototype("Element", 1, &node, cx)?;
-    let select = prototype("HTMLSelectElement", 1, &element, cx)?;
-    let option = prototype("HTMLOptionElement", 1, &element, cx)?;
-    let optgroup = prototype("HTMLOptGroupElement", 1, &element, cx)?;
-    let form = prototype("HTMLFormElement", 1, &element, cx)?;
+    let html_element = prototype("HTMLElement", 255, &element, cx)?;
+    let select = prototype("HTMLSelectElement", 1, &html_element, cx)?;
+    let option = prototype("HTMLOptionElement", 1, &html_element, cx)?;
+    let optgroup = prototype("HTMLOptGroupElement", 1, &html_element, cx)?;
+    let form = prototype("HTMLFormElement", 1, &html_element, cx)?;
     let (node_list, html_collection) = lists::install(cx)?;
     let options = prototype("HTMLOptionsCollection", 255, &html_collection, cx)?;
-    let controls = validity::install(&element, &select, &form, cx)?;
+    let controls = validity::install(&html_element, &select, &form, cx)?;
     select::install(&select, &option, &optgroup, &form, &options, cx)?;
-    let body = prototype("HTMLBodyElement", 1, &element, cx)?;
+    let body = prototype("HTMLBodyElement", 1, &html_element, cx)?;
     let offscreen = canvas::install(&host, cx)?;
-    let image = prototype("HTMLImageElement", 1, &element, cx)?;
+    let image = prototype("HTMLImageElement", 1, &html_element, cx)?;
     bind(
         &image,
         &[("decode", 0)],
@@ -1214,7 +1279,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         cx,
     )?;
     pictures::install(&image, cx)?;
-    let canvas = prototype("HTMLCanvasElement", 1, &element, cx)?;
+    let canvas = prototype("HTMLCanvasElement", 1, &html_element, cx)?;
     bind(
         &canvas,
         &[
@@ -1226,10 +1291,10 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         &["width", "height"],
         cx,
     )?;
-    let details = prototype("HTMLDetailsElement", 1, &element, cx)?;
+    let details = prototype("HTMLDetailsElement", 1, &html_element, cx)?;
     bind(&details, &[], &["open"], cx)?;
     handler(&details, "toggle", cx)?;
-    let script = prototype("HTMLScriptElement", 1, &element, cx)?;
+    let script = prototype("HTMLScriptElement", 1, &html_element, cx)?;
     bind(
         &script,
         &[],
@@ -1248,8 +1313,46 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     )?;
     let doc = prototype("Document", 9, &node, cx)?;
     let fragment = prototype("DocumentFragment", 11, &node, cx)?;
-    let text = prototype("Text", 3, &node, cx)?;
-    let comment = prototype("Comment", 8, &node, cx)?;
+    let shadow = prototype("ShadowRoot", 255, &fragment, cx)?;
+    bind(
+        &shadow,
+        &[],
+        &[
+            "host",
+            "mode",
+            "delegatesFocus",
+            "slotAssignment",
+            "clonable",
+            "serializable",
+            "innerHTML",
+            "activeElement",
+        ],
+        cx,
+    )?;
+    let (css_sheet, sheet_list) = sheets::install(cx)?;
+    let style_element = prototype("HTMLStyleElement", 255, &html_element, cx)?;
+    bind(&style_element, &[], &["sheet"], cx)?;
+    for proto in [&doc, &shadow] {
+        bind(proto, &[], &["styleSheets"], cx)?;
+    }
+    handler(&shadow, "slotchange", cx)?;
+    for proto in [&shadow, &element] {
+        bind(proto, &[("setHTMLUnsafe", 1)], &[], cx)?;
+    }
+    bind(&element, &[("attachShadow", 1)], &["shadowRoot"], cx)?;
+    bind(&doc, &[("adoptNode", 1), ("importNode", 1)], &[], cx)?;
+    let character = prototype("CharacterData", 255, &node, cx)?;
+    let text = prototype("Text", 3, &character, cx)?;
+    let slot = prototype("HTMLSlotElement", 255, &html_element, cx)?;
+    bind(
+        &slot,
+        &[("assign", 0), ("assignedNodes", 0), ("assignedElements", 0)],
+        &["name"],
+        cx,
+    )?;
+    bind(&element, &[], &["assignedSlot", "slot"], cx)?;
+    bind(&text, &[], &["assignedSlot"], cx)?;
+    let comment = prototype("Comment", 8, &character, cx)?;
     bind(&text, &[("splitText", 1)], &[], cx)?;
     for p in [&text, &comment] {
         bind(
@@ -1485,6 +1588,12 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         canvas,
         offscreen,
         fragment,
+        css_sheet,
+        sheet_list,
+        style_element,
+        slot,
+        shadow,
+        html_element,
         text,
         comment,
         doc,

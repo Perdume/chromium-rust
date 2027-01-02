@@ -14,7 +14,7 @@ fn reconcile(o: &JsObject, insertion: bool) {
         // Blink only registers inserted radios with a group scope when
         // connected or owned by a form. A direct checked assignment also
         // searches the disconnected subtree when there is no scope.
-        if insertion && kind(&root(o)) != 9 && form_of(o).is_none() {
+        if insertion && !shadow::connected(o) && form_of(o).is_none() {
             return;
         }
         for v in radio_group(o) {
@@ -126,7 +126,7 @@ impl Activation {
             Self::Radio(old, _) if old == checked(o) => return Ok(()),
             _ => (),
         }
-        if kind(&root(o)) == 9 {
+        if shadow::connected(o) {
             for name in ["input", "change"] {
                 let mut event = Event::new(JsString::from(name), cx);
                 event.bubbles = true;
