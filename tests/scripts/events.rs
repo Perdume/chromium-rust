@@ -131,6 +131,10 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
                     .unwrap()
                     .replace("</script>", r"<\/script>");
                 html = html.replace(
+                    &format!("<script src={helper}></script>"),
+                    &format!("<script>{js}</script>"),
+                );
+                html = html.replace(
                     &format!(r#"<script src="{helper}"></script>"#),
                     &format!("<script>{js}</script>"),
                 );

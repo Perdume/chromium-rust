@@ -12,6 +12,15 @@ pub fn elements(data: &Value, cx: &mut Context) -> JsResult<Vec<JsObject>> {
         } else {
             element(tag, None, cx)
         };
+        if let Some(entries) = value["orderedAttrs"].as_array() {
+            for entry in entries {
+                if let (Some(ns), Some(q), Some(s)) =
+                    (entry[0].as_str(), entry[1].as_str(), entry[2].as_str())
+                {
+                    attributes::parsed(&obj, ns.into(), q.into(), JsString::from(s));
+                }
+            }
+        }
         for (k, v) in value["attrs"].as_object().into_iter().flatten() {
             if let Some(s) = v.as_str() {
                 set_attr(&obj, k.clone(), Some(JsString::from(s)))
@@ -29,7 +38,7 @@ pub fn elements(data: &Value, cx: &mut Context) -> JsResult<Vec<JsObject>> {
                     }
                 }
                 "namespaceURI" | "template" | "tagName" | "children" | "textContent"
-                | "innerText" | "attrs" => (),
+                | "innerText" | "attrs" | "orderedAttrs" | "style" => (),
                 _ => {
                     obj.create_data_property_or_throw(
                         JsString::from(k.as_str()),
@@ -219,11 +228,7 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
 fn layout_style(node: &JsObject) -> Value {
     use boa_engine::property::PropertyKey;
     let mut values = serde_json::Map::new();
-    let style = node
-        .borrow()
-        .properties()
-        .get(&js_string!("style").into())
-        .and_then(|d| d.value()?.as_object());
+    let style = get(node, |n| n.inline_style.clone());
     if let Some(style) = style {
         let object = style.borrow();
         for key in object.shape().keys() {
@@ -297,8 +302,13 @@ pub fn snapshot(
     for (o, style) in nodes.iter().zip(styles) {
         let mut attrs = serde_json::Map::new();
         let tag = get(o, |n| {
-            for (key, value) in &n.attrs {
-                attrs.insert(key.clone(), Value::String(value.to_std_string_lossy()));
+            for entry in &n.attrs {
+                if entry.name.ns.is_empty() {
+                    attrs.insert(
+                        entry.name.qualified.clone(),
+                        Value::String(entry.value.to_std_string_lossy()),
+                    );
+                }
             }
             n.name.to_std_string_lossy()
         });

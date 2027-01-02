@@ -248,15 +248,25 @@ fn collect(
         let el = node.element_data().ok_or("invalid element")?;
         let tag = el.name.local.to_string();
         let mut attrs = serde_json::Map::new();
+        let mut ordered = Vec::with_capacity(el.attrs.len());
         for a in el.attrs.iter() {
             let key: &str = a.name.local.as_ref();
+            let namespace: &str = a.name.ns.as_ref();
+            let qualified = a
+                .name
+                .prefix
+                .as_ref()
+                .map_or_else(|| key.to_owned(), |p| format!("{p}:{key}"));
+            ordered.push(json!([namespace, qualified, a.value]));
             let left = remaining
-                .checked_sub(key.len() + a.value.len())
+                .checked_sub(qualified.len() + namespace.len() + a.value.len())
                 .ok_or("DOM attribute budget exceeded")?;
             remaining = left;
-            attrs.insert(key.into(), json!(a.value));
+            if namespace.is_empty() {
+                attrs.insert(key.into(), json!(a.value));
+            }
         }
-        let mut item = json!({"attrs":attrs,"tagName":tag.to_ascii_uppercase(),"style":{}});
+        let mut item = json!({"attrs":attrs,"orderedAttrs":ordered,"tagName":tag.to_ascii_uppercase(),"style":{}});
         if el.name.ns != html5ever::ns!(html) {
             item["namespaceURI"] = json!(el.name.ns.to_string());
             item["tagName"] = json!(tag);

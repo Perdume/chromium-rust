@@ -356,3 +356,232 @@ fn collection_svg_parser_and_fragment() {
     });
     assert_eq!(title, "1 true true true 0 1 true true 2 true");
 }
+
+#[test]
+fn attributes_wpt() {
+    super::events::run_wpt(
+        "dom-attributes",
+        &[
+            ("Attr-prefix.html", 6),
+            ("Document-createAttribute.html", 36),
+            ("Element-hasAttribute.html", 2),
+            ("Element-hasAttributes.html", 2),
+            ("Element-removeAttribute.html", 2),
+            ("Element-removeAttributeNS.html", 1),
+            ("Element-setAttribute.html", 2),
+            ("attributes-namednodemap-cross-document.window.js", 2),
+            ("attributes-namednodemap.html", 8),
+            ("attributes.html", 67),
+            ("namednodemap-supported-property-names.html", 3),
+        ],
+        &["attributes.js", "productions.js"],
+        131,
+    );
+}
+
+#[test]
+fn attributes_identity_observers_and_style() {
+    let result = super::file_api::run(vec![
+        r#"
+    test(()=>{
+        const e=document.createElement("div"), map=e.attributes;
+        assert_true(map instanceof NamedNodeMap);
+        assert_equals(map,e.attributes);
+        e.setAttribute("x","initial");
+        const a=map.x;
+        assert_true(a instanceof Node);
+        assert_equals(map.item(0),a);
+        const it=map[Symbol.iterator]();
+        assert_equals(it.next().value,a);
+        e.setAttribute("extra","next");
+        assert_equals(it.next().value,map.extra);
+        e.removeAttribute("extra");
+        assert_true(it.next().done);
+        assert_array_equals([...map],[a]);
+        assert_equals(map.item(-1),null);
+        assert_equals(map[1],undefined);
+        assert_false(Reflect.set(map,0,null));
+        assert_false(Reflect.deleteProperty(map,"x"));
+        assert_throws_js(TypeError,()=>map.getNamedItem.call({}, "x"));
+        assert_throws_dom("NotFoundError",()=>map.removeNamedItemNS("ns","x"));
+        assert_throws_dom("HierarchyRequestError",()=>e.append(a));
+        const clone=e.cloneNode(true);
+        assert_not_equals(clone.attributes[0],a);
+        assert_equals(clone.attributes[0].ownerElement,clone);
+        const replacement=a.cloneNode();
+        assert_equals(replacement.ownerElement,null);
+        replacement.value="later";
+        assert_equals(map.setNamedItem(replacement),a);
+        a.value="detached";
+        assert_equals(map.x.value,"later");
+        assert_equals(clone.attributes.x.value,"initial");
+        assert_throws_dom("NotFoundError",()=>e.removeAttributeNode(a));
+        assert_equals(map.removeNamedItem("x"),replacement);
+        assert_equals(map.length,0);
+    },"Attr identity, cloning, receiver checks and detached node state");
+    test(()=>{
+        const e=document.createElement("div"), m=e.attributes;
+        const mo=new MutationObserver(()=>{});
+        mo.observe(e,{attributes:true,attributeOldValue:true});
+        e.setAttributeNS("urn:s","p:key","one");
+        const a=m[0];
+        a.nodeValue="two";
+        const b=document.createAttributeNS("urn:s","q:key");
+        b.textContent="three";
+        assert_equals(m.setNamedItemNS(b),a);
+        assert_equals(m.removeNamedItemNS("urn:s","key"),b);
+        assert_equals(a.value,"two");
+        assert_equals(b.ownerElement,null);
+        const records=mo.takeRecords();
+        assert_array_equals(records.map(r=>r.oldValue),[null,"one","two","three"]);
+        for(const r of records){
+            assert_equals(r.attributeName,"key");
+            assert_equals(r.attributeNamespace,"urn:s");
+        }
+    },"Namespace and old value are reported once per mutation");
+    test(()=>{
+        const e=document.createElement("p"),style=e.style;
+        e.style="background-color: blue; color: green";
+        assert_equals(style,e.style);
+        assert_equals(style.backgroundColor,"blue");
+        e.setAttributeNS("urn:test","style","color: red");
+        assert_equals(style.color,"green");
+        e.removeAttributeNS(null,"style");
+        assert_equals(e.getAttributeNS("urn:test","style"),"color: red");
+        assert_equals(document.contentType,"text/html");
+        const xml=new DOMParser().parseFromString("<t/>","image/svg+xml");
+        assert_equals(xml.contentType,"image/svg+xml");
+    },"Namespace-specific mutation preserves ordinary style declarations");
+    "#
+        .to_owned(),
+    ]);
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":3,"failures":[]})
+    );
+}
+
+#[test]
+fn attributes_namespace_regressions() {
+    use super::events::{HARNESS, REPORT};
+    let (title, _) = super::modules::serve_raw(
+        "/namespaced-attribute-mutations.html",
+        |path, _, _, _| {
+            let (mime, data) = match path {
+                "/resources/testharness.js" => ("text/javascript", HARNESS),
+                "/resources/testharnessreport.js" => ("text/javascript", REPORT),
+                "/namespaced-attribute-mutations.html" => (
+                    "text/html",
+                    include_str!(
+                        "../../script/tests/upstream/dom-attributes-partial/namespaced-attribute-mutations.html"
+                    ),
+                ),
+                _ => panic!("unexpected request {path}"),
+            };
+            ("200 OK".into(), mime.into(), data.as_bytes().to_vec())
+        },
+    );
+    let result: serde_json::Value = serde_json::from_str(&title).unwrap();
+    assert_eq!(result["status"], 0);
+    assert_eq!(result["count"], 24);
+    // Track the four missing platform behaviors separately from the passing
+    // WPT suite. Any new failure or duplicate is a regression.
+    let mut remaining = vec![
+        "A namespaced slot attribute does not assign a slot",
+        "A namespaced src attribute does not navigate an iframe",
+        "A namespaced type attribute does not change an input's state",
+        "A namespaced selected attribute does not change an option's selectedness",
+    ];
+    for failure in result["failures"].as_array().unwrap() {
+        let name = failure[0].as_str().unwrap();
+        let Some(i) = remaining.iter().position(|n| *n == name) else {
+            panic!("unexpected WPT failure {failure}")
+        };
+        remaining.remove(i);
+        eprintln!("unimplemented: {failure}");
+    }
+    assert!(
+        remaining.is_empty(),
+        "remove resolved exceptions: {remaining:?}"
+    );
+}
+
+#[test]
+fn attributes_prefix_chromium_baseline() {
+    // All three prefix replacement checks differ from WPT in the pinned Chromium.
+    // Require the complete original failure message and a successful harness.
+    // This document contains one inline script and no fixture elements.
+    // Collect the full JSON in the worker, before the host limits the title.
+    use super::events::{check_result_baseline, window_script};
+    let html = include_str!(
+        "../../script/tests/upstream/dom-attributes-baseline/Element-setAttributeNodeNS.html"
+    );
+    assert_eq!(html.matches("<script>").count(), 1);
+    let (_, body) = html.split_once("<script>").unwrap();
+    let title = window_script(body.trim_end().strip_suffix("</script>").unwrap());
+    check_result_baseline(
+        &serde_json::from_str(&title).unwrap(),
+        3,
+        include_str!(
+            "../../script/tests/upstream/dom-attributes-baseline/Element-setAttributeNodeNS-expected.txt"
+        ),
+    );
+}
+
+#[test]
+fn attributes_reach_layout() {
+    use std::{fs, io::BufReader, process::Command};
+    let page = std::env::temp_dir().join(format!("attr-layout-{}.html", std::process::id()));
+    let image = page.with_extension("png");
+    fs::write(
+        &page,
+        r#"<!doctype html>
+    <style>body{margin:0}div{height:56px;background:red}div.base{background:#13667b}</style>
+    <div class="none"></div><div></div><div class="base" style="background:red"></div>
+    <script>
+    const [a,b,c]=document.getElementsByTagName('div');
+    a.attributes.class.value="base";
+    const style=document.createAttribute("style");
+    style.textContent="background-color:#ffbd56";
+    b.attributes.setNamedItem(style);
+    b.setAttributeNS("urn:n","style","background:red");
+    c.attributes.removeNamedItem("style");
+    </script>"#,
+    )
+    .unwrap();
+    for scale in [1usize, 2] {
+        let run = Command::new(super::binary())
+            .env("PATH", "")
+            .env_remove("DISPLAY")
+            .args([
+                "--width",
+                &(440 * scale).to_string(),
+                "--height",
+                &(250 * scale).to_string(),
+                "--device-scale-factor",
+                &scale.to_string(),
+                "--file",
+            ])
+            .arg(&page)
+            .arg("--screenshot")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let mut reader = png::Decoder::new(BufReader::new(fs::File::open(&image).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        for (y, rgb) in [
+            (20, [19, 102, 123]),
+            (84, [255, 189, 86]),
+            (140, [19, 102, 123]),
+        ] {
+            let pos = info.line_size * y * scale;
+            assert_eq!(pixels[pos..pos + 3], rgb, "scale {scale} row {y}");
+        }
+    }
+    fs::remove_file(page).unwrap();
+    fs::remove_file(image).unwrap();
+}

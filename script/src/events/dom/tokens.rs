@@ -242,7 +242,7 @@ impl Class for Tokens {
 }
 
 impl indexed::Indexed for Tokens {
-    fn index(target: &JsObject, i: usize) -> Option<JsValue> {
+    fn index(target: &JsObject, i: usize, _: &mut Context) -> Option<JsValue> {
         items(target, |v| v.get(i).cloned().map(Into::into))
     }
     fn keys(target: &JsObject) -> (usize, Vec<JsString>) {

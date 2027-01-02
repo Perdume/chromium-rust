@@ -133,7 +133,7 @@ fn attributes(node: &JsObject) -> (Option<JsString>, Option<JsString>) {
 }
 
 impl Indexed for Source {
-    fn index(target: &JsObject, i: usize) -> Option<JsValue> {
+    fn index(target: &JsObject, i: usize, _: &mut Context) -> Option<JsValue> {
         let source = target.downcast_ref::<Self>().unwrap();
         let value = match &*source {
             Self::Static(items) => items.get(i).cloned(),
@@ -150,7 +150,7 @@ impl Indexed for Source {
         let items = source.items();
         (items.len(), supported(items.iter().map(attributes)))
     }
-    fn named(target: &JsObject, key: &JsString) -> Option<JsObject> {
+    fn named(target: &JsObject, key: &JsString, _: &mut Context) -> Option<JsObject> {
         let source = target.downcast_ref::<Self>().unwrap();
         if !source.collection() || key.is_empty() {
             return None;
@@ -216,7 +216,7 @@ fn receiver(this: &JsValue, collection: bool, cx: &mut Context) -> JsResult<JsOb
 fn named(this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let target = receiver(this, true, cx)?;
     let key = required(args, 0)?.to_string(cx)?;
-    Ok(Source::named(&target, &key)
+    Ok(Source::named(&target, &key, cx)
         .map(Into::into)
         .unwrap_or_else(JsValue::null))
 }
@@ -250,7 +250,7 @@ pub(super) fn install(cx: &mut Context) -> JsResult<(JsObject, JsObject)> {
             NativeFunction::from_copy_closure(move |this, args, cx| {
                 let target = receiver(this, collection, cx)?;
                 let i = required(args, 0)?.to_u32(cx)? as usize;
-                Ok(Source::index(&target, i).unwrap_or_else(JsValue::null))
+                Ok(Source::index(&target, i, cx).unwrap_or_else(JsValue::null))
             }),
         )
         .name(js_string!("item"))
@@ -363,8 +363,8 @@ fn blink_collections() {
                 n.namespace =
                     (bits & 16 != 0).then_some(js_string!("http://www.w3.org/1999/xhtml"));
                 n.attrs = vec![
-                    ("id".into(), keys[bits & 3].clone()),
-                    ("name".into(), keys[(bits >> 2) & 3].clone()),
+                    attributes::Entry::plain("id".into(), keys[bits & 3].clone()),
+                    attributes::Entry::plain("name".into(), keys[(bits >> 2) & 3].clone()),
                 ];
             });
             bits >>= 5;

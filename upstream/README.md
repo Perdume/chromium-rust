@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,859개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 2,876개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -58,7 +58,7 @@
 | Blink dom/mutation_observer.cc, mutation_observer_registration.cc, mutation_observer_interest_group.cc, mutation_record.cc, child_list_mutation_scope.cc | script/src/events/dom/mutations.rs, edit.rs | 등록 옵션, 전달 대상 병합, 이전 값 보존, 분리된 하위 트리의 임시 등록, 마이크로태스크 단위 배달 및 생성 순서 |
 | Blink dom/range.cc, range_boundary_point.h, abstract_range.cc, text.cc | script/src/events/dom/range.rs, edit.rs | 텍스트 분할과 병합, 경계점 보정, 선택 영역 복제·추출·삭제·삽입 및 감싸기 일부 |
 | Blink dom/dom_token_list.{cc,idl}, space_split_string.cc, class_collection.{cc,h}, html/parser/html_parser_idioms.h | script/src/events/dom/{tokens,lists,mod,parser,bridge}.rs, src/blink/{tree/stream,loader}.rs, src/script.rs | classList의 인덱스와 순회, 순서를 보존한 중복 제거와 교체, 문서 모드별 getElementsByClassName 조회 |
-| Blink dom/attr.cc, named_node_map.cc, element.cc, css/selector_query.cc | script/src/events/dom/attributes.rs, mod.rs | 일반 속성 변경, 이름공간별 변경 알림, ID와 속성 및 하위 요소 조회 일부 |
+| Blink dom/attr.cc, named_node_map.cc, attribute_collection.h, element.cc, css/selector_query.cc | script/src/events/dom/attributes.rs, mod.rs | Attr 노드 생성과 연결·분리, NamedNodeMap의 순서와 이름 조회, 네임스페이스별 변경 알림, ID와 속성 및 하위 요소 조회 일부 |
 | Blink dom/element.cc, html/html_template_element.cc, xml/dom_parser.cc | script/src/events/dom/parser.rs, bridge.rs, src/script.rs | SetInnerHTMLInternal과 SetOuterHTMLInternal의 교체 경로, template.content 및 분리 문서 생성 일부. HTML은 html5ever, XML은 roxmltree 사용 |
 | Blink dom/container_node.cc, node.cc, child_node.idl, parent_node.idl | script/src/events/dom/edit.rs | EnsurePreInsertionValidity, CollectChildrenAndRemoveFromOldParent, InsertBefore, ReplaceChild, RemoveChild, AppendChild의 일부 동작과 형제 기준 삽입 |
 | Blink dom/node.cc, element.cc, character_data.cc, document_fragment.cc | script/src/events/dom/mod.rs, bridge.rs, src/script/tree.rs | 텍스트와 속성, 부모와 형제 탐색, 조각 삽입, 복제, 렌더러와 요소 번호 공유 |
@@ -238,6 +238,7 @@ done
 ./upstream/compare-events.sh ../reference
 ./upstream/compare-classes.sh ../reference
 ./upstream/compare-collections.sh ../reference
+./upstream/compare-attributes.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -410,6 +411,9 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-attributes.sh`는 Blink의 `NamedNodeMap::NamedPropertyEnumerator`, `NamedPropertyQuery`, `AttributeCollection::FindHinted`와 `FindWithPrefix` 본문을 추출합니다. 요소와 문서의 HTML 여부에 따라 네 속성에 대소문자, 접두사, 비ASCII 문자, 숫자와 메서드 이름을 조합합니다. 16,384가지 입력에서 각 이름의 존재 여부, 처음 나온 순서, 원래 이름과 소문자 힌트로 조회한 인덱스 131,072개를 비교합니다. 테스트 어댑터는 Blink의 문자열과 배열을 단순화하며 열거 결과에서 중복을 제거합니다. 프로토타입에 같은 이름이 있는 경우는 JS 테스트에서 별도로 검사합니다.
+- `tests/scripts/dom.rs`에서 `dom-attributes`의 WPT 원본 11개 파일과 도우미 2개를 사용해 131건을 검사합니다. `dom-attributes-partial/namespaced-attribute-mutations.html`에서는 24건 중 20건이 통과했습니다. `attributes_namespace_regressions`는 실패한 4건의 이름을 확인하며 추가 실패를 감지합니다. 슬롯 배정, iframe 주소, input의 기본 유형, select의 옵션 선택 상태가 남아 있습니다. 접두사를 바꾸는 `setAttributeNodeNS`는 Blink의 `Element::SetAttributeInternal`처럼 기존 속성의 이름을 유지하고 값과 노드 연결을 바꿉니다. `AttributeCollection::FindHinted`는 접두사가 없는 속성을 먼저 찾습니다. 이 때문에 WPT와 다른 3건은 `dom-attributes-baseline/Element-setAttributeNodeNS-expected.txt`와 실패 문구까지 비교합니다. 이 세 건은 표준 통과 수에서 제외합니다.
+- `src/script.rs`와 `script/src/events/dom/bridge.rs`는 파서에서 속성 순서와 네임스페이스를 스크립트 엔진으로 전송합니다. `inline.rs`와 `src/script/tree.rs`는 일반 style 속성의 대입·제거를 화면에 반영합니다. 이름공간이 있는 동명 속성은 스타일, 이미지 요청이나 스크립트 준비를 시작하지 않습니다.
 - `compare-collections.sh`는 고정된 Blink의 `HTMLCollection::UpdateIdNameCache`, `namedItem`, `SupportedPropertyNames`를 추출합니다. 3개 요소에 HTML 여부와 id, name을 각각 할당합니다. 빈 문자열과 세 이름으로 만든 32,768개 조합에서 네 가지 조회 결과와 중복을 제외한 열거 순서를 비교합니다. C++ 자료구조와 메모리 할당을 단순화했으며 `document.all`은 이 비교에 포함하지 않습니다.
 - `tests/scripts/dom.rs`에서 HTMLCollection, NodeList와 두 태그 조회 메서드에 대한 WPT 문서 13개와 Window 스크립트 3개를 실행합니다. 총 128개 중 127개가 표준 기대값과 일치합니다. 나머지 하나는 HTMLCollection을 프로토타입으로 삼은 객체에서 기존 이름에 새 값을 쓰면 원래 요소를 계속 읽는 경우입니다. [Chromium의 공식 결과](https://github.com/chromium/chromium/blob/cabfd9f86d24cac5d80b14fe5922086df8517f4d/third_party/blink/web_tests/external/wpt/dom/collections/HTMLCollection-as-prototype-expected.txt)와 실패 문자열 전체를 비교합니다.
 - 별도 검사로 SVG에서 대소문자가 섞인 이름, innerHTML 교체, 파서 재개, XML의 접두사와 복제, 인수 변환 중 노드 삭제를 검증합니다. `script/boa_string/src/str.rs`는 Latin-1 및 UTF-16 문자열과 Rust 문자열의 전체 코드 단위를 비교합니다. 이 수정은 Boa에 적용했습니다. V8 이식 범위에는 포함하지 않습니다.
@@ -447,7 +451,7 @@ WebAssembly.Memory는 한 객체당 1,024페이지(64 MiB)로 제한합니다. �
 
 파서가 멈출 때마다 script, style, link를 포함한 요소의 연결 상태를 비교합니다. 한 번에 새 속성과 전체 텍스트 등을 4 MB 예산 안에서 처리합니다. 속성이나 텍스트가 제한을 초과하거나 실행 프로세스가 중단되면 해당 문서의 스크립트 처리를 중지합니다. JS가 사용하는 노드와 이벤트 대상은 부모 정보를 공유합니다. 문서로 보내는 응답은 한 번에 16 MiB 이내이며, 렌더러는 누적 16,384개 요소와 512단계 깊이까지 허용합니다. 요소는 분리한 뒤에도 문서가 닫힐 때까지 보존합니다. 문자와 주석은 부모별로 순서를 보존해 전송합니다. 변경된 부모에서 기존 자식을 분리한 뒤 새 순서로 다시 연결합니다. 최상위 HTML 요소의 교체는 차단합니다. 전체 XML DOM, 사용자 정의 요소 반응, 모든 Range 경계 보정, 모든 Web IDL 바인딩 및 실시간 컬렉션의 모든 속성 동작은 구현하지 않았습니다.
 
-MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽입을 관찰합니다. 파서가 잘못된 마크업을 복구하면서 기존 노드를 재배치하는 경우에는 변경 기록의 순서나 개수가 다를 수 있습니다. slotchange와 사용자 정의 요소 반응은 지원하지 않습니다. 파서는 HTML 조각을 부모 요소의 문맥에서 읽습니다. DOMParser가 만든 분리 문서는 전체 브라우징 컨텍스트가 없으며 외부 리소스와 스크립트를 실행하지 않습니다. XML의 네임스페이스가 있는 속성과 CDATA 보존, 속성 목록의 실시간 갱신과 순서, 특수 컬렉션의 이름 처리, CSS 선택자 문법과 오류 처리에는 차이가 있습니다. 네임스페이스가 다른 문서 사이에서 노드 이동과 직렬화, SVG 전체 렌더링 일치는 검증하지 못했습니다. 클래스와 태그 조회는 접근할 때마다 하위 트리를 순회하며 Blink의 캐시 및 무효화 최적화는 구현하지 않았습니다. 호환 모드의 CSS 레이아웃 일치도 검증하지 못했습니다. Range는 Selection, 기하 정보, 모든 문서 경계와 예외 조건을 지원하지 않습니다.
+MutationObserver는 스크립트 변경과 파서가 JS 트리에 전달한 삽입을 관찰합니다. 파서가 잘못된 마크업을 복구하면서 기존 노드를 재배치하는 경우에는 변경 기록의 순서나 개수가 다를 수 있습니다. slotchange와 사용자 정의 요소 반응은 지원하지 않습니다. 파서는 HTML 조각을 부모 요소의 문맥에서 읽습니다. DOMParser가 만든 분리 문서는 전체 브라우징 컨텍스트가 없으며 외부 리소스와 스크립트를 실행하지 않습니다. XML의 네임스페이스가 있는 속성과 CDATA 보존, 속성 이름에 포함된 고립 서로게이트, 특수 컬렉션의 이름 처리, CSS 선택자 문법과 오류 처리에는 차이가 있습니다. 네임스페이스가 다른 문서 사이에서 노드 이동과 직렬화, SVG 전체 렌더링 일치는 검증하지 못했습니다. 인라인 스타일은 일부 선언만 JS 속성으로 읽을 수 있습니다. CSSStyleDeclaration의 우선순위와 직렬화, 개별 속성 대입을 style 속성 값에 반영하는 처리는 완성되지 않았습니다. Trusted Types 검사도 구현하지 않았습니다. 클래스와 태그 조회는 접근할 때마다 하위 트리를 순회하며 Blink의 캐시 및 무효화 최적화는 구현하지 않았습니다. 호환 모드의 CSS 레이아웃 일치도 검증하지 못했습니다. Range는 Selection, 기하 정보, 모든 문서 경계와 예외 조건을 지원하지 않습니다.
 
 0.14에서 실패하던 `MutationObserver-document.html`의 4개 항목은 기본 검사에 포함했습니다. 다음 차이는 통과 수에 포함하지 않았습니다. 아래 경로는 Chromium의 `third_party/blink/web_tests/external/wpt/` 기준입니다.
 

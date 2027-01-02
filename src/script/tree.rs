@@ -93,7 +93,16 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
 fn reflected(k: &str) -> bool {
     matches!(
         k,
-        "id" | "class" | "hidden" | "title" | "disabled" | "lang" | "dir" | "role" | "alt"
+        "style"
+            | "id"
+            | "class"
+            | "hidden"
+            | "title"
+            | "disabled"
+            | "lang"
+            | "dir"
+            | "role"
+            | "alt"
     ) || k.starts_with("data-")
         || k.starts_with("aria-")
 }

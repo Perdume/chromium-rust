@@ -7,9 +7,9 @@ use boa_engine::{
 };
 
 pub(super) trait Indexed: JsData + Trace + 'static {
-    fn index(target: &JsObject, i: usize) -> Option<JsValue>;
+    fn index(target: &JsObject, i: usize, _: &mut Context) -> Option<JsValue>;
     fn keys(target: &JsObject) -> (usize, Vec<JsString>);
-    fn named(_target: &JsObject, _key: &JsString) -> Option<JsObject> {
+    fn named(_target: &JsObject, _key: &JsString, _: &mut Context) -> Option<JsObject> {
         None
     }
 }
@@ -39,9 +39,9 @@ pub(super) fn target<T: Indexed>(v: &JsValue, cx: &mut Context) -> JsResult<JsOb
 fn lookup<T: Indexed>(args: &[JsValue], cx: &mut Context) -> JsResult<Option<(JsValue, bool)>> {
     let target = args[0].as_object().unwrap();
     match args[1].to_property_key(cx)? {
-        PropertyKey::Index(i) => Ok(T::index(&target, i.get() as usize).map(|v| (v, true))),
+        PropertyKey::Index(i) => Ok(T::index(&target, i.get() as usize, cx).map(|v| (v, true))),
         PropertyKey::String(key) if !key.is_empty() && !target.has_property(key.clone(), cx)? => {
-            Ok(T::named(&target, &key).map(|v| (v.into(), false)))
+            Ok(T::named(&target, &key, cx).map(|v| (v.into(), false)))
         }
         _ => Ok(None),
     }

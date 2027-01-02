@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 mod edit;
 pub(crate) mod fonts;
 mod indexed;
+mod inline;
 mod lists;
 mod mutations;
 mod parser;
@@ -27,8 +28,10 @@ pub(in crate::events) struct Node {
     namespace: Option<JsString>,
     qualified: Option<JsString>,
     xml: bool,
+    mime: Option<JsString>,
+    inline_style: Option<JsObject>,
     text: JsString,
-    attrs: Vec<(String, JsString)>,
+    attrs: Vec<attributes::Entry>,
     children: Vec<JsObject>,
     lists: [Option<JsObject>; 2],
     classes: Option<JsObject>,
@@ -40,8 +43,8 @@ pub(in crate::events) struct Node {
     toggle: Option<(bool, crate::timers::Key)>,
     current_script: Option<JsObject>,
     scripts: Option<JsObject>,
-    attr_nodes: BTreeMap<String, JsObject>,
-    namespaced: BTreeMap<(String, String), JsString>,
+    attr_map: Option<JsObject>,
+    attr_owner: Option<JsObject>,
     content: Option<JsObject>,
     registrations: Vec<boa_gc::Gc<mutations::Registration>>,
     owner: Option<JsObject>,
@@ -72,6 +75,7 @@ impl Node {
 
 pub(super) struct Prototypes {
     node: JsObject,
+    attribute: JsObject,
     node_list: JsObject,
     html_collection: JsObject,
     pub(super) element: JsObject,
@@ -148,28 +152,7 @@ fn descendants(o: &JsObject) -> impl Iterator<Item = JsObject> {
         Some(cur)
     })
 }
-fn attr(o: &JsObject, key: &str) -> Option<JsString> {
-    get(o, |n| {
-        n.attrs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.clone())
-    })
-}
-fn set_attr(o: &JsObject, key: String, value: Option<JsString>) {
-    update(o, |n| {
-        if let Some(value) = value {
-            if let Some((_, v)) = n.attrs.iter_mut().find(|(k, _)| k == &key) {
-                *v = value
-            } else {
-                n.attrs.push((key, value))
-            }
-        } else {
-            n.attrs.retain(|(k, _)| k != &key)
-        }
-    })
-}
-
+use attributes::{attr, change_attr, set_attr};
 fn target(
     kind: u8,
     name: &str,
@@ -184,6 +167,8 @@ fn target(
             name: JsString::from(name),
             qualified: None,
             xml: false,
+            mime: None,
+            inline_style: None,
             namespace: (kind == 1).then_some(js_string!("http://www.w3.org/1999/xhtml")),
             text,
             attrs: vec![],
@@ -200,8 +185,8 @@ fn target(
             toggle: None,
             current_script: None,
             scripts: None,
-            attr_nodes: BTreeMap::new(),
-            namespaced: BTreeMap::new(),
+            attr_map: None,
+            attr_owner: None,
             owner,
         }),
         parent,
@@ -227,6 +212,7 @@ fn make(
         1 if name == "DETAILS" => &p.details,
         1 if name == "SCRIPT" => &p.script,
         1 => &p.element,
+        2 => &p.attribute,
         3 => &p.text,
         8 => &p.comment,
         11 => &p.fragment,
@@ -238,13 +224,6 @@ fn make(
         proto,
         cx,
     );
-    if kind == 1 {
-        let o = builder.build();
-        let style = JsObject::with_object_proto(cx.intrinsics());
-        o.create_data_property_or_throw(js_string!("style"), style, cx)
-            .expect("new element");
-        return o;
-    }
     builder.build()
 }
 fn chars(kind: u8, text: JsString, owner: Option<JsObject>, cx: &mut Context) -> JsObject {
@@ -302,14 +281,16 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
             cx.get_data::<State>().unwrap().prototypes.element.clone(),
         ));
     }
-    let ns = get(o, |n| n.namespaced.clone());
+
     update(&new, |n| {
         n.started = get(o, |old| old.started);
         n.namespace = get(o, |old| old.namespace.clone());
         n.qualified = get(o, |old| old.qualified.clone());
         n.image = get(o, |old| old.image.is_some()).then(Box::default);
         n.attrs = attrs;
-        n.namespaced = ns
+        for entry in &mut n.attrs {
+            entry.node = None;
+        }
     });
     new
 }
@@ -389,8 +370,26 @@ fn sibling(o: &JsObject, forward: bool, elements: bool) -> Option<JsObject> {
 fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
     let elem = |v: &JsObject| kind(v) == 1;
     let k = kind(o);
-    let data = matches!(k, 3 | 4 | 7 | 8);
+    let data = matches!(k, 2 | 3 | 4 | 7 | 8);
     Ok(match key {
+        "contentType" => get(o, |n| {
+            n.mime.clone().unwrap_or({
+                if n.xml {
+                    js_string!("application/xml")
+                } else {
+                    js_string!("text/html")
+                }
+            })
+        })
+        .into(),
+        "style" => inline::style(o, cx)?,
+        "ownerElement" => nullable(get(o, |n| n.attr_owner.clone())),
+        "specified" => true.into(),
+        "name" => get(o, |n| n.name.clone()).into(),
+        "value" => get(o, |n| n.text.clone()).into(),
+        "localName" if k == 2 && get(o, |n| n.namespace.is_none()) => {
+            get(o, |n| n.name.clone()).into()
+        }
         "baseURI" => JsString::from(owner(o).map_or_else(
             || crate::modules::document_url(cx),
             |doc| scripts::base_uri(&doc, cx),
@@ -538,42 +537,6 @@ fn queue_toggle(o: &JsObject, old: bool, cx: &mut Context) {
     });
     update(o, |n| n.toggle = Some((old, key)));
 }
-fn change_attr(
-    o: &JsObject,
-    key: String,
-    value: Option<JsString>,
-    cx: &mut Context,
-) -> JsResult<()> {
-    let old = attr(o, &key);
-    if key == "open" && old.is_some() != value.is_some() && get(o, |n| n.name == "DETAILS") {
-        queue_toggle(o, old.is_some(), cx);
-    }
-    if old.is_some() || value.is_some() {
-        Change {
-            attribute: Some(&key),
-            old,
-            ..Change::default()
-        }
-        .enqueue(o, cx)?;
-        if value.is_none() {
-            attributes::detach(o, &key);
-        }
-        let prepare = key == "src" && value.is_some() && get(o, |n| n.html() && n.name == "SCRIPT");
-        let resize = matches!(key.as_str(), "width" | "height") && canvas::is_canvas(o);
-        let load = key == "src" && get(o, |n| n.html() && n.image.is_some());
-        set_attr(o, key, value);
-        if load {
-            pictures::changed(o, cx)?;
-        }
-        if resize {
-            canvas::reset(o);
-        }
-        if prepare {
-            scripts::inserted(o, &[], cx);
-        }
-    }
-    Ok(())
-}
 fn change_text(o: &JsObject, text: JsString, cx: &mut Context) -> JsResult<()> {
     range::text_edit(o, 0, get(o, |n| n.text.len()), text.len(), cx);
     assign_text(o, text, cx)
@@ -682,6 +645,10 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         v.to_string(cx)?
     };
     match key {
+        "style" if kind(o) == 1 => change_attr(o, "style".into(), Some(text), cx)?,
+        "value" | "nodeValue" | "textContent" if kind(o) == 2 => {
+            attributes::set_value(o, text, cx)?
+        }
         "type" | "alt" | "src" | "charset" | "language" | "integrity" => {
             change_attr(o, key.into(), Some(text), cx)?
         }
@@ -786,34 +753,24 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             let data = required(args, 1)?.to_string(cx)?;
             Ok(make(7, &key, data, owner(o), cx).into())
         }
-        "getAttributeNS" | "hasAttributeNS" | "setAttributeNS" | "removeAttributeNS" => {
-            attributes::namespaced(name, o, args, cx)
-        }
-        "setAttribute" | "removeAttribute" | "getAttribute" | "hasAttribute" => {
-            let key = required(args, 0)?
-                .to_string(cx)?
-                .to_std_string_lossy()
-                .to_ascii_lowercase();
-            if name == "getAttribute" {
-                return Ok(attr(o, &key).map(Into::into).unwrap_or_else(JsValue::null));
-            }
-            if name == "hasAttribute" {
-                return Ok(attr(o, &key).is_some().into());
-            }
-            let value = if name == "setAttribute" {
-                let text = required(args, 1)?.to_string(cx)?;
-                if key.is_empty()
-                    || key.contains([' ', '\n', '\t', '\r', '\x0c', '/', '>', '=', '\0'])
-                {
-                    return Err(event::exception("InvalidCharacterError", cx)?);
-                }
-                Some(text)
-            } else {
-                None
-            };
-            change_attr(o, key, value, cx)?;
-            Ok(JsValue::undefined())
-        }
+        "createAttribute"
+        | "createAttributeNS"
+        | "getAttributeNames"
+        | "toggleAttribute"
+        | "hasAttributes"
+        | "getAttributeNode"
+        | "getAttributeNodeNS"
+        | "setAttributeNode"
+        | "setAttributeNodeNS"
+        | "removeAttributeNode"
+        | "getAttributeNS"
+        | "hasAttributeNS"
+        | "setAttributeNS"
+        | "removeAttributeNS"
+        | "setAttribute"
+        | "removeAttribute"
+        | "getAttribute"
+        | "hasAttribute" => attributes::call(name, o, args, cx),
         "getElementsByTagNameNS" => lists::by_namespace(o, args, cx),
         "getElementsByClassName" => lists::by_class(o, required(args, 0)?.to_string(cx)?, cx),
         "querySelector" | "getElementById" | "querySelectorAll" | "getElementsByTagName" => {
@@ -1005,6 +962,8 @@ fn bind(
             "textContent"
                 | "innerText"
                 | "nodeValue"
+                | "value"
+                | "style"
                 | "data"
                 | "id"
                 | "className"
@@ -1118,6 +1077,21 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     indexed::install(cx)?;
     attributes::install(cx)?;
     let node = prototype("Node", 0, &host, cx)?;
+    let attribute = prototype("Attr", 2, &node, cx)?;
+    bind(
+        &attribute,
+        &[],
+        &[
+            "name",
+            "localName",
+            "prefix",
+            "namespaceURI",
+            "value",
+            "ownerElement",
+            "specified",
+        ],
+        cx,
+    )?;
     let element = prototype("Element", 1, &node, cx)?;
     let select = prototype("HTMLSelectElement", 1, &element, cx)?;
     let option = prototype("HTMLOptionElement", 1, &element, cx)?;
@@ -1302,6 +1276,14 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &element,
         &[
+            ("getAttributeNames", 0),
+            ("hasAttributes", 0),
+            ("toggleAttribute", 1),
+            ("getAttributeNode", 1),
+            ("getAttributeNodeNS", 2),
+            ("setAttributeNode", 1),
+            ("setAttributeNodeNS", 1),
+            ("removeAttributeNode", 1),
             ("getAttributeNS", 2),
             ("hasAttributeNS", 2),
             ("setAttributeNS", 3),
@@ -1312,6 +1294,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             ("removeAttribute", 1),
         ],
         &[
+            "style",
             "tagName",
             "localName",
             "prefix",
@@ -1331,6 +1314,8 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &doc,
         &[
+            ("createAttribute", 1),
+            ("createAttributeNS", 2),
             ("createElement", 1),
             ("createElementNS", 2),
             ("createRange", 0),
@@ -1345,6 +1330,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
             "documentElement",
             "documentURI",
             "URL",
+            "contentType",
             "compatMode",
             "doctype",
             "currentScript",
@@ -1406,6 +1392,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     let (node_list, html_collection) = lists::install(cx)?;
     Ok(Prototypes {
         node_list,
+        attribute,
         html_collection,
         node,
         element,

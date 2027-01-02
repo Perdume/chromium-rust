@@ -56,7 +56,7 @@ pub(super) fn splice(
     moving.reverse();
     if moving
         .iter()
-        .any(|v| kind(v) == 9 || kind(v) == 10 && kind(p) != 9)
+        .any(|v| matches!(kind(v), 2 | 9) || kind(v) == 10 && kind(p) != 9)
     {
         return hierarchy(cx);
     }
@@ -166,7 +166,12 @@ pub(super) fn splice(
         set_parent(child, Some(p.clone()));
         if owner(child) != doc {
             for item in std::iter::once(child.clone()).chain(descendants(child)) {
-                update(&item, |n| n.owner = doc.clone());
+                update(&item, |n| {
+                    n.owner = doc.clone();
+                    for a in n.attrs.iter().filter_map(|e| e.node.as_ref()) {
+                        update(a, |v| v.owner = doc.clone());
+                    }
+                });
             }
         }
     }
@@ -291,7 +296,8 @@ pub(super) fn markup(o: &JsObject, outer: bool) -> String {
                 1 => {
                     out.push('<');
                     out.push_str(&tag);
-                    for (key, value) in &n.attrs {
+                    for entry in &n.attrs {
+                        let (key, value) = (&entry.name.qualified, &entry.value);
                         let value = value
                             .to_std_string_lossy()
                             .replace('&', "&amp;")

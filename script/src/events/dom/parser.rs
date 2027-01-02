@@ -111,10 +111,16 @@ impl TreeSink for Sink<'_> {
     }
     fn add_attrs_if_missing(&self, h: &Handle, attrs: Vec<Attr>) {
         for a in attrs {
-            let k = a.name.local.to_string();
-            if attr(&h.node, &k).is_none() {
-                set_attr(&h.node, k, Some(JsString::from(a.value.as_ref())))
-            }
+            let q = a.name.prefix.as_ref().map_or_else(
+                || a.name.local.to_string(),
+                |p| format!("{p}:{}", a.name.local),
+            );
+            attributes::parsed(
+                &h.node,
+                a.name.ns.to_string(),
+                q,
+                JsString::from(a.value.as_ref()),
+            );
         }
     }
     fn create_comment(&self, s: StrTendril) -> Handle {
@@ -271,6 +277,7 @@ impl Class for Parser {
                 let mime = required(args, 1)?.to_string(cx)?.to_std_string_lossy();
                 let doc = document(cx).build();
                 doc.downcast_mut::<Target>().unwrap().parent = None;
+                update(&doc, |n| n.mime = Some(JsString::from(mime.as_str())));
                 match mime.as_str() {
                     "text/html" => {
                         let sink = Sink {

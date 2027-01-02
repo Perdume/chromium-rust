@@ -1,4 +1,4 @@
-# Chromium Rust 0.64.0
+# Chromium Rust 0.65.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -183,6 +183,8 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 0.63.0에서는 `element.classList[0]`으로 첫 클래스 이름을 읽거나 `for…of`로 이름을 순회할 수 있습니다. `document.getElementsByClassName("card selected")`는 두 클래스가 모두 있는 요소를 문서 순서대로 반환합니다. 요소를 옮기거나 클래스를 바꾸면 이미 받아 둔 목록에도 반영됩니다.
 
 0.64.0에서는 `element.children.banner`와 `element.children.namedItem("banner")`로 자식 요소를 찾을 수 있습니다. 일치하는 `id`가 여러 개면 첫 번째를 반환합니다. 일치하는 `id`가 없으면 HTML 요소의 `name`을 확인합니다. `getElementsByTagNameNS()`는 네임스페이스와 접두사를 뺀 태그 이름으로 SVG와 XML 요소도 조회합니다. 한글이 붙은 ID가 짧은 검색어에 잘못 일치하는 문제도 고쳤습니다.
+
+0.65.0에서는 `const attrs = element.attributes`로 받아 둔 목록에서 속성을 추가하거나 삭제하면 순서와 길이가 즉시 바뀝니다. `attrs[0]`과 `getAttributeNode()`로 같은 속성을 읽으면 같은 `Attr` 객체를 받습니다. HTML과 SVG 속성의 접두사와 네임스페이스를 구분하고, 일반 `style` 속성을 바꾸면 화면에도 반영합니다. 속성 관련 웹 표준 테스트 158건 중 151건이 통과했습니다. 접두사 교체 3건은 고정한 Chromium에서도 같은 오류가 납니다. 슬롯, iframe, 입력 유형과 옵션 선택에 관한 4건은 아직 구현이 부족합니다.
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 
