@@ -46,6 +46,7 @@ impl Realm {
         events::install(&mut cx)?;
         media::install(&mut cx)?;
         css::install(&mut cx, data["cssQueries"] == true)?;
+        events::dom::cssom::install(&data["cssProperties"], &mut cx)?;
         uri::install(&mut cx)?;
         // Blink NavigatorBase::platform for the reduced Linux desktop UA.
         let navigator = boa_engine::object::ObjectInitializer::new(&mut cx)
@@ -148,6 +149,7 @@ impl Realm {
         // Refresh the host's viewport and current image candidates before
         // dispatching callbacks so a zoom/resize preserves element identity.
         let cx = &mut self.cx;
+        events::dom::cssom::invalidate(cx);
         modules::init(data, cx);
         fetch::receive(data, cx)?;
         if data["fetchResult"].is_object() {
@@ -332,6 +334,7 @@ impl Realm {
         Ok(())
     }
     fn click(&mut self, i: usize) -> JsResult<bool> {
+        events::dom::cssom::invalidate(&self.cx);
         let target = self.nodes.borrow().get(i).cloned();
         match target {
             Some(node) => events::click(&node, true, &mut self.cx),

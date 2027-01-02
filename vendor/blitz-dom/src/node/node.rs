@@ -1643,6 +1643,27 @@ impl Node {
             taffy::Point { x: 0.0, y: 0.0 }
         };
 
+        // Descendants are clipped to the padding box on axes where overflow is not visible.
+        let clips_point = self.primary_styles().is_some_and(|style| {
+            let x = x - self.scroll_offset().x as f32;
+            let y = y - self.scroll_offset().y as f32;
+            (style.clone_overflow_x() != Overflow::Visible
+                && (x < layout.border.left || x > size.width - layout.border.right))
+                || (style.clone_overflow_y() != Overflow::Visible
+                    && (y < layout.border.top || y > size.height - layout.border.bottom))
+        });
+
+        // The root uses the viewport clip. Keep the border of the
+        // clipping element itself hittable even outside its padding box.
+        if clips_point && !self.is_root_element() {
+            return (matches_self && !pointer_events_none).then_some(HitResult {
+                node_id: self.id,
+                x: x - content_box_offset.x,
+                y: y - content_box_offset.y,
+                is_text: false,
+            });
+        }
+
         // Positive z_index hoisted children
         if matches_hoisted_content {
             if let Some(hoisted) = &self.stacking_context {
@@ -1705,16 +1726,6 @@ impl Node {
                 }
             }
         }
-
-        // Line boxes are clipped to the padding box on axes where overflow is not visible.
-        let clips_point = self.primary_styles().is_some_and(|style| {
-            let x = x - self.scroll_offset().x as f32;
-            let y = y - self.scroll_offset().y as f32;
-            (style.clone_overflow_x() != Overflow::Visible
-                && (x < layout.border.left || x > size.width - layout.border.right))
-                || (style.clone_overflow_y() != Overflow::Visible
-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
-        });
 
         // Inline children
         if self.flags.is_inline_root() {

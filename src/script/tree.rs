@@ -364,6 +364,7 @@ pub(super) fn apply(
         let before = old[i]["attrs"].as_object();
         let reflected = |key: &str| {
             reflected(key)
+                || (matches!(rows[i]["tagName"].as_str(), Some("A" | "AREA")) && key == "href")
                 || (rows[i]["tagName"] == "SLOT" && key == "name")
                 || (rows[i]["tagName"] == "OPTION" && matches!(key, "selected" | "value" | "label"))
                 || (rows[i]["tagName"] == "SELECT" && matches!(key, "multiple" | "size"))

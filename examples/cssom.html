@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>표지 색상 실험실</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e5e8ed;font:16px sans-serif;color:#172034}
+main{max-width:740px;width:90%;margin:42px auto;background:white;border-radius:16px;padding:30px 36px}
+header,footer,aside,nav{display:flex;align-items:center;justify-content:space-between}
+header{margin-bottom:20px}
+h1{margin:0;font-size:22px;letter-spacing:-1px}
+small,b,code{font: bold 13px monospace}
+small{letter-spacing:2px}
+article{--paper:#202655;--ink:#fbe9bc;--sun:#f58663;--wave:#484eb2;
+  position:relative;overflow:hidden;height:290px;background-color:var(--paper);color:var(--ink);padding:35px 32px}
+h2{position:relative;font-size:46px;letter-spacing:-2px;margin:0 0 10px;line-height:1.18}
+p{position:relative;font-size:15px;margin:0;letter-spacing:2px}
+i{position:absolute;border-radius:50%;background:var(--ink)}
+.sun{width:190px;height:190px;background:var(--sun);right:10%;top:32px}
+.far{width:85%;height:210px;right:-15%;top:170px;background:var(--wave)}
+.near{width:115%;height:200px;left:-30%;top:219px}
+.star{width:8px;height:8px;left:50%;top:54px}
+.second{left:43%;top:115px;width:5px;height:5px}
+b{position:absolute;right:25px;bottom:23px;letter-spacing:2px}
+aside{padding:17px 0;border-bottom:1px solid #dfe3eb;font-size:14px}
+strong{color:#15614f}
+footer{margin-top:18px}
+nav{gap:6px}
+button{font:bold 14px sans-serif;padding:11px 18px;border:0;border-radius:20px;background:#eef1f6;color:#334057}
+button[aria-pressed=true]{background:#192338;color:white}
+@media(max-width:630px){
+ main{padding:20px;margin:20px auto}
+ h1{font-size:18px}small{font-size:11px}
+ article{padding:25px 18px;height:265px}
+ h2{font-size:34px}p{font-size:12px}
+ .sun{width:122px;height:122px;top:68px;right:6%}
+ .far{top:157px;width:100%}.near{top:210px}
+ b{bottom:15px;right:12px;font-size:10px}
+ aside{font-size:12px;display:block;line-height:1.8}
+ strong{display:block}code{font-size:12px}button{padding:10px 13px}
+}
+</style>
+<main>
+<header><h1>표지 색상 실험실</h1><small>COLOR / 03</small></header>
+<article>
+<i class="sun"></i><i class="star"></i><i class="star second"></i>
+<i class="far"></i><i class="near"></i>
+<h2>파도가<br>잠든 사이</h2><p>바다를 걷는 밤</p><b>VOL. 07</b>
+</article>
+<aside><span>글자 <code id="ink"></code>　 배경 <code id="paper"></code></span><strong></strong></aside>
+<footer>색 조합<nav>
+<button aria-pressed="true">밤</button><button aria-pressed="false">봄</button><button aria-pressed="false">노을</button>
+</nav></footer>
+</main>
+<script>
+const cover = document.querySelector("article"), rendered = getComputedStyle(cover);
+const buttons = document.querySelectorAll("nav > button");
+const themes = [[], ["#d7edd8","#153e37","#ffa135","#5ea696"], ["#f5a08a","#fff6e8","#fa5844","#a64460"]];
+function rgb(value) { return value.match(/\d+/g).map(Number); }
+function hex(channels) { return "#" + channels.map(x=>x.toString(16).padStart(2,"0")).join("").toUpperCase(); }
+function luminance(channels) {
+  const [r,g,b] = channels.map(c=>c/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+  return r*.2126+g*.7152+b*.0722;
+}
+function apply(index) {
+  ["paper","ink","sun","wave"].forEach((key,i)=>{
+    if (index===0) cover.style.removeProperty("--"+key);
+    else cover.style.setProperty("--"+key,themes[index][i]);
+  });
+  buttons.forEach((button,i)=>button.setAttribute("aria-pressed",String(i===index)));
+  const ink=rgb(rendered.color), paper=rgb(rendered.backgroundColor);
+  document.getElementById("ink").textContent=hex(ink);
+  document.getElementById("paper").textContent=hex(paper);
+  const a=luminance(ink), b=luminance(paper), ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  const label=document.querySelector("strong");
+  label.textContent="명암비 "+ratio.toFixed(2)+" ∙ "+(ratio>=4.5?"일반 글자 AA 충족":"대비 부족");
+  label.style.color=ratio>=4.5?"#15614f":"#a63129";
+  document.title=buttons[index].textContent+" 표지 · "+hex(paper);
+}
+buttons.forEach((button,i)=>button.onclick=()=>apply(i));
+apply(0);
+</script>
+</html>

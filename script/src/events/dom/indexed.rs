@@ -14,6 +14,25 @@ pub(super) trait Indexed: JsData + Trace + 'static {
     fn put(_target: &JsObject, _i: usize, _value: &JsValue, _cx: &mut Context) -> JsResult<bool> {
         Ok(false)
     }
+    // Named string-valued properties (CSSStyleDeclaration). Expandos
+    // defined on the wrapper take precedence over the virtual properties.
+    fn property(_key: &JsString, _cx: &Context) -> Option<String> {
+        None
+    }
+    fn read_property(_target: &JsObject, _name: &str, _cx: &mut Context) -> JsResult<JsValue> {
+        Ok(JsValue::undefined())
+    }
+    fn write_property(
+        _target: &JsObject,
+        _name: &str,
+        _value: &JsValue,
+        _cx: &mut Context,
+    ) -> JsResult<bool> {
+        Ok(false)
+    }
+    fn enumerate(target: &JsObject, _cx: &mut Context) -> JsResult<(usize, Vec<JsString>)> {
+        Ok(Self::keys(target))
+    }
     fn keys(target: &JsObject) -> (usize, Vec<JsString>);
     fn named(_target: &JsObject, _key: &JsString, _: &mut Context) -> Option<JsObject> {
         None
@@ -53,6 +72,20 @@ fn lookup<T: Indexed>(args: &[JsValue], cx: &mut Context) -> JsResult<Option<(Js
     }
 }
 
+fn property<T: Indexed>(
+    args: &[JsValue],
+    cx: &mut Context,
+) -> JsResult<Option<(JsObject, String)>> {
+    let Some(key) = args[1].as_string() else {
+        return Ok(None);
+    };
+    let Some(name) = T::property(&key, cx) else {
+        return Ok(None);
+    };
+    let target = args[0].as_object().unwrap();
+    Ok((!target.has_own_property(key, cx)?).then_some((target, name)))
+}
+
 fn protected<T: Indexed>(args: &[JsValue], cx: &mut Context) -> JsResult<bool> {
     Ok(
         matches!(args[1].to_property_key(cx)?, PropertyKey::Index(_))
@@ -64,6 +97,9 @@ pub(super) fn wrap<T: Indexed>(target: JsObject, cx: &mut Context) -> JsResult<J
     debug_assert!(target.is::<T>());
     let list: JsObject = JsProxy::builder(target.clone())
         .get(|_, args, cx| {
+            if let Some((target, name)) = property::<T>(args, cx)? {
+                return T::read_property(&target, &name, cx);
+            }
             if let Some((value, _)) = lookup::<T>(args, cx)? {
                 return Ok(value);
             }
@@ -71,7 +107,7 @@ pub(super) fn wrap<T: Indexed>(target: JsObject, cx: &mut Context) -> JsResult<J
             f.call(&JsValue::undefined(), args, cx)
         })
         .has(|_, args, cx| {
-            if lookup::<T>(args, cx)?.is_some() {
+            if property::<T>(args, cx)?.is_some() || lookup::<T>(args, cx)?.is_some() {
                 return Ok(true.into());
             }
             args[0]
@@ -101,6 +137,9 @@ pub(super) fn wrap<T: Indexed>(target: JsObject, cx: &mut Context) -> JsResult<J
             )
         })
         .set(|_, args, cx| {
+            if let Some((target, name)) = property::<T>(args, cx)? {
+                return T::write_property(&target, &name, &args[2], cx).map(Into::into);
+            }
             if let PropertyKey::Index(i) = args[1].to_property_key(cx)? {
                 return T::put(
                     &args[0].as_object().unwrap(),
@@ -133,7 +172,7 @@ pub(super) fn wrap<T: Indexed>(target: JsObject, cx: &mut Context) -> JsResult<J
         .prevent_extensions(|_, _, _| Ok(false.into()))
         .own_keys(|_, args, cx| {
             let target = args[0].as_object().unwrap();
-            let (len, names) = T::keys(&target);
+            let (len, names) = T::enumerate(&target, cx)?;
             let mut keys: Vec<JsValue> = (0..len)
                 .map(|i| JsString::from(i.to_string()).into())
                 .collect();

@@ -358,7 +358,7 @@ impl BaseDocument {
                     || *tag == local_name!("button"))
             });
         let generates_box =
-            node.flags.is_in_document() && !display.is_none() && stored_styles.is_some();
+            node.flags.is_in_document() && !display.is_none() && !display.is_contents() && stored_styles.is_some();
         let has_layout_box = generates_box && !is_non_atomic_inline;
 
         let Ok(property_id) = PropertyId::parse_enabled_for_all_content(property_name) else {

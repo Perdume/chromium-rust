@@ -5,6 +5,7 @@ mod bridge;
 pub(super) mod canvas;
 mod tokens;
 use std::collections::BTreeMap;
+pub(crate) mod cssom;
 mod edit;
 pub(crate) mod fonts;
 mod geometry;
@@ -114,6 +115,8 @@ pub(super) struct Prototypes {
     form: JsObject,
     controls: BTreeMap<&'static str, JsObject>,
     options: JsObject,
+    anchor: JsObject,
+    area: JsObject,
     script: JsObject,
     image: JsObject,
     canvas: JsObject,
@@ -268,6 +271,8 @@ fn make(
         1 if name == "OPTGROUP" => &p.optgroup,
         1 if name == "FORM" => &p.form,
         1 if name == "BODY" => &p.body,
+        1 if name == "A" => &p.anchor,
+        1 if name == "AREA" => &p.area,
         1 if name == "IMG" => &p.image,
         1 if name == "CANVAS" => &p.canvas,
         1 if name == "DETAILS" => &p.details,
@@ -492,7 +497,21 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             })
         })
         .into(),
+        "style" if cssom::active(cx) => cssom::inline(o, cx)?,
         "style" => inline::style(o, cx)?,
+        "defaultView" => {
+            if cx
+                .global_object()
+                .get(js_string!("document"), cx)?
+                .as_object()
+                .as_ref()
+                == Some(o)
+            {
+                cx.global_object().into()
+            } else {
+                JsValue::null()
+            }
+        }
         "ownerElement" => nullable(get(o, |n| n.attr_owner.clone())),
         "specified" => true.into(),
         "styleSheets" => return sheets::list(o, cx),
@@ -579,8 +598,8 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "open" => attr(o, "open").is_some().into(),
         "noModule" => attr(o, "nomodule").is_some().into(),
         "defer" => attr(o, "defer").is_some().into(),
-        "src" if get(o, |n| n.name == "SCRIPT" || n.name == "IMG") => {
-            let Some(src) = attr(o, "src") else {
+        "href" | "src" => {
+            let Some(src) = attr(o, key) else {
                 return Ok(js_string!().into());
             };
             owner(o)
@@ -590,7 +609,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
                 .unwrap_or(src)
                 .into()
         }
-        "src" | "language" | "charset" | "integrity" => attr(o, key).unwrap_or_default().into(),
+        "language" | "charset" | "integrity" => attr(o, key).unwrap_or_default().into(),
         "compatMode" => JsString::from(if get(o, |n| n.quirks) {
             "BackCompat"
         } else {
@@ -771,13 +790,13 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         v.to_string(cx)?
     };
     match key {
+        "style" if kind(o) == 1 && cssom::active(cx) => cssom::set_text(o, &text, cx)?,
         "style" if kind(o) == 1 => change_attr(o, "style".into(), Some(text), cx)?,
         "value" | "nodeValue" | "textContent" if kind(o) == 2 => {
             attributes::set_value(o, text, cx)?
         }
-        "slot" | "name" | "type" | "alt" | "src" | "charset" | "language" | "integrity" => {
-            change_attr(o, key.into(), Some(text), cx)?
-        }
+        "slot" | "name" | "type" | "alt" | "src" | "href" | "charset" | "language"
+        | "integrity" => change_attr(o, key.into(), Some(text), cx)?,
         "id" | "className" | "classList" => change_attr(
             o,
             if key == "id" { "id" } else { "class" }.into(),
@@ -928,14 +947,15 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
             if name == "getElementsByTagName" {
                 return lists::tags(o, query, cx);
             }
-            if name != "getElementById" && !valid_selector_list(&query) {
+            let list = if name == "getElementById" {
+                Vec::new()
+            } else if let Some(list) = selectors(&query) {
+                list
+            } else {
                 return Err(event::exception("SyntaxError", cx)?);
-            }
+            };
             if name == "matches" {
-                return Ok(query
-                    .split(',')
-                    .any(|q| matches_selector(o, q.trim()))
-                    .into());
+                return Ok(list.iter().any(|q| matches_selector(o, q)).into());
             }
             let mut results = descendants(o).filter(|item| {
                 if kind(item) != 1 {
@@ -945,7 +965,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
                     return !query.is_empty()
                         && attr(item, "id").is_some_and(|s| s == query.as_str());
                 }
-                query.split(',').any(|q| matches_selector(item, q.trim()))
+                list.iter().any(|q| matches_selector(item, q))
             });
             if matches!(name, "querySelector" | "getElementById") {
                 Ok(nullable(results.next()))
@@ -956,62 +976,113 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         _ => edit::mutate(name, o, args, cx),
     }
 }
-// SelectorQueryCache::Add rejects syntax errors before traversing the DOM.
-// Validate top-level list separators and pseudo names for our subset. CSS
-// tokenization keeps punctuation inside strings and nested blocks isolated.
-fn valid_selector_list(query: &str) -> bool {
+// Preserve separators inside attribute strings and functional pseudos.
+// Each pair contains a compound and the combinator to its left.
+type Selector<'a> = Vec<(char, &'a str)>;
+fn selectors(query: &str) -> Option<Vec<Selector<'_>>> {
     use cssparser::{Parser, Token};
     let mut parser = Parser::new(query);
-    let mut nonempty = false;
-    while let Ok(token) = parser.next() {
-        match token {
-            Token::Comma => {
-                if !nonempty {
-                    return false;
-                }
-                nonempty = false;
-                continue;
-            }
+    let mut list = Vec::new();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut pending = ' ';
+    while let Ok(token) = parser.next_including_whitespace() {
+        let (sep, len) = match token {
+            Token::WhiteSpace(s) => (' ', s.len()),
+            Token::Comma => (',', 1),
+            Token::Delim(c @ ('+' | '~' | '>')) => (*c, 1),
             Token::Colon => {
                 let mut name = parser.next_including_whitespace();
                 if matches!(name, Ok(Token::Colon)) {
                     name = parser.next_including_whitespace();
                 }
                 if !matches!(name, Ok(Token::Ident(_) | Token::Function(_))) {
-                    return false;
+                    return None;
                 }
+                continue;
             }
             Token::Delim('.') => {
                 if !matches!(parser.next_including_whitespace(), Ok(Token::Ident(_))) {
-                    return false;
+                    return None;
                 }
+                continue;
             }
-            token if token.is_parse_error() => return false,
-            _ => {}
+            token if token.is_parse_error() => return None,
+            _ => continue,
+        };
+        let end = parser.position().byte_index();
+        let part = &query[start..end - len];
+        if !part.is_empty() {
+            parts.push((pending, part));
+            pending = ' ';
         }
-        nonempty = true;
+        start = end;
+        if sep != ' ' {
+            if parts.is_empty() || pending != ' ' {
+                return None;
+            }
+            if sep == ',' {
+                list.push(std::mem::take(&mut parts));
+            } else {
+                pending = sep;
+            }
+        }
     }
-    nonempty
+    if start < query.len() {
+        parts.push((pending, &query[start..]));
+    } else if pending != ' ' {
+        return None;
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    list.push(parts);
+    Some(list)
 }
-fn matches_selector(item: &JsObject, q: &str) -> bool {
-    let mut parts = q.split_ascii_whitespace().rev();
-    let Some(last) = parts.next() else {
+fn matches_selector(item: &JsObject, q: &Selector<'_>) -> bool {
+    let mut parts = q.iter().rev();
+    let Some(&(mut rel, last)) = parts.next() else {
         return false;
     };
     if !matches_compound(item, last) {
         return false;
     }
-    let mut current = item.clone();
-    for part in parts {
-        loop {
-            let Some(ancestor) = parent(&current) else {
-                return false;
-            };
-            current = ancestor;
-            if kind(&current) == 1 && matches_compound(&current, part) {
-                break;
+    if parts.len() == 0 {
+        return true;
+    }
+    // Keep all matching ancestors or siblings. A closer match can fail
+    // the next child or adjacent-sibling constraint.
+    let mut candidates = vec![item.clone()];
+    for &(next, part) in parts {
+        let mut seen = std::collections::HashSet::new();
+        let mut matched = Vec::new();
+        for mut current in candidates {
+            loop {
+                let other = if matches!(rel, '+' | '~') {
+                    sibling(&current, false, true)
+                } else {
+                    parent(&current)
+                };
+                let Some(other) = other else {
+                    break;
+                };
+                if !seen.insert(other.clone()) {
+                    break;
+                }
+                if kind(&other) == 1 && matches_compound(&other, part) {
+                    matched.push(other.clone());
+                }
+                if matches!(rel, '>' | '+') {
+                    break;
+                }
+                current = other;
             }
         }
+        if matched.is_empty() {
+            return false;
+        }
+        candidates = matched;
+        rel = next;
     }
     true
 }
@@ -1135,6 +1206,7 @@ fn bind(
                     | "text"
                     | "alt"
                     | "src"
+                    | "href"
                     | "integrity"
                     | "crossOrigin"
                     | "referrerPolicy"
@@ -1304,6 +1376,10 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     let details = prototype("HTMLDetailsElement", 1, &html_element, cx)?;
     bind(&details, &[], &["open"], cx)?;
     handler(&details, "toggle", cx)?;
+    let anchor = prototype("HTMLAnchorElement", 1, &html_element, cx)?;
+    let area = prototype("HTMLAreaElement", 1, &html_element, cx)?;
+    bind(&anchor, &[], &["href"], cx)?;
+    bind(&area, &[], &["href"], cx)?;
     let script = prototype("HTMLScriptElement", 1, &html_element, cx)?;
     bind(
         &script,
@@ -1381,7 +1457,12 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         cx,
     )?;
     bind(&element, &[("attachShadow", 1)], &["shadowRoot"], cx)?;
-    bind(&doc, &[("adoptNode", 1), ("importNode", 1)], &[], cx)?;
+    bind(
+        &doc,
+        &[("adoptNode", 1), ("importNode", 1)],
+        &["defaultView"],
+        cx,
+    )?;
     let character = prototype("CharacterData", 255, &node, cx)?;
     let text = prototype("Text", 3, &character, cx)?;
     let slot = prototype("HTMLSlotElement", 255, &html_element, cx)?;
@@ -1623,6 +1704,8 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         optgroup,
         form,
         options,
+        anchor,
+        area,
         script,
         details,
         image,

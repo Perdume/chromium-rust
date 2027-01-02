@@ -492,6 +492,99 @@ mod tests {
     }
 
     #[test]
+    fn cssom_cover_reads_the_painted_palette() {
+        for (w, h, buttons, y) in [
+            (840, 600, [605., 660., 720.], 507.),
+            (420, 527, [256., 301., 355.], 468.),
+        ] {
+            let mut page = Page::parse(
+                include_str!("../examples/cssom.html"),
+                "https://example.test/cover",
+                &fonts(),
+                Some(crate::network::Client::new().resources()),
+                crate::script::Mode::Live,
+                Viewport::new(w, h, 1., Default::default()),
+                Default::default(),
+            );
+            let first = page.render(w, h, 1.);
+            for (i, title, rgb) in [
+                (1, "봄 표지 · #D7EDD8", [215, 237, 216]),
+                (2, "노을 표지 · #F5A08A", [245, 160, 138]),
+                (0, "밤 표지 · #202655", [32, 38, 85]),
+            ] {
+                page.click(buttons[i], y);
+                let frame = page.render(w, h, 1.);
+                assert_eq!(page.title, title);
+                let offset = (w as usize * 135 + w as usize / 2) * 4;
+                assert_eq!(frame[offset..offset + 3], rgb);
+                if i == 0 {
+                    assert!(first == frame);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cssom_computed_values_follow_inline_edits_and_clicks() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>
+body { margin:0 }
+#tile { width:25%;height:40px;background-color:var(--paint,red) }
+#tile::before { content:""; color:lime }
+</style>
+<div id="tile"></div>
+<script>
+const el=document.getElementById('tile'), s=el.style, c=getComputedStyle(el);
+function check(ok,why){ if(!ok) throw new Error(why) }
+check(s===el.style && s instanceof CSSStyleDeclaration && c.width==='90px','initial');
+check(getComputedStyle(el,'::before').color==='rgb(0, 255, 0)','pseudo');
+const count=c.length;
+s.setProperty('--paint','blue');
+check(c.length===count+1 && c.item(count)==='--paint' && c[count]==='--paint','list');
+s.setProperty('width','63px','IMPORTANT');
+s.setProperty('width','-100px');
+s.setProperty('width','','invalid');
+check(c.width==='63px' && s.getPropertyPriority('width')==='important','priority');
+s.width='75px';
+check(c.width==='75px' && !s.getPropertyPriority('width'),'overwrite');
+el.onclick=()=>{
+    check(s.removeProperty('width')==='75px' && c.width==='90px','reset');
+    check(s.removeProperty('--paint')==='blue' && c.length===count,'remove');
+    check(c.backgroundColor==='rgb(255, 0, 0)','fallback');
+    document.title='updated';
+};
+document.title='ready';
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        assert_eq!(page.title, "ready");
+        shadow_colors(&mut page, 360, &[(10, [0, 0, 255])]);
+        page.click(10., 10.);
+        assert_eq!(page.title, "updated");
+        shadow_colors(&mut page, 360, &[(10, [255, 0, 0])]);
+    }
+
+    #[test]
+    fn cssom_selector_combinators_and_link_reflection() {
+        let page = shadow_page(
+            r##"<!doctype html>
+<style>section > a[href="#new"] {color: blue}</style>
+<section><em></em> <!-- gap --><i data-label="a + b,c"></i><a></a></section>
+<script>
+const a = document.querySelector('nav a, section>em + [data-label="a + b,c"]+a');
+const live = getComputedStyle(a);
+a.href = '#new';
+if (a.matches('section > em~a') && !a.matches('em + a') &&
+    a.href === 'https://example.test/component#new' &&
+    live.color === 'rgb(0, 0, 255)') document.title='linked';
+</script>"##,
+            crate::script::Mode::Live,
+        );
+        assert_eq!(page.title, "linked");
+    }
+
+    #[test]
     fn geometry_article_reflows_and_moves_highlights() {
         for (w, h, x, y) in [(840, 595, 680., 510.), (420, 470, 330., 410.)] {
             let mut page = Page::parse(

@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,190개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,271개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -31,7 +31,8 @@
 - 0.68.0에서 `src/stylo/dom.rs`의 체크박스 상태를 `:indeterminate`와 연결했습니다. `assets/default.css`는 체크박스와 라디오 버튼에 기본 모양을 지정합니다. `paint/src/render/form_controls.rs`는 체크박스의 중간 상태를 가로선으로 표시하고 `appearance: none`이면 기본 모양을 그리지 않습니다.
 - 0.69.0에서 `src/node/serialize.rs`가 HTML을 직렬화할 때 중첩된 template의 별도 문서 조각을 읽도록 수정했습니다. 빈 slot 등 종료 태그가 필요한 요소에는 종료 태그를 써서 다시 파싱할 때 형제 관계를 보존합니다.
 - 0.70.0에서 `src/node/element.rs`에 호스트와 섀도 루트의 스타일 정보를 저장합니다. `src/stylo/dom.rs`는 선택자가 참조할 부모와 상속에 쓰는 부모를 구분합니다. `src/document.rs`는 분리된 템플릿의 스타일이 문서에 적용되지 않도록 하고, 창 크기가 바뀌면 섀도 루트의 미디어 조건을 다시 평가합니다.
-- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 여섯 개의 차이를 출력합니다.
+- 0.72.0에서 `src/resolved_style.rs`는 `display: contents` 요소의 너비와 높이를 계산할 때 자체 상자가 없다는 점을 반영합니다. `src/node/node.rs`는 클릭한 위치가 부모의 overflow 경계 밖이면 그 안에서 잘린 자식을 선택하지 않습니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 여덟 개의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -256,6 +257,7 @@ done
 ./upstream/compare-shadow.sh ../reference
 ./upstream/compare-flat-tree.sh ../reference
 ./upstream/compare-dom-rect.sh ../reference
+./upstream/compare-cssom.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -428,6 +430,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
 - `compare-dom-rect.sh`는 Blink `geometry/dom_rect_read_only.h`의 네 방향 경계 접근자와 `geometry_util.h`의 최솟값·최댓값 계산을 원문 그대로 컴파일합니다. 좌표와 치수에 각각 10개 값을 넣은 10,000가지 조합을 Rust와 대조합니다. NaN은 두 결과가 모두 NaN인지 확인하고, 다른 수는 부호 있는 0과 무한대를 포함해 64비트 표현이 같은지 확인합니다.
 - `compare-flat-tree.sh`는 `dom/flat_tree_traversal.cc`의 `FlatTreeTraversal::TraverseChild` 본문을 추출합니다. 자식 4개를 두 슬롯 중 하나에 배정하거나 제외한 81가지 경우에 슬롯 순서, 배정 순서, 두 슬롯의 대체 자식 유무를 조합합니다. 총 1,296가지에서 일반 부모, 호스트, 슬롯 둘의 첫 자식과 마지막 자식을 Rust 레이아웃에 전달되는 트리와 비교합니다. 어댑터가 배정 목록을 제공하므로 배정 알고리즘 자체는 별도 WPT에서 검사합니다.
 - `compare-shadow.sh`는 고정된 Blink 소스에서 `IsValidShadowHostName`, `Node::TreeRoot`, `Node::ShadowIncludingRoot`, `Node::getRootNode` 본문을 추출합니다. WPT의 HTML 태그 이름 111개를 소문자와 대문자로 비교합니다. 16단계로 중첩한 트리에서 문서 연결 여부 두 가지, 노드 50개, composed 생략과 false 및 true를 조합해 루트 조회 300건을 비교합니다. C++ 어댑터가 각 노드의 부모, 호스트, 문서 및 트리 소속을 제공합니다. 사용자 정의 요소 이름과 화면 배치는 이 비교에서 제외합니다.
@@ -564,7 +567,20 @@ Blink의 `css/resolver/scoped_style_resolver.cc`, `css/resolver/style_resolver.c
 
 `tests/scripts/dom.rs`는 `cssom-geometry`의 원본 HTML 16개에서 108건, `dom-adjacent`와 `parsing-adjacent` 6개에서 68건을 검사합니다. 모두 통과했습니다. 로컬 파일 실행 시 테스트 도우미와 `/fonts/ahem.css` 요청은 각각 고정한 WPT 도우미와 Ahem.ttf로 대체합니다. 별도로 `src/engine.rs`에서 한글과 이모지 범위, 슬롯 배정 변경, 숨기거나 분리한 요소, 중첩 변환, 사각형 객체의 변경과 읽기 전용 속성을 검사합니다.
 
-추가로 확인한 `cssom-getBoundingClientRect-003.html`의 SVG tspan 두 항목은 좌표가 일치하지 않습니다. `offsetParent_element_test.html`은 `getComputedStyle()` 호출에서 중단됐습니다. `scrollWidthHeight-negative-margin-001.html`은 네 단언 묶음이 통과했지만 전체 테스트 하네스 상태가 실패여서 집계에서 제외했습니다. 3차원 변환, 세로쓰기, 중첩 스크롤, 빈 인라인과 복잡한 양방향 텍스트, SVG 및 하위 문서의 모든 좌표를 검증하지 않았습니다. 일반 CSSOM과 Trusted Types도 완성되지 않았습니다.
+추가로 확인한 `cssom-getBoundingClientRect-003.html`의 SVG tspan 두 항목은 좌표가 일치하지 않습니다. `offsetParent_element_test.html`과 `scrollWidthHeight-negative-margin-001.html`은 0.72.0에서 하네스와 검사 6건이 모두 통과해 아래 CSS 선언 집계에 포함했습니다. 3차원 변환, 세로쓰기, 중첩 스크롤, 빈 인라인과 복잡한 양방향 텍스트, SVG 및 하위 문서의 모든 좌표를 검증하지 않았습니다. 일반 CSSOM과 Trusted Types도 완성되지 않았습니다.
+
+### CSS 선언과 계산된 스타일
+
+| Chromium 156.0.8078.159 원본 | Rust 구현과 확인 범위 |
+| --- | --- |
+| `css/css_style_declaration.cc`의 `HasWebkitPrefix`, `ParseCSSPropertyID` | `script/src/events/dom/cssom.rs`가 JavaScript 프로퍼티를 CSS 이름으로 변환합니다. `cssFloat`는 별도 처리합니다. 사용할 수 있는 속성은 렌더러의 Stylo 지원 목록으로 정합니다. |
+| `css/abstract_property_set_css_style_declaration.cc`, `css/css_property_value_set.cc`, `css/inline_css_style_declaration.cc` | `src/script/cssom.rs`에서 Stylo로 스타일 선언을 파싱하고 우선순위와 단축 속성을 처리합니다. 수정된 선언을 `style` 속성에 기록하므로 MutationObserver와 렌더러가 같은 값을 받습니다. |
+| `frame/local_dom_window.cc`, `css/css_computed_style_declaration.cc` | `getComputedStyle()`은 요소와 대상 의사 요소를 기억합니다. 읽을 때마다 DOM과 레이아웃을 동기화하고 렌더러에서 값을 읽습니다. 반복문에서는 직전에 읽은 속성 이름 목록을 재사용합니다. DOM이 바뀌거나 다음 실행 요청이 오면 목록을 버립니다. |
+| `dom/selector_query.cc`, `css/selector_checker.cc`, `html/html_anchor_element.cc` | `script/src/events/dom/mod.rs`가 자식, 자손, 인접 형제와 일반 형제 관계를 오른쪽부터 검사합니다. `src/script/tree.rs`가 링크와 이미지 맵의 영역에서 바뀐 `href`를 반영합니다. |
+
+`tests/scripts/dom.rs`의 `cssom_declaration_wpt`는 고정한 원본 HTML 61개에서 283건을 검사합니다. 인덱스와 반복 순서, 사용자 정의 속성, 선언 직렬화, 우선순위 변경, DOM 수정 후 재계산과 표시 상자가 없는 경우의 너비 등을 확인합니다. `src/engine.rs`에서는 클릭 전후에 같은 객체로 읽은 값과 실제로 그린 색을 대조합니다. 표지 예제에서 잘린 장식이 버튼 클릭을 가로채던 문제도 검사합니다.
+
+이 집계는 탐색한 WPT 91개 파일 가운데 전체 항목이 통과한 파일에 한정됩니다. 28개는 일부 단언이 실패하거나 실행이 중단됐습니다. 예를 들어 `style-cssText-mutations.html`의 스타일시트 규칙 편집, `getComputedStyle-pseudo.html`의 생성되지 않은 의사 요소, 하위 문서와 섀도 호스트, 상대 URL 갱신이 남아 있습니다. 위치 속성 테스트 중에는 모듈 의존성을 읽지 못한 경우도 있습니다. 외부 도우미가 필요한 `computed-style-001.html`, `computed-style-005.html` 두 파일은 실행하지 않았습니다. 선택자 전체 문법, 동적 스타일시트의 전체 규칙 트리, 경계가 둥근 요소의 클릭 판정, Chromium과의 모든 속성값 일치도 검증하지 않았습니다.
 
 ### 라이선스
 

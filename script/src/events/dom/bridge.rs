@@ -233,88 +233,47 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
     lists::window_names(doc, cx)
 }
 
-// A synchronous style update from a JS getter must not invoke script.
-// Read only plain own string properties, without getters or proxy traps.
-fn layout_style(node: &JsObject) -> Value {
-    use boa_engine::property::PropertyKey;
-    let mut values = serde_json::Map::new();
-    let style = get(node, |n| n.inline_style.clone());
-    if let Some(style) = style {
-        let object = style.borrow();
-        for key in object.shape().keys() {
-            if let PropertyKey::String(name) = &key
-                && let Some(d) = object.properties().get(&key)
-                && d.enumerable() == Some(true)
-                && let Some(value) = d.value().and_then(JsValue::as_string)
-            {
-                values.insert(
-                    name.to_std_string_lossy(),
-                    Value::String(value.to_std_string_lossy()),
-                );
-            }
-        }
-    }
-    Value::Object(values)
-}
-
+// CSSOM mutations are reflected into style attributes synchronously.
+// Serializing the native attributes avoids executing page-defined getters.
 #[allow(clippy::mutable_key_type)]
 pub fn snapshot(
     doc: &JsObject,
     nodes: &mut Vec<JsObject>,
-    cx: &mut Context,
+    _cx: &mut Context,
     layout_only: bool,
 ) -> JsResult<Vec<Value>> {
-    // Read JS properties before traversal. A style getter can run arbitrary
-    // script, including a mutation of an already visited sibling.
-    let mut styles = Vec::new();
     let mut slots: HashMap<_, _> = nodes
         .iter()
         .cloned()
         .enumerate()
         .map(|(i, o)| (o, i))
         .collect();
-    loop {
-        let mut cursor = 0;
-        while cursor <= nodes.len() {
-            let list = if cursor == 0 {
-                children(doc)
-            } else {
-                let element = &nodes[cursor - 1];
-                let mut list = children(element);
-                if let Some(r) = get(element, |n| n.attached.clone()) {
-                    list.extend(children(&r));
-                }
-                list
-            };
-            cursor += 1;
-            for child in list {
-                if kind(&child) == 1 && !slots.contains_key(&child) {
-                    if nodes.len() >= 16384 {
-                        return Err(invalid("Element slot budget exceeded"));
-                    }
-                    slots.insert(child.clone(), nodes.len());
-                    nodes.push(child);
-                }
+    let mut cursor = 0;
+    while cursor <= nodes.len() {
+        let list = if cursor == 0 {
+            children(doc)
+        } else {
+            let element = &nodes[cursor - 1];
+            let mut list = children(element);
+            if let Some(r) = get(element, |n| n.attached.clone()) {
+                list.extend(children(&r));
             }
-        }
-        if styles.len() == nodes.len() {
-            break;
-        }
-        for item in &nodes[styles.len()..] {
-            if layout_only {
-                styles.push(layout_style(item));
-                continue;
+            list
+        };
+        cursor += 1;
+        for child in list {
+            if kind(&child) == 1 && !slots.contains_key(&child) {
+                if nodes.len() >= 16384 {
+                    return Err(invalid("Element slot budget exceeded"));
+                }
+                slots.insert(child.clone(), nodes.len());
+                nodes.push(child);
             }
-            styles.push(
-                item.get(js_string!("style"), cx)?
-                    .to_json(cx)?
-                    .unwrap_or(Value::Null),
-            );
         }
     }
     let mut rows = Vec::with_capacity(nodes.len());
     let mut canvas_bytes = 8 * 1024 * 1024;
-    for (o, style) in nodes.iter().zip(styles) {
+    for o in nodes.iter() {
         let mut attrs = serde_json::Map::new();
         let tag = get(o, |n| {
             for entry in &n.attrs {
@@ -338,7 +297,7 @@ pub fn snapshot(
         };
         let light = children(o);
         let list = light.iter().map(encode).collect::<Vec<_>>();
-        let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
+        let mut row = json!({"tagName":tag,"attrs":attrs,"children":list});
         if let Some(r) = get(o, |n| n.attached.clone()) {
             let positions = light
                 .into_iter()

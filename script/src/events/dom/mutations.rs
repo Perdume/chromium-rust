@@ -352,6 +352,7 @@ impl Change<'_> {
         }
     }
     pub(super) fn enqueue(self, target: &JsObject, cx: &mut Context) -> JsResult<()> {
+        super::cssom::invalidate(cx);
         if queue(cx).serial == 0 {
             return Ok(());
         }

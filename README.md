@@ -1,4 +1,4 @@
-# Chromium Rust 0.71.0
+# Chromium Rust 0.72.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -211,6 +211,14 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 ```
 
 [위치 계산과 인접 삽입](upstream/README.md#위치-계산과-인접-삽입)에 원본 비교 범위, 웹 표준 테스트 결과와 미구현 항목을 정리했습니다.
+
+0.72.0에서는 `element.style`로 CSS 선언을 바꾸고 `getComputedStyle()`로 그 결과를 읽을 수 있습니다. 저장해 둔 객체에도 클래스, 속성, CSS 변수 변경이 반영됩니다. [CSS 선언과 계산된 스타일](upstream/README.md#css-선언과-계산된-스타일)에 원본과 비교한 범위와 남은 차이를 정리했습니다.
+
+[표지 색상 실험실](examples/cssom.html)에서 **밤**, **봄**, **노을**을 선택하면 표지의 CSS 변수가 바뀝니다. 화면에 적용된 글자색과 배경색으로 명암비를 다시 계산합니다.
+
+```sh
+./chromium-rust --file examples/cssom.html --width 840 --height 600
+```
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 

@@ -245,7 +245,7 @@ fn change(
     if let Some((key, changed)) = selection {
         select::attribute(o, &key, changed);
     }
-    if restyle {
+    if restyle && !cssom::active(cx) {
         inline::refresh(o, cx)?;
     }
     if load {

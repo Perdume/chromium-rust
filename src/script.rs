@@ -1,3 +1,4 @@
+mod cssom;
 mod declarative;
 pub(crate) mod fonts;
 mod geometry;
@@ -450,6 +451,7 @@ impl Worker {
         let reader = BufReader::new(child.stdout.take().unwrap());
         input["networkEnabled"] = json!(true);
         input["cssQueries"] = json!(true);
+        input["cssProperties"] = cssom::names();
         input["layoutFonts"] = json!(true);
         // drain_ready may already have moved the load event into this batch.
         input["awaitWindowLoad"] =
@@ -584,6 +586,10 @@ impl Worker {
                 };
                 continue;
             }
+            if let Some(query) = data.get("cssom") {
+                request = cssom::reply(page, &self.ids, query);
+                continue;
+            }
             if let Some(query) = data.get("cssSupports") {
                 request = json!(crate::blink::supports::query(query));
                 continue;
@@ -667,33 +673,7 @@ impl Worker {
 
     fn apply_nodes(&mut self, page: &mut Page, mut nodes: Value) -> Result<bool> {
         tree::project(&self.previous, &mut nodes)?;
-        let mut changed = tree::apply(page, &mut self.ids, &self.previous, &nodes)?;
-        for (i, id) in self.ids.iter().copied().enumerate() {
-            let result = &nodes[i];
-            if result.is_null() || page.doc.get_node(id).is_none() {
-                continue;
-            }
-            if result["style"] != self.previous[i]["style"]
-                && let Some(style) = result["style"].as_object()
-            {
-                for (name, value) in style {
-                    let css = name
-                        .chars()
-                        .flat_map(|c| {
-                            if c.is_ascii_uppercase() {
-                                vec!['-', c.to_ascii_lowercase()]
-                            } else {
-                                vec![c]
-                            }
-                        })
-                        .collect::<String>();
-                    if let Some(value) = value.as_str() {
-                        changed = true;
-                        page.doc.set_style_property(id, &css, value);
-                    }
-                }
-            }
-        }
+        let changed = tree::apply(page, &mut self.ids, &self.previous, &nodes)?;
         self.previous = nodes;
         Ok(changed)
     }
