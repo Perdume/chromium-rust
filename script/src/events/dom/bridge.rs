@@ -298,7 +298,25 @@ pub fn snapshot(
         let light = children(o);
         let list = light.iter().map(encode).collect::<Vec<_>>();
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list});
+        if tag == "STYLE"
+            && let Some(css) = sheets::rules::override_text(o)
+        {
+            row["children"] = json!([css]);
+        }
+        if tag == "STYLE"
+            && let Some(media) = sheets::rules::media_text(o)
+        {
+            row["attrs"]["media"] = Value::String(media);
+        }
+        if rows.is_empty()
+            && let Some(sheets) = sheets::adoption::snapshot(doc)
+        {
+            row["adopted"] = sheets;
+        }
         if let Some(r) = get(o, |n| n.attached.clone()) {
+            if let Some(sheets) = sheets::adoption::snapshot(&r) {
+                row["adoptedShadow"] = sheets;
+            }
             let positions = light
                 .into_iter()
                 .enumerate()

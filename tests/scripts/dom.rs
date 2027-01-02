@@ -1359,3 +1359,76 @@ fn cssom_declaration_wpt() {
         283,
     );
 }
+
+#[test]
+fn sheet_rules_wpt() {
+    run_wpt(
+        "cssom-rules",
+        &[
+            ("CSSConditionRule-conditionText.html", 1),
+            ("CSSFontFaceRule.html", 1),
+            ("CSSGroupingRule-cssRules.html", 1),
+            ("CSSGroupingRule-insertRule-computed.html", 1),
+            ("CSSGroupingRule-insertRule.html", 7),
+            ("CSSRuleList.html", 1),
+            ("CSSStyleRule-selectorText-setter.html", 7),
+            ("CSSStyleRule.html", 10),
+            ("CSSStyleSheet-constructable-cssRules.html", 1),
+            (
+                "CSSStyleSheet-constructable-disabled-regular-sheet-insertion.html",
+                1,
+            ),
+            ("CSSStyleSheet-constructable-duplicate.html", 4),
+            ("CSSStyleSheet-constructable-invalidation.html", 3),
+            ("CSSStyleSheet-constructable-replace-cssRules.html", 2),
+            ("CSSStyleSheet-constructable-replace-thenable.html", 1),
+            ("CSSStyleSheet-insertRule-computed.html", 1),
+            ("CSSStyleSheet-replace-detach-old-rules.html", 4),
+            ("CSSStyleSheet-replace-parse-errors.html", 8),
+            ("CSSStyleSheet.html", 17),
+            ("MediaList-parsing.html", 13),
+            ("MediaList.html", 1),
+            (
+                "StyleSheetList-constructable-shadow-with-style-recalc.html",
+                1,
+            ),
+            ("StyleSheetList-constructable-shadow.html", 1),
+            ("StyleSheetList-constructable-with-style-recalc.html", 1),
+            ("StyleSheetList-constructable.html", 1),
+            ("StyleSheetList.html", 1),
+            ("adoptedstylesheets-cascade-order.html", 13),
+            ("adoptedstylesheets-modify-array-and-sheet.html", 3),
+            ("cssstyledeclaration-all-shorthand.html", 27),
+            ("cssstyledeclaration-mutability.html", 3),
+            ("cssstyledeclaration-nested.html", 1),
+            ("insertRule-font-face.html", 1),
+            ("insertRule-no-index.html", 2),
+            ("insertRule-syntax-error-01.html", 1),
+            ("medialist-appendmedium-parse-single-and-dedup.html", 3),
+            ("medialist-deletemedium-parse-and-remove-all.html", 2),
+            ("medialist-interfaces-001.html", 4),
+            ("medialist-interfaces-002.html", 3),
+            ("medialist-interfaces-004.html", 2),
+            ("mediaquery-sort-dedup.html", 2),
+            ("preferred-stylesheet-reversed-order.html", 1),
+            ("selectorText-modification-restyle-002.html", 2),
+            ("style-cssText-mutations.html", 4),
+            ("style-set-cssText.html", 3),
+        ],
+        &[],
+        167,
+    );
+}
+
+#[test]
+fn sheet_serialization_wpt() {
+    run_wpt(
+        "cssom-serialization",
+        &[
+            ("CSSStyleRule-set-selectorText-namespace.html", 5),
+            ("serialize-media-rule.html", 12),
+        ],
+        &[],
+        17,
+    );
+}

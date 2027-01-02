@@ -492,6 +492,126 @@ mod tests {
     }
 
     #[test]
+    fn sheet_poster_ink_tracks_clicks_in_both_scopes() {
+        for (w, h, x, y, points) in [
+            (840, 620, [604., 670., 736.], 554., [(108, 182), (464, 182)]),
+            (420, 665, [258., 314., 370.], 621., [(52, 134), (52, 384)]),
+        ] {
+            let mut page = Page::parse(
+                include_str!("../examples/sheets.html"),
+                "https://example.test/press",
+                &fonts(),
+                Some(crate::network::Client::new().resources()),
+                crate::script::Mode::Live,
+                Viewport::new(w, h, 1., Default::default()),
+                Default::default(),
+            );
+            let first = page.render(w, h, 1.);
+            for (i, ink, rgb) in [
+                (1, "주홍", [196, 68, 38]),
+                (2, "남색", [45, 66, 143]),
+                (0, "청록", [0, 104, 94]),
+            ] {
+                page.click(x[i], y);
+                let frame = page.render(w, h, 1.);
+                assert_eq!(page.title, format!("{ink} 잉크 · 포스터 두 장"));
+                for (left, top) in points {
+                    let offset = (top * w + left) as usize * 4;
+                    assert_eq!(frame[offset..offset + 3], rgb);
+                }
+                if i == 0 {
+                    assert!(first == frame);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sheet_shared_edit_repaints_document_and_shadow_root() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}.panel{height:40px;background:red}</style>
+<div class="panel"></div><div id="host"></div>
+<script>
+const root=document.getElementById("host").attachShadow({mode:"open"});
+root.innerHTML='<style>.panel{height:40px;background:lime}</style><div class="panel"></div>';
+const panel=document.querySelector(".panel");
+const sheet=new CSSStyleSheet();
+sheet.replaceSync("@media all { .panel { background: blue } }");
+const media=sheet.cssRules[0], rule=media.cssRules.item(0);
+document.adoptedStyleSheets=[sheet];
+root.adoptedStyleSheets.push(sheet);
+const own=getComputedStyle(panel), shadow=getComputedStyle(root.querySelector(".panel"));
+function report(){ document.title=own.backgroundColor+" / "+shadow.backgroundColor; }
+let step=0;
+panel.onclick=()=>{
+  if (!step) rule.style.backgroundColor="yellow";
+  else if(step===1) document.adoptedStyleSheets.pop();
+  else if(step===2) media.media.mediaText="not all";
+  else media.media.mediaText="screen";
+  step++;
+  report();
+};
+report();
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        let blue = [0, 0, 255];
+        let yellow = [255, 255, 0];
+        let red = [255, 0, 0];
+        let lime = [0, 255, 0];
+        for (i, (a, b)) in [
+            (blue, blue),
+            (yellow, yellow),
+            (red, yellow),
+            (red, lime),
+            (red, yellow),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i != 0 {
+                page.click(10., 10.);
+            }
+            let css = |[r, g, b]: [u8; 3]| format!("rgb({r}, {g}, {b})");
+            assert_eq!(page.title, format!("{} / {}", css(a), css(b)), "step {i}");
+            shadow_colors(&mut page, 360, &[(10, a), (50, b)]);
+        }
+    }
+
+    #[test]
+    fn sheet_detached_rules_and_dom_source_are_independent() {
+        let page = shadow_page(
+            r#"<!doctype html>
+<style id="src">p{color:red}</style><p>sample</p>
+<script>
+const source=document.getElementById('src'),sheet=source.sheet,list=sheet.cssRules;
+const rule=list.item(0), live=getComputedStyle(document.querySelector("p"));
+const watch=new MutationObserver(()=>{});
+watch.observe(source,{childList:true,characterData:true,subtree:true});
+function check(ok,key){if (!ok) throw Error(key)}
+rule.style.color='green';
+check(rule.style.parentRule===rule && live.color==='rgb(0, 128, 0)','style');
+check(source.textContent==='p{color:red}' && watch.takeRecords().length===0,'source');
+sheet.insertRule('div {}');
+check(list[1]===rule && list.length===2 && sheet.rules===list,'insert');
+sheet.deleteRule(1);
+check(rule.parentStyleSheet===null && rule.parentRule===null,'detach');
+rule.style.color='purple';
+check(live.color==='rgb(0, 0, 0)','inert');
+source.textContent='p { color: blue }';
+check(sheet.ownerNode===null && source.sheet!==sheet && live.color==='rgb(0, 0, 255)','replace');
+let threw=false;
+try{document.adoptedStyleSheets=[source.sheet]}catch(e){threw=e.name==='NotAllowedError'}
+check(threw && !document.adoptedStyleSheets.length,'reject');
+document.title='independent';
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        assert_eq!(page.title, "independent");
+    }
+
+    #[test]
     fn cssom_cover_reads_the_painted_palette() {
         for (w, h, buttons, y) in [
             (840, 600, [605., 660., 720.], 507.),

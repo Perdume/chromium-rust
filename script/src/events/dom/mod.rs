@@ -73,6 +73,7 @@ pub(in crate::events) struct Node {
     manual_slot: Option<JsObject>,
     manual_nodes: Vec<JsObject>,
     sheet: Option<JsObject>,
+    adopted: Option<(JsObject, JsObject)>,
     attached: Option<JsObject>,
     shadow: Option<Box<shadow::Root>>,
     registrations: Vec<boa_gc::Gc<mutations::Registration>>,
@@ -233,6 +234,7 @@ fn target(
             manual_slot: None,
             manual_nodes: vec![],
             sheet: None,
+            adopted: None,
             attached: None,
             shadow: None,
             classes: None,
@@ -514,6 +516,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         }
         "ownerElement" => nullable(get(o, |n| n.attr_owner.clone())),
         "specified" => true.into(),
+        "adoptedStyleSheets" => return sheets::adoption::get_list(o, cx),
         "styleSheets" => return sheets::list(o, cx),
         "sheet" => sheets::sheet(o, cx),
         "assignedSlot" => nullable(slots::assigned_slot(o, true)),
@@ -593,7 +596,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         "complete" | "currentSrc" | "naturalWidth" | "naturalHeight" => {
             return pictures::property(o, key);
         }
-        "alt" => attr(o, key).unwrap_or_default().into(),
+        "media" | "alt" => attr(o, key).unwrap_or_default().into(),
         "width" | "height" => canvas::dimension(o, key).into(),
         "open" => attr(o, "open").is_some().into(),
         "noModule" => attr(o, "nomodule").is_some().into(),
@@ -775,6 +778,9 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         )?;
         return Ok(JsValue::undefined());
     }
+    if key == "adoptedStyleSheets" {
+        return sheets::adoption::assign(o, v, cx);
+    }
     if matches!(key, "innerHTML" | "outerHTML") {
         let text = if v.is_null() {
             JsString::default()
@@ -795,7 +801,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
         "value" | "nodeValue" | "textContent" if kind(o) == 2 => {
             attributes::set_value(o, text, cx)?
         }
-        "slot" | "name" | "type" | "alt" | "src" | "href" | "charset" | "language"
+        "slot" | "name" | "type" | "alt" | "media" | "src" | "href" | "charset" | "language"
         | "integrity" => change_attr(o, key.into(), Some(text), cx)?,
         "id" | "className" | "classList" => change_attr(
             o,
@@ -1206,6 +1212,7 @@ fn bind(
                     | "text"
                     | "alt"
                     | "src"
+                    | "media"
                     | "href"
                     | "integrity"
                     | "crossOrigin"
@@ -1218,6 +1225,7 @@ fn bind(
                     | "language"
                     | "charset"
                     | "classList"
+                    | "adoptedStyleSheets"
                     | "innerHTML"
                     | "outerHTML"
             )
@@ -1245,6 +1253,9 @@ fn prototype(
     let mut b = ConstructorBuilder::new(
         cx,
         NativeFunction::from_copy_closure(move |target, args, cx| {
+            if !target.is_undefined() && name == "CSSStyleSheet" {
+                return sheets::rules::construct(args, cx);
+            }
             if !target.is_undefined() && kind == 9 {
                 let doc = document(cx).build();
                 update(&doc, |n| n.xml = true);
@@ -1417,9 +1428,9 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     )?;
     let (css_sheet, sheet_list) = sheets::install(cx)?;
     let style_element = prototype("HTMLStyleElement", 255, &html_element, cx)?;
-    bind(&style_element, &[], &["sheet"], cx)?;
+    bind(&style_element, &[], &["sheet", "media"], cx)?;
     for proto in [&doc, &shadow] {
-        bind(proto, &[], &["styleSheets"], cx)?;
+        bind(proto, &[], &["styleSheets", "adoptedStyleSheets"], cx)?;
     }
     handler(&shadow, "slotchange", cx)?;
     for proto in [&shadow, &element] {

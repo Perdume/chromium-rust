@@ -398,6 +398,7 @@ pub struct BaseDocument {
     pub(crate) nodes_to_id: HashMap<String, SmallVec<[NodeId; 1]>>,
     /// Map of `<style>` and `<link>` node IDs to their associated stylesheet
     pub(crate) nodes_to_stylesheet: BTreeMap<NodeId, DocumentStyleSheet>,
+    adopted_stylesheets: Vec<DocumentStyleSheet>,
     /// Incremented whenever `nodes_to_stylesheet` changes (a stylesheet is
     /// added, replaced or removed), so that CSSOM wrappers can detect that
     /// their cached rule data is stale.
@@ -580,6 +581,7 @@ impl BaseDocument {
             devtool_settings: DevtoolSettings::default(),
             url: base_url,
             nodes_to_stylesheet: BTreeMap::new(),
+            adopted_stylesheets: Vec::new(),
             stylesheet_generation: 0,
             font_ctx,
             #[cfg(feature = "parallel-construct")]
@@ -1630,27 +1632,47 @@ impl BaseDocument {
         node.set_restyle_hint(RestyleHint::restyle_subtree());
     }
 
+    // Constructed sheets are independent cascade entries following all
+    // conventional sheets, even if another style element is inserted later.
+    pub fn set_adopted_styles(&mut self, sheets: &[(&str, &str)]) {
+        for sheet in self.adopted_stylesheets.drain(..) {
+            self.stylist.remove_stylesheet(sheet, &self.guard.read());
+        }
+        for &(css, media) in sheets {
+            let sheet = self.scoped_sheet(css, media);
+            self.stylist.append_stylesheet(sheet.clone(), &self.guard.read());
+            self.adopted_stylesheets.push(sheet);
+        }
+        self.stylesheet_generation += 1;
+        self.stylist.force_stylesheet_origins_dirty(Origin::Author.into());
+    }
+
+    fn scoped_sheet(&self, css: &str, media: &str) -> DocumentStyleSheet {
+        let sheet = Stylesheet::from_str(
+            css,
+            self.url.url_extra_data(),
+            Origin::Author,
+            ServoArc::new(self.guard.wrap(MediaList::empty())),
+            self.guard.clone(),
+            None,
+            None,
+            QuirksMode::NoQuirks,
+            AllowImportRules::No,
+        );
+        let sheet = DocumentStyleSheet(ServoArc::new(sheet));
+        if !media.is_empty() {
+            self.set_stylesheet_media(&sheet, media)
+        }
+        sheet
+    }
+
     /// Parse each inline sheet independently. Shadow sheets have their own
     /// cascade data, never enter the document sheet set and cannot import
     /// external rules through the worker's snapshot channel.
     pub fn set_shadow_styles(&mut self, id: NodeId, sheets: &[(&str, &str)]) {
         let mut scope = Box::new(style::author_styles::AuthorStyles::new());
         for &(css, media) in sheets {
-            let sheet = Stylesheet::from_str(
-                css,
-                self.url.url_extra_data(),
-                Origin::Author,
-                ServoArc::new(self.guard.wrap(MediaList::empty())),
-                self.guard.clone(),
-                None,
-                None,
-                QuirksMode::NoQuirks,
-                AllowImportRules::No,
-            );
-            let sheet = DocumentStyleSheet(ServoArc::new(sheet));
-            if !media.is_empty() {
-                self.set_stylesheet_media(&sheet, media)
-            }
+            let sheet = self.scoped_sheet(css, media);
             scope
                 .stylesheets
                 .append_stylesheet(sheet, &self.guard.read());
@@ -1783,7 +1805,8 @@ impl BaseDocument {
             .nodes_to_stylesheet
             .range((Bound::Excluded(node_id), Bound::Unbounded))
             .next()
-            .map(|(_, sheet)| sheet);
+            .map(|(_, sheet)| sheet)
+            .or_else(|| self.adopted_stylesheets.first());
 
         if let Some(insertion_point) = insertion_point {
             self.stylist.insert_stylesheet_before(

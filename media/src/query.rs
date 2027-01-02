@@ -414,9 +414,13 @@ impl Media {
     }
 
     pub fn evaluate(self, media: &str) -> (bool, String) {
+        let (matches, items) = self.evaluate_list(media);
+        (matches, items.join(", "))
+    }
+    pub fn evaluate_list(self, media: &str) -> (bool, Vec<String>) {
         let mut p = Parser::new(media);
         if p.is_exhausted() {
-            return (true, String::new());
+            return (true, Vec::new());
         }
         let mut any = false;
         let mut items = Vec::new();
@@ -432,7 +436,7 @@ impl Media {
                 break;
             }
         }
-        (any, items.join(", "))
+        (any, items)
     }
     pub fn matches(self, media: &str) -> bool {
         self.evaluate(media).0

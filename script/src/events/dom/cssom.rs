@@ -59,7 +59,7 @@ fn property_name(key: &str) -> Option<String> {
     (!(upper && dash)).then_some(css)
 }
 
-fn request(data: Value) -> JsResult<Value> {
+pub(super) fn request(data: Value) -> JsResult<Value> {
     let frame = json!({"cssom":data}).to_string();
     if frame.len() > 8_000_000 {
         return Err(invalid("CSS declaration too large"));
@@ -77,7 +77,25 @@ fn request(data: Value) -> JsResult<Value> {
     serde_json::from_str(&response).map_err(|_| invalid("Invalid CSS response"))
 }
 fn css(o: &JsObject) -> String {
-    attr(o, "style").unwrap_or_default().to_std_string_lossy()
+    sheets::rules::declarations(o)
+        .unwrap_or_else(|| attr(o, "style").unwrap_or_default().to_std_string_lossy())
+}
+fn commit(o: &JsObject, text: &str, cx: &mut Context) -> JsResult<()> {
+    if o.is::<sheets::rules::Entry>() {
+        sheets::rules::set_declarations(o, text, cx);
+        return Ok(());
+    }
+    change_attr(o, "style".into(), Some(JsString::from(text)), cx)
+}
+pub(super) fn rule_style(o: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    if !active(cx) {
+        return Err(invalid("CSS parser unavailable"));
+    }
+    Declaration {
+        element: o.clone(),
+        pseudo: None,
+    }
+    .wrap(cx)
 }
 fn string(v: &Value) -> JsValue {
     JsString::from(v.as_str().unwrap_or("")).into()
@@ -93,7 +111,7 @@ fn nullable_string(v: &JsValue, cx: &mut Context) -> JsResult<String> {
 pub(super) fn set_text(o: &JsObject, text: &JsString, cx: &mut Context) -> JsResult<()> {
     let answer = request(json!({"op":"text","css":text.to_std_string_lossy()}))?;
     if let Some(s) = answer.as_str() {
-        change_attr(o, "style".into(), Some(JsString::from(s)), cx)?
+        commit(o, s, cx)?
     }
     Ok(())
 }
@@ -167,7 +185,7 @@ impl Declaration {
         )?;
         let updated = if removed { &reply[0] } else { &reply };
         if let Some(text) = updated.as_str() {
-            change_attr(o, "style".into(), Some(JsString::from(text)), cx)?;
+            commit(o, text, cx)?;
         }
         Ok(string(&reply[1]))
     }
@@ -316,7 +334,11 @@ pub(crate) fn install(names: &Value, cx: &mut Context) -> JsResult<()> {
                 let d = Declaration::receiver(this, cx)?;
                 match name {
                     "length" => Ok(d.names(cx)?.as_array().map_or(0, Vec::len).into()),
-                    "parentRule" => Ok(JsValue::null()),
+                    "parentRule" => Ok(nullable(
+                        d.element
+                            .is::<sheets::rules::Entry>()
+                            .then_some(d.element.clone()),
+                    )),
                     _ => Ok(string(&d.query("text", "", cx)?)),
                 }
             }),

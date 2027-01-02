@@ -100,6 +100,18 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
             window_script(&source)
         } else {
             let mut html = source
+                .replace(
+                    r#"src="/resources/testharness.js" type="text/javascript">"#,
+                    r#"src="/resources/testharness.js">"#,
+                )
+                .replace(
+                    r#"src="/resources/testharnessreport.js" type="text/javascript">"#,
+                    r#"src="/resources/testharnessreport.js">"#,
+                )
+                .replace(
+                    "<script src = '/resources/testharness",
+                    "<script src='/resources/testharness",
+                )
                 .replace("src='../html/resources/common.js'>", r#"src="common.js">"#)
                 .replace(r#"src="/html/resources/common.js">"#, r#"src="common.js">"#)
                 .replace(

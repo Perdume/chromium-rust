@@ -200,6 +200,13 @@ pub(super) fn project(old: &Value, nodes: &mut Value) -> Result<()> {
             }
             stack.extend(children.iter().rev().filter_map(Value::as_u64));
         }
+        if let Some(sheets) = rows[host].get("adoptedShadow") {
+            css.extend(
+                adopted(sheets)?
+                    .into_iter()
+                    .map(|(text, media)| json!([text, media])),
+            );
+        }
         rows[host]["shadowCss"] = Value::Array(css);
     }
     for (i, scope) in scopes.iter().enumerate() {
@@ -250,6 +257,21 @@ pub(super) fn project(old: &Value, nodes: &mut Value) -> Result<()> {
     Ok(())
 }
 
+fn adopted(sheets: &Value) -> Result<Vec<(&str, &str)>> {
+    let list = sheets.as_array().ok_or("invalid adopted stylesheets")?;
+    if list.len() > 4096 {
+        return Err("too many adopted stylesheets".into());
+    }
+    list.iter()
+        .map(|sheet| {
+            Ok((
+                sheet[0].as_str().ok_or("invalid sheet")?,
+                sheet[1].as_str().ok_or("invalid media")?,
+            ))
+        })
+        .collect()
+}
+
 fn reflected(k: &str) -> bool {
     matches!(
         k,
@@ -289,8 +311,15 @@ pub(super) fn apply(
             frames.push((i, canvas_frame(frame, &mut canvas_bytes)?));
         }
     }
+    let changed_sheets = rows
+        .first()
+        .map(|row| &row["adopted"])
+        .filter(|s| **s != old[0]["adopted"]);
+    let mut changed = changed_sheets.is_some();
+    if let Some(sheets) = changed_sheets {
+        page.doc.set_adopted_styles(&adopted(sheets)?);
+    }
     let mut dom = page.doc.mutate();
-    let mut changed = false;
     for row in &rows[ids.len()..] {
         let tag = row["tagName"].as_str().unwrap();
         let name = if let Some(ns) = row["namespaceURI"].as_str() {
@@ -365,6 +394,7 @@ pub(super) fn apply(
         let reflected = |key: &str| {
             reflected(key)
                 || (matches!(rows[i]["tagName"].as_str(), Some("A" | "AREA")) && key == "href")
+                || (rows[i]["tagName"] == "STYLE" && key == "media")
                 || (rows[i]["tagName"] == "SLOT" && key == "name")
                 || (rows[i]["tagName"] == "OPTION" && matches!(key, "selected" | "value" | "label"))
                 || (rows[i]["tagName"] == "SELECT" && matches!(key, "multiple" | "size"))

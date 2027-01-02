@@ -353,6 +353,26 @@ impl Change<'_> {
     }
     pub(super) fn enqueue(self, target: &JsObject, cx: &mut Context) -> JsResult<()> {
         super::cssom::invalidate(cx);
+        if self.attribute == Some("media") && select::tag(target, "STYLE") {
+            sheets::rules::media_changed(target, cx);
+        }
+        // Editing a style element's DOM source creates a new sheet. CSSOM
+        // edits themselves never change that text or queue a mutation.
+        if self.attribute.is_none() || self.attribute == Some("type") {
+            if select::tag(target, "STYLE") {
+                sheets::rules::detach(target);
+            } else if self.old.is_some()
+                && let Some(o) = parent(target)
+                && select::tag(&o, "STYLE")
+            {
+                sheets::rules::detach(&o);
+            }
+        }
+        for o in self.removed {
+            if select::tag(o, "STYLE") {
+                sheets::rules::detach(o);
+            }
+        }
         if queue(cx).serial == 0 {
             return Ok(());
         }

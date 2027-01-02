@@ -1,3 +1,4 @@
+mod rules;
 // CSSStyleDeclaration and CSSComputedStyleDeclaration. Keep the parser,
 // registered properties and document URL in the renderer. A worker can
 // submit declarations or ask for a value using a previously validated slot.
@@ -80,6 +81,9 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
     } else {
         QuirksMode::NoQuirks
     };
+    if matches!(op, "sheet" | "insert") {
+        return rules::parse(q, url, quirks);
+    }
     let mut block = parse_style_attribute(css, &url, None, quirks, CssRuleType::Style);
     let serialize = |b: &style::properties::PropertyDeclarationBlock| {
         let mut text = CssStringWriter::new();

@@ -1,5 +1,7 @@
 // Blink StyleSheetList and HTMLStyleElement. Expose connected inline
-// sheets in tree order. The CSS rule tree and selector scoping are separate.
+// sheets in tree order. Constructed sheets belong to their adopters only.
+pub(super) mod adoption;
+pub(super) mod rules;
 use super::*;
 use indexed::Indexed;
 
@@ -23,18 +25,8 @@ pub(super) fn sheet(o: &JsObject, cx: &mut Context) -> JsValue {
     if let Some(v) = get(o, |n| n.sheet.clone()) {
         return v.into();
     }
-    let proto = cx.get_data::<State>().unwrap().prototypes.css_sheet.clone();
-    let mut object = ObjectInitializer::new(cx);
-    object
-        .property(js_string!("ownerNode"), o.clone(), Attribute::ENUMERABLE)
-        .property(
-            js_string!("type"),
-            js_string!("text/css"),
-            Attribute::ENUMERABLE,
-        )
-        .property(js_string!("href"), JsValue::null(), Attribute::ENUMERABLE);
-    let sheet = object.build();
-    sheet.set_prototype(Some(proto));
+    let media = attr(o, "media").unwrap_or_default().to_std_string_lossy();
+    let sheet = rules::create(Some(o.clone()), media, false, cx);
     update(o, |n| n.sheet = Some(sheet.clone()));
     sheet.into()
 }
@@ -73,11 +65,16 @@ pub(super) fn install(cx: &mut Context) -> JsResult<(JsObject, JsObject)> {
     let sheet = prototype("StyleSheet", 255, &base, cx)?;
     let css = prototype("CSSStyleSheet", 255, &sheet, cx)?;
     let list = prototype("StyleSheetList", 255, &base, cx)?;
+    list_bindings::<List>(&list, cx)?;
+    rules::install(&sheet, &css, &base, cx)?;
+    Ok((css, list))
+}
+fn list_bindings<T: Indexed>(list: &JsObject, cx: &mut Context) -> JsResult<()> {
     let len = FunctionObjectBuilder::new(
         cx.realm(),
         NativeFunction::from_fn_ptr(|this, _, cx| {
-            let target = indexed::target::<List>(this, cx)?;
-            Ok(List::keys(&target).0.into())
+            let target = indexed::target::<T>(this, cx)?;
+            Ok(T::keys(&target).0.into())
         }),
     )
     .build();
@@ -92,9 +89,9 @@ pub(super) fn install(cx: &mut Context) -> JsResult<(JsObject, JsObject)> {
     let item = FunctionObjectBuilder::new(
         cx.realm(),
         NativeFunction::from_fn_ptr(|this, args, cx| {
-            let target = indexed::target::<List>(this, cx)?;
+            let target = indexed::target::<T>(this, cx)?;
             let i = required(args, 0)?.to_u32(cx)? as usize;
-            Ok(List::index(&target, i, cx).unwrap_or_else(JsValue::null))
+            Ok(T::index(&target, i, cx).unwrap_or_else(JsValue::null))
         }),
     )
     .name("item")
@@ -109,5 +106,5 @@ pub(super) fn install(cx: &mut Context) -> JsResult<(JsObject, JsObject)> {
         .prototype()
         .get(iterator.clone(), cx)?;
     list.create_data_property_or_throw(iterator, values, cx)?;
-    Ok((css, list))
+    Ok(())
 }

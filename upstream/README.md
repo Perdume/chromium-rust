@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,271개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,339개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -32,6 +32,7 @@
 - 0.69.0에서 `src/node/serialize.rs`가 HTML을 직렬화할 때 중첩된 template의 별도 문서 조각을 읽도록 수정했습니다. 빈 slot 등 종료 태그가 필요한 요소에는 종료 태그를 써서 다시 파싱할 때 형제 관계를 보존합니다.
 - 0.70.0에서 `src/node/element.rs`에 호스트와 섀도 루트의 스타일 정보를 저장합니다. `src/stylo/dom.rs`는 선택자가 참조할 부모와 상속에 쓰는 부모를 구분합니다. `src/document.rs`는 분리된 템플릿의 스타일이 문서에 적용되지 않도록 하고, 창 크기가 바뀌면 섀도 루트의 미디어 조건을 다시 평가합니다.
 - 0.72.0에서 `src/resolved_style.rs`는 `display: contents` 요소의 너비와 높이를 계산할 때 자체 상자가 없다는 점을 반영합니다. `src/node/node.rs`는 클릭한 위치가 부모의 overflow 경계 밖이면 그 안에서 잘린 자식을 선택하지 않습니다.
+- 0.73.0에서 `src/document.rs`는 문서에 채택된 스타일시트를 별도 목록에 둡니다. 나중에 추가한 일반 시트도 이 목록 앞에 삽입합니다.
 - [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 여덟 개의 차이를 출력합니다.
 
 ## 원본과의 대응
@@ -258,6 +259,7 @@ done
 ./upstream/compare-flat-tree.sh ../reference
 ./upstream/compare-dom-rect.sh ../reference
 ./upstream/compare-cssom.sh ../reference
+./upstream/compare-rules.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -430,6 +432,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
 - `compare-dom-rect.sh`는 Blink `geometry/dom_rect_read_only.h`의 네 방향 경계 접근자와 `geometry_util.h`의 최솟값·최댓값 계산을 원문 그대로 컴파일합니다. 좌표와 치수에 각각 10개 값을 넣은 10,000가지 조합을 Rust와 대조합니다. NaN은 두 결과가 모두 NaN인지 확인하고, 다른 수는 부호 있는 0과 무한대를 포함해 64비트 표현이 같은지 확인합니다.
 - `compare-flat-tree.sh`는 `dom/flat_tree_traversal.cc`의 `FlatTreeTraversal::TraverseChild` 본문을 추출합니다. 자식 4개를 두 슬롯 중 하나에 배정하거나 제외한 81가지 경우에 슬롯 순서, 배정 순서, 두 슬롯의 대체 자식 유무를 조합합니다. 총 1,296가지에서 일반 부모, 호스트, 슬롯 둘의 첫 자식과 마지막 자식을 Rust 레이아웃에 전달되는 트리와 비교합니다. 어댑터가 배정 목록을 제공하므로 배정 알고리즘 자체는 별도 WPT에서 검사합니다.
@@ -580,7 +583,22 @@ Blink의 `css/resolver/scoped_style_resolver.cc`, `css/resolver/style_resolver.c
 
 `tests/scripts/dom.rs`의 `cssom_declaration_wpt`는 고정한 원본 HTML 61개에서 283건을 검사합니다. 인덱스와 반복 순서, 사용자 정의 속성, 선언 직렬화, 우선순위 변경, DOM 수정 후 재계산과 표시 상자가 없는 경우의 너비 등을 확인합니다. `src/engine.rs`에서는 클릭 전후에 같은 객체로 읽은 값과 실제로 그린 색을 대조합니다. 표지 예제에서 잘린 장식이 버튼 클릭을 가로채던 문제도 검사합니다.
 
-이 집계는 탐색한 WPT 91개 파일 가운데 전체 항목이 통과한 파일에 한정됩니다. 28개는 일부 단언이 실패하거나 실행이 중단됐습니다. 예를 들어 `style-cssText-mutations.html`의 스타일시트 규칙 편집, `getComputedStyle-pseudo.html`의 생성되지 않은 의사 요소, 하위 문서와 섀도 호스트, 상대 URL 갱신이 남아 있습니다. 위치 속성 테스트 중에는 모듈 의존성을 읽지 못한 경우도 있습니다. 외부 도우미가 필요한 `computed-style-001.html`, `computed-style-005.html` 두 파일은 실행하지 않았습니다. 선택자 전체 문법, 동적 스타일시트의 전체 규칙 트리, 경계가 둥근 요소의 클릭 판정, Chromium과의 모든 속성값 일치도 검증하지 않았습니다.
+0.72.0의 이 집계는 탐색한 WPT 91개 파일 가운데 전체 항목이 통과한 파일에 한정됩니다. 28개는 일부 단언이 실패하거나 실행이 중단됐습니다. 예를 들어 `style-cssText-mutations.html`의 스타일시트 규칙 편집, `getComputedStyle-pseudo.html`의 생성되지 않은 의사 요소, 하위 문서와 섀도 호스트, 상대 URL 갱신이 남아 있습니다. 위치 속성 테스트 중에는 모듈 의존성을 읽지 못한 경우도 있습니다. 외부 도우미가 필요한 `computed-style-001.html`, `computed-style-005.html` 두 파일은 실행하지 않았습니다. 선택자 전체 문법, 동적 스타일시트의 전체 규칙 트리, 경계가 둥근 요소의 클릭 판정, Chromium과의 모든 속성값 일치도 검증하지 않았습니다.
+
+### 스타일시트 규칙과 공유
+
+| Chromium 156.0.8078.159 원본 | Rust 구현과 확인 범위 |
+| --- | --- |
+| `css/css_style_sheet.cc`의 `insertRule`, `deleteRule`, `addRule`, `replace`, `replaceSync` | `script/src/events/dom/sheets/rules.rs`에서 인수와 인덱스를 확인합니다. `src/script/cssom/rules.rs`에서 Stylo로 규칙을 파싱합니다. 생성자로 만든 시트에서만 전체 교체를 허용합니다. Blink와 같이 동기적으로 파싱하고 `replace()`는 Promise를 반환합니다. |
+| `css/css_rule_list.h`, `css/css_style_rule.cc`, `css/css_grouping_rule.cc` | 같은 시트의 `cssRules` 목록을 보관한 뒤에 삽입하거나 교체해도 현재 규칙을 읽을 수 있습니다. 삭제한 규칙과 교체 전 규칙은 부모에서 분리합니다. `@media`와 `@supports` 내부의 규칙, 선택자와 중첩 선언을 읽고 수정합니다. |
+| `css/media_list.cc`, `css/css_media_rule.cc` | `script/src/events/dom/sheets/rules/media.rs`는 `media/src/query.rs`로 조건을 정규화합니다. 하나의 쿼리를 추가할 때 중복을 확인하고 삭제할 때 일치하는 모든 쿼리를 제거합니다. |
+| `dom/document_or_shadow_root.idl`, `dom/tree_scope.cc`, `css/style_engine.cc` | `script/src/events/dom/sheets/adoption.rs`에서 문서와 섀도 루트별로 `adoptedStyleSheets` 배열을 유지합니다. `src/script/tree.rs`와 `vendor/blitz-dom/src/document.rs`에서 기존 스타일시트 다음에 배열 순서대로 적용합니다. 한 시트를 여러 위치에 넣을 수 있습니다. |
+
+CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObserver 기록은 바뀌지 않습니다. 반대로 DOM에서 해당 텍스트를 교체하면 새 시트를 생성합니다. 스크립트 실행기는 렌더러에 보낼 때만 style 요소의 텍스트를 편집한 규칙으로 바꿉니다. 배열을 읽을 때 페이지가 등록한 접근자는 실행하지 않습니다.
+
+`tests/scripts/dom.rs`에서 원본 WPT `cssom-rules` 43개 파일의 167건과 `cssom-serialization` 2개 파일의 17건이 통과했습니다. `style-cssText-mutations.html`, `cssstyledeclaration-all-shorthand.html`, `cssstyledeclaration-mutability.html`, `cssstyledeclaration-nested.html`은 이전 단계에서 실패했던 파일입니다. `src/engine.rs`는 규칙의 분리, 공유한 시트의 변경과 제거, 미디어 조건이 바뀐 뒤의 계산값과 픽셀을 확인합니다. 포스터 예제는 420px과 840px에서 각각 두 섀도 루트의 색을 확인하고 처음 색을 다시 선택한 뒤 화면 전체를 비교합니다.
+
+이번에 살펴본 87개 WPT 파일 중 63개에서 232건이 모두 통과했습니다. 위 집계 184건은 기존 18개 파일의 48건을 제외한 수입니다. 나머지 24개 파일에는 일부 실패나 시간 초과가 있었습니다. 외부 링크와 `@import`의 규칙 접근 및 출처 제한, 프레임 간 시트 이동, 생성자 `baseURL`, 키프레임과 글꼴 서술자 편집, 일부 선택자 및 배열 속성 정의 동작이 남았습니다. 스크립트의 규칙 파싱 경로에서는 외부 스타일시트 로더를 사용하지 않습니다. 배열당 최대 4,096개 시트를 허용하며 규칙 파싱에도 깊이와 크기 제한이 있습니다.
 
 ### 라이선스
 
