@@ -62,6 +62,8 @@ fn create(width: u32, height: u32, placeholder: Option<JsObject>, cx: &Context) 
             serial: 0,
             listeners: vec![],
             clicking: false,
+            effect: None,
+            effects: vec![],
         },
     )
 }

@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,394개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,428개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -35,7 +35,8 @@
 - 0.72.0에서 `src/resolved_style.rs`는 `display: contents` 요소의 너비와 높이를 계산할 때 자체 상자가 없다는 점을 반영합니다. `src/node/node.rs`는 클릭한 위치가 부모의 overflow 경계 밖이면 그 안에서 잘린 자식을 선택하지 않습니다.
 - 0.73.0에서 `src/document.rs`는 문서에 채택된 스타일시트를 별도 목록에 둡니다. 나중에 추가한 일반 시트도 이 목록 앞에 삽입합니다.
 - 0.74.0에서 `src/stylo/traversal.rs`는 스타일시트나 속성이 바뀐 경우 애니메이션을 다시 평가하도록 Stylo에 알립니다. `src/document.rs`는 CSS 효과에 다음 프레임이 필요한지 창에 알려 줍니다.
-- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 아홉 개의 차이를 출력합니다.
+- 0.75.0에서 `src/document.rs`가 요소에 적용된 전환과 애니메이션의 이름 및 재생 상태를 반환합니다. `src/stylo/animations.rs`는 음수 지연 시간의 절댓값을 `transitionrun`의 경과 시간에 반영합니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 열 개의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -263,6 +264,7 @@ done
 ./upstream/compare-cssom.sh ../reference
 ./upstream/compare-rules.sh ../reference
 ./upstream/compare-keyframes.sh ../reference
+./upstream/compare-effect-events.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -435,6 +437,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-effect-events.sh`는 `animation/css/css_animations.cc`의 `StartTimeFromDelay`, `IntervalStart`, `IntervalEnd`, `IterationElapsedTime`을 추출해 컴파일합니다. 지연 4종, 재생 시간 3종, 반복 횟수 3종의 조합마다 JavaScript가 받은 이벤트별 경과 시간을 비교합니다. 정확한 이진 소수를 사용하며 정방향, 종료 지연과 반복 시작 오프셋이 0인 경우를 검사합니다.
 - `compare-keyframes.sh`는 Blink의 `StyleRuleKeyframes::FindKeyframeIndex`, `StyleRuleKeyframe::CssText`, `CSSKeyframesRule::cssText` 본문을 컴파일합니다. 정규화한 선택자 5종을 네 자리씩 배치한 625개 블록의 직렬화와 3,125번의 검색을 대조합니다. 입력 파싱과 이름 이스케이프는 비교 대상에서 제외했습니다. 이름은 `slide`로 고정합니다.
 - `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
@@ -615,9 +618,21 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 `tests/scripts/dom.rs`의 `animation_keyframes_wpt`는 원본 HTML 15개에서 52건을 검사합니다. 고정한 Blink 소스는 이름에 `SerializeIdentifier`를 호출합니다. Rust 구현은 `CSSKeyframesRule.html`의 기대값에 맞춰 `initial`, `none` 같은 예약어를 따옴표로 감쌉니다. `revert-rule-keyframes-dynamic.html`에서 일반 속성 및 사용자 지정 속성의 기저값이 바뀔 때 보간 결과가 달라지는지 확인합니다. 추가로 실행한 `CSSCounterStyleRule.html`과 `CSSRule-type.html`은 일부 규칙 인터페이스가 없어 통과하지 못했습니다. 외부 도우미가 필요한 13개 파일은 이 집계에서 제외했습니다.
 
-화면 비교 후보 12쌍 중 지연 시간 변경·상속·큰 음수와 가상 요소 변경 4쌍을 `tests/scripts/bitmap.rs`에 넣었습니다. 원본 테스트와 원본 기준 문서를 각각 이 브라우저에서 렌더링해 RGBA 전체를 비교합니다. 나머지 8쌍은 시작·종료 이벤트, 섀도 트리와 `::part`의 이름 범위, SVG `use` 등에서 차이가 남습니다. Chromium 실행 파일로 그린 결과와의 픽셀 일치는 검증하지 않았습니다.
+0.74.0의 화면 비교 후보 12쌍 중 지연 시간 변경·상속·큰 음수와 가상 요소 변경 4쌍을 `tests/scripts/bitmap.rs`에 넣었습니다. 원본 테스트와 원본 기준 문서를 각각 이 브라우저에서 렌더링해 RGBA 전체를 비교합니다. 당시 나머지 8쌍은 시작·종료 이벤트, 섀도 트리와 `::part`의 이름 범위, SVG `use` 등에서 차이가 남습니다. Chromium 실행 파일로 그린 결과와의 픽셀 일치는 검증하지 않았습니다.
 
-가상 시간으로 1초짜리 선형 애니메이션을 250ms마다 검사합니다. 같은 시점에 스크립트가 읽은 계산값·좌표와 실제 픽셀을 비교하고, 스크립트를 끈 경우에도 같은 값을 확인합니다. 스크립트 실행기와 브라우저는 레이아웃 요청이나 작업 결과를 주고받을 때 시간을 동기화합니다. 여러 콜백이 중간 측정 없이 한 번에 처리되면 각 콜백 직후의 스타일 변화와 전환 시점까지 재현하지는 못합니다. CSS 애니메이션 이벤트 전달과 Web Animations API는 아직 지원하지 않습니다.
+가상 시간으로 1초짜리 선형 애니메이션을 250ms마다 검사합니다. 같은 시점에 스크립트가 읽은 계산값·좌표와 실제 픽셀을 비교하고, 스크립트를 끈 경우에도 같은 값을 확인합니다. 스크립트 실행기와 브라우저는 레이아웃 요청이나 작업 결과를 주고받을 때 시간을 동기화합니다. 여러 콜백이 중간 측정 없이 한 번에 처리되면 각 콜백 직후의 스타일 변화와 전환 시점까지 재현하지는 못합니다.
+
+### 애니메이션과 전환 이벤트
+
+| 고정한 Blink 원본 | Rust 구현과 검사 범위 |
+| --- | --- |
+| `events/animation_event.cc`, `events/transition_event.cc`와 각 초기화 사전 | `script/src/events/payload.rs`는 이름, 경과 시간, 가상 요소, 애니메이션 객체를 보관합니다. 스크립트 생성자는 사전의 플래그를 따릅니다. 브라우저가 만든 이벤트는 고정 소스의 생성자처럼 버블링 및 취소를 허용합니다. |
+| `animation/css/css_animations.cc`의 두 이벤트 위임 클래스 | `src/script/effects.rs`에서 Blitz가 정렬한 이벤트의 노드 ID를 실행기의 DOM 인덱스로 변환합니다. `script/src/main.rs`가 레이아웃 응답을 기다리는 동안에는 이벤트 처리기를 실행하지 않습니다. 같은 시각에 프레임 콜백이 있으면 이벤트를 먼저 전달합니다. |
+| `animation/animatable.idl`, `animation/element_animations.cc`, `animation/css/css_animation.cc`, `animation/css/css_transition.cc` | `src/script/geometry.rs`에서 레이아웃 조회에 효과 목록을 포함합니다. `script/src/events/animations.rs`는 대상, 종류, 이름과 가상 요소를 기준으로 객체를 재사용하고 `playState`, `animationName`, `transitionProperty`를 제공합니다. |
+
+0.75.0의 `tests/scripts/dom.rs`에 원본 9개 문서의 96건과 JS 도우미 한 개를 추가했습니다. 별도로 `tests/scripts/bitmap.rs`에서 `animation-delay-009.html`과 `010.html`을 각각 기준 문서와 대조합니다. 이전 12쌍 중 일치한 사례가 4쌍에서 6쌍으로 늘었습니다. 새로 시도한 이벤트 테스트 중 `animationevent-marker-pseudoelement.html`은 `::marker` 이벤트가 발생하지 않았고 `transition-events-with-document-change.html`은 iframe 문서 간 요소 이동을 지원하지 않아 실패했습니다. 다른 도우미가 필요한 14개 파일은 집계에 포함하지 않았습니다.
+
+가상 시간은 CSS 이벤트를 관찰하거나 애니메이션 객체를 조회한 문서에서 다음 작업 시각과 16,666µs 간격의 프레임 중 이른 시점으로 진행합니다. 한 번에 최대 4,096단계를 처리합니다. 일반 문서의 타이머 묶음 처리 중 새로 등록한 처리기의 최초 이벤트, 같은 이름을 중복 사용한 효과의 개별 식별, 일시정지 중 상태 갱신과 프레임 경계에서의 이벤트 순서는 완전히 검증하지 않았습니다. `getAnimations()`는 하위 트리와 가상 요소를 열거하지 않습니다. Web Animations의 키프레임 효과 생성, 재생·탐색·취소 메서드와 `finished` Promise은 미구현입니다.
 
 ### 라이선스
 

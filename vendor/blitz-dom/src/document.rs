@@ -3032,6 +3032,35 @@ impl BaseDocument {
             .is_some_and(|set| set.needs_animation_ticks())
     }
 
+    /// CSS effects on the element itself after the latest style traversal.
+    /// Each entry has a transition flag, CSS name and Web Animations play state.
+    pub fn css_effects(&self, id: NodeId) -> Vec<(bool, String, &'static str)> {
+        use style::animation::AnimationState;
+        let state = |value: &AnimationState| match value {
+            AnimationState::Pending | AnimationState::Running => "running",
+            AnimationState::Paused(_) => "paused",
+            AnimationState::Finished => "finished",
+            AnimationState::Canceled => "idle",
+        };
+        let Some(node) = self.nodes.get(id) else { return Vec::new() };
+        let key = AnimationSetKey::new_for_non_pseudo(node.opaque());
+        let sets = self.animations.sets.read();
+        let Some(set) = sets.get(&key) else { return Vec::new() };
+        let mut out = Vec::new();
+        for t in &set.transitions {
+            if !matches!(t.state, AnimationState::Canceled | AnimationState::Finished) {
+                let name = t.property_animation.property_id().name().into_owned();
+                out.push((true, name, state(&t.state)));
+            }
+        }
+        for a in &set.animations {
+            if a.state != AnimationState::Canceled {
+                out.push((false, a.name.to_string(), state(&a.state)));
+            }
+        }
+        out
+    }
+
     /// Record pending [`DeviceChanges`] and request a redraw so that they are
     /// flushed (via [`Self::flush_pending_device_changes`]) on the next resolve.
     pub(crate) fn queue_device_changes(&mut self, changes: DeviceChanges) {

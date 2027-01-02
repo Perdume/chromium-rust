@@ -2,6 +2,9 @@
 use super::*;
 
 fn handlers(proto: &JsObject, cx: &mut Context) -> JsResult<()> {
+    for name in EFFECTS {
+        handler(proto, name, cx)?;
+    }
     for name in [
         "click",
         "load",
@@ -87,6 +90,7 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
     bitmap::install(cx)?;
     messaging::install(cx)?;
     payload::install(cx)?;
+    animations::install(cx)?;
     cx.register_global_builtin_callable(
         js_string!("reportError"),
         1,

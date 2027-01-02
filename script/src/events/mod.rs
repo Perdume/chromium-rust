@@ -1,6 +1,7 @@
 // Blink core/dom/events/{event_target,event_listener_map,registered_event_listener,
 // event_dispatcher,event_path}.cc. See upstream/NOTICES and LGPL-2.1.
 pub(crate) mod abort;
+mod animations;
 mod binary_strings;
 mod bindings;
 mod bitmap;
@@ -58,6 +59,8 @@ struct Target {
     serial: u64,
     listeners: Vec<Listener>,
     clicking: bool,
+    effect: Option<animations::Info>,
+    effects: Vec<JsObject>,
 }
 
 #[derive(Trace, Finalize)]
@@ -558,6 +561,48 @@ pub fn click(node: &JsObject, trusted: bool, cx: &mut Context) -> JsResult<bool>
     }
     let object = payload::mouse_click(cx)?;
     dispatch(node, node, &object, trusted, cx)
+}
+
+const EFFECTS: [&str; 8] = [
+    "animationstart",
+    "animationiteration",
+    "animationend",
+    "animationcancel",
+    "transitionrun",
+    "transitionstart",
+    "transitionend",
+    "transitioncancel",
+];
+
+pub fn listens_for_effects(obj: &JsObject, cx: &Context) -> bool {
+    let Ok(data) = storage(obj, cx) else {
+        return false;
+    };
+    // A retained object from getAnimations must track playState even
+    // when there are no callbacks registered for CSS events.
+    let target = data.downcast_ref::<Target>().unwrap();
+    !target.effects.is_empty()
+        || target
+            .listeners
+            .iter()
+            .any(|l| EFFECTS.iter().any(|&name| l.name == name))
+}
+
+pub fn effect(
+    node: &JsObject,
+    name: &str,
+    key: &str,
+    elapsed: f64,
+    pseudo: &str,
+    cx: &mut Context,
+) -> JsResult<()> {
+    if !EFFECTS.contains(&name) || !elapsed.is_finite() {
+        return Err(invalid("Invalid CSS event"));
+    }
+    let animation = animations::for_event(node, name, key, pseudo, cx)?;
+    let event = payload::effect(name, key, elapsed, pseudo, animation, cx)?;
+    dispatch(node, node, &event, true, cx)?;
+    Ok(())
 }
 
 pub fn listens(obj: &JsObject, cx: &Context) -> bool {

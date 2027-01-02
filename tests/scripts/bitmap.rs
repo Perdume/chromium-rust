@@ -2621,6 +2621,8 @@ fn css_animation_delay_and_pseudo_reftests() {
     };
     for (test, reference) in [
         ("animation-delay-008.html", "animation-common-ref.html"),
+        ("animation-delay-009.html", "animation-common-ref.html"),
+        ("animation-delay-010.html", "animation-common-ref.html"),
         ("animation-delay-011.html", "animation-common-ref.html"),
         (
             "animation-delay-012.html",

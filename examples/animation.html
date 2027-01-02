@@ -48,4 +48,13 @@ footer strong{font-size:20px;display:block}time{font:bold 14px monospace;color:#
 </section>
 <footer><div><strong>송정</strong><time>18:20</time></div><div class="route"></div><div><strong>미포</strong><time>18:45</time></div></footer>
 </main>
+<script>
+const train = document.querySelector('.train');
+let trips = 0;
+train.onanimationiteration = event => {
+  if (event.animationName === 'ride') {
+    document.title = '달맞이 해안선 · ' + (++trips) + '회 운행';
+  }
+};
+</script>
 </html>

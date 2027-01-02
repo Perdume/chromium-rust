@@ -96,10 +96,14 @@ fn initialize(
     }
     for name in [
         "click", "load", "error", "toggle", "invalid", "submit", "reset", "formdata",
-    ] {
+    ]
+    .into_iter()
+    .chain(crate::events::EFFECTS)
+    {
         let source = if name == "click" {
             data["onclick"][i].as_str()
-        } else if (name == "toggle" && details)
+        } else if crate::events::EFFECTS.contains(&name)
+            || (name == "toggle" && details)
             || (matches!(name, "load" | "error")
                 && get(o, |n| n.name == "SCRIPT" || n.name == "IMG"))
             || (name == "invalid" && validity::listed(o))

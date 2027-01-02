@@ -255,6 +255,8 @@ fn target(
         serial: 0,
         listeners: vec![],
         clicking: false,
+        effect: None,
+        effects: vec![],
     }
 }
 fn make(
@@ -828,7 +830,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         "insertAdjacentHTML" | "insertAdjacentText" | "insertAdjacentElement" => {
             parser::adjacent(o, name, args, cx)
         }
-        "getBoundingClientRect" | "getClientRects" => geometry::read(o, name, cx),
+        "getAnimations" | "getBoundingClientRect" | "getClientRects" => geometry::read(o, name, cx),
         "focus" | "blur" => validity::focus(o, name == "focus", cx),
         "decode" => pictures::decode(o, cx),
         "getContext" => canvas::context(o, args, cx),
@@ -1439,6 +1441,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &element,
         &[
+            ("getAnimations", 0),
             ("getBoundingClientRect", 0),
             ("getClientRects", 0),
             ("insertAdjacentHTML", 2),

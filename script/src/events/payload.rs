@@ -14,6 +14,8 @@ const FONT: u8 = 5;
 const FORM_DATA: u8 = 6;
 const SUBMIT: u8 = 7;
 const MOUSE: u8 = 8;
+const ANIMATION: u8 = 9;
+const TRANSITION: u8 = 10;
 use boa_engine::object::builtins::JsPromise;
 
 #[derive(Trace, Finalize)]
@@ -44,6 +46,8 @@ impl<const P: u8> Class for Subclass<P> {
         FORM_DATA => "FormDataEvent",
         SUBMIT => "SubmitEvent",
         MOUSE => "MouseEvent",
+        ANIMATION => "AnimationEvent",
+        TRANSITION => "TransitionEvent",
         _ => "MessageEvent",
     };
     const LENGTH: usize = if P == REJECTION || P == FORM_DATA {
@@ -59,7 +63,34 @@ impl<const P: u8> Class for Subclass<P> {
             Some(o) => o.get(JsString::from(key), cx),
             None => Ok(JsValue::undefined()),
         };
-        let values = if P == MOUSE {
+        let values = if matches!(P, ANIMATION | TRANSITION) {
+            let text = |key: &str, cx: &mut Context| -> JsResult<JsValue> {
+                let v = get(key, cx)?;
+                Ok(if v.is_undefined() {
+                    js_string!().into()
+                } else {
+                    v.to_string(cx)?.into()
+                })
+            };
+            let animation = animations::optional(get("animation", cx)?)?;
+            let mut name = JsValue::undefined();
+            if P == ANIMATION {
+                name = text("animationName", cx)?;
+            }
+            let time = get("elapsedTime", cx)?;
+            let seconds = if time.is_undefined() {
+                0.
+            } else {
+                time.to_number(cx)?
+            };
+            if !seconds.is_finite() {
+                return Err(invalid("Expected a finite elapsedTime"));
+            }
+            if P == TRANSITION {
+                name = text("propertyName", cx)?;
+            }
+            vec![name, seconds.into(), text("pseudoElement", cx)?, animation]
+        } else if P == MOUSE {
             vec![
                 get("button", cx)?.to_i32(cx)?.into(),
                 get("buttons", cx)?.to_u32(cx)?.into(),
@@ -222,7 +253,11 @@ impl<const P: u8> Class for Subclass<P> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
-        let keys: &[&str] = if P == MOUSE {
+        let keys: &[&str] = if P == ANIMATION {
+            &["animationName", "elapsedTime", "pseudoElement", "animation"]
+        } else if P == TRANSITION {
+            &["propertyName", "elapsedTime", "pseudoElement", "animation"]
+        } else if P == MOUSE {
             &["button", "buttons", "clientX", "clientY", "relatedTarget"]
         } else if P == FORM_DATA {
             &["formData"]
@@ -359,6 +394,8 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     register::<FORM_DATA>(cx)?;
     register::<SUBMIT>(cx)?;
     register::<MOUSE>(cx)?;
+    register::<ANIMATION>(cx)?;
+    register::<TRANSITION>(cx)?;
     register::<PROGRESS>(cx)?;
     register::<MESSAGE>(cx)
 }
@@ -368,6 +405,34 @@ pub(super) fn form_data(data: &JsObject, cx: &mut Context) -> JsResult<JsObject>
 }
 pub(super) fn submit(submitter: Option<JsObject>, cx: &mut Context) -> JsResult<JsObject> {
     create::<SUBMIT>("submit", vec![nullable(submitter)], cx)
+}
+
+// Blink core/events/{animation,transition}_event.cc. UA dispatch uses
+// the native constructors, independently of script's EventInit defaults.
+pub(super) fn effect(
+    name: &str,
+    key: &str,
+    elapsed: f64,
+    pseudo: &str,
+    animation: JsObject,
+    cx: &mut Context,
+) -> JsResult<JsObject> {
+    let fields = vec![
+        JsString::from(key).into(),
+        elapsed.into(),
+        JsString::from(pseudo).into(),
+        animation.into(),
+    ];
+    let event = if name.starts_with("animation") {
+        create::<ANIMATION>(name, fields, cx)?
+    } else {
+        create::<TRANSITION>(name, fields, cx)?
+    };
+    let mut data = event.downcast_mut::<Event>().unwrap();
+    data.bubbles = true;
+    data.cancelable = true;
+    drop(data);
+    Ok(event)
 }
 
 pub(super) fn mouse_click(cx: &mut Context) -> JsResult<JsObject> {

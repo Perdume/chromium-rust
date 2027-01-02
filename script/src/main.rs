@@ -350,8 +350,11 @@ impl Realm {
             .to_string(cx)?
             .to_std_string_escaped();
         let nodes = events::dom::snapshot(&self.doc, &mut self.nodes.borrow_mut(), cx, false)?;
+        let mut effects = events::listens_for_effects(&self.doc, cx)
+            || events::listens_for_effects(&cx.global_object(), cx);
         let mut clicks = Vec::new();
         for (idx, node) in self.nodes.borrow().iter().enumerate() {
+            effects = effects || events::listens_for_effects(node, cx);
             if events::listens(node, cx)
                 || events::dom::listens_in_shadow(node, cx)
                 || events::dom::activates_form(node)
@@ -362,7 +365,7 @@ impl Realm {
         let global_click =
             events::listens(&self.doc, cx) || events::listens(&cx.global_object(), cx);
         Ok(
-            json!({"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx),"virtualUs":timers::virtual_elapsed(cx)}),
+            json!({"effects":effects,"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx),"virtualUs":timers::virtual_elapsed(cx)}),
         )
     }
 }
@@ -400,7 +403,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .borrow_mut()
             .request(&data, &mut page.cx)
             .map_err(|e| e.to_string())?;
+        if let Some(us) = data["frameUs"].as_u64() {
+            timers::sample_frame(&page.cx, us);
+        }
         page.execute(&data).map_err(|e| e.to_string())?;
+        for row in data["effects"].as_array().into_iter().flatten() {
+            let index = row[0].as_u64().ok_or("invalid CSS event target")?;
+            let node = page.nodes.borrow().get(index as usize).cloned();
+            if let Some(node) = node {
+                events::effect(
+                    &node,
+                    row[1].as_str().ok_or("invalid CSS event")?,
+                    row[2].as_str().ok_or("invalid CSS name")?,
+                    row[3].as_f64().ok_or("invalid CSS time")?,
+                    row[4].as_str().ok_or("invalid pseudo element")?,
+                    &mut page.cx,
+                )
+                .map_err(|e| e.to_string())?;
+                modules::checkpoint(&mut page.cx).map_err(|e| e.to_string())?;
+            }
+        }
         if let Some(index) = data["control"].as_u64() {
             let node = page
                 .nodes

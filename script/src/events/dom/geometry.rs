@@ -245,6 +245,9 @@ pub(super) fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValu
         return Err(invalid("Expected Element"));
     }
     let result = fonts::measure(Some(o), None, cx)?;
+    if key == "getAnimations" {
+        return crate::events::animations::list(o, &result, cx);
+    }
     answer(key, &result, Some(o), cx)
 }
 

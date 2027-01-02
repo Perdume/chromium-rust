@@ -1458,3 +1458,23 @@ fn animation_keyframes_wpt() {
         52,
     );
 }
+
+#[test]
+fn css_effect_events_wpt() {
+    run_wpt(
+        "css-effect-events",
+        &[
+            ("animation-iteration-event-001.html", 1),
+            ("animation-iteration-event-002.html", 1),
+            ("animationevent-interface.html", 42),
+            ("animationevent-pseudoelement.html", 1),
+            ("animationevent-types.html", 3),
+            ("events-008.html", 3),
+            ("transition-behavior-events.html", 2),
+            ("transitioncancel-001.html", 1),
+            ("transitionevent-interface.html", 42),
+        ],
+        &["animationevent-interface.js"],
+        96,
+    );
+}

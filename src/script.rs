@@ -1,7 +1,9 @@
 mod cssom;
 mod declarative;
+mod effects;
 pub(crate) mod fonts;
 mod geometry;
+pub(crate) use effects::live as dispatch_live_effects;
 mod tree;
 use crate::engine::Page;
 pub(crate) use declarative::attach;
@@ -31,6 +33,8 @@ pub struct Worker {
     clicks: Vec<NodeId>,
     image_sources: std::collections::HashMap<NodeId, String>,
     global_click: bool,
+    effects: bool,
+    next_task: Option<u64>,
     click_allowed: bool,
     form_get: Option<String>,
     control: Option<(NodeId, Option<String>)>,
@@ -208,7 +212,9 @@ pub fn pump(page: &mut Page, budget_ms: u32) -> Result<bool> {
     let Some(mut worker) = page.worker.take() else {
         return Ok(false);
     };
-    let changed = if !worker.waiting() && worker.wake_at.is_some() {
+    let changed = if !worker.waiting() && worker.effects && page.scripts == Mode::Virtual {
+        worker.sample_until(page, budget_ms)?
+    } else if !worker.waiting() && worker.wake_at.is_some() {
         worker.run(page, json!({"pumpMs": budget_ms}))?
     } else {
         false
@@ -471,6 +477,8 @@ impl Worker {
                 clicks: Vec::new(),
                 image_sources: Default::default(),
                 global_click: false,
+                effects: false,
+                next_task: None,
                 click_allowed: true,
                 form_get: None,
                 control: None,
@@ -485,6 +493,14 @@ impl Worker {
 
     fn run(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
         self.form_get = None;
+        // Establish the before-change style before load handlers can change
+        // classes or inline styles. No JS can run during this layout pass.
+        if request["scripts"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|entry| entry["phase"] == "complete"))
+        {
+            page.resolve();
+        }
         for entry in request["scripts"].as_array_mut().into_iter().flatten() {
             if let Some(raw) = entry["at"].as_u64() {
                 if let Some(line) = page.queue.script_line(NodeId::from_u64(raw)) {
@@ -644,6 +660,11 @@ impl Worker {
         let mut changed = self.apply_nodes(page, data["nodes"].take())?;
         changed |= fonts_changed || layout_changed;
         self.global_click = data["globalClick"] == true;
+        self.effects = data["effects"] == true;
+        self.next_task = data["virtualUs"]
+            .as_u64()
+            .zip(data["nextWakeUs"].as_u64())
+            .and_then(|(now, delay)| now.checked_add(delay));
         self.click_allowed = data["clickAllowed"] == true;
         // Only a host click or Return key can hand a GET target back to
         // Page. Never use a script-provided scheme or a raw query delimiter.

@@ -391,7 +391,10 @@ impl<'a> SetEvents<'a> {
     }
 
     fn transition_run(&mut self, transition: &Transition) {
-        let data = self.transition_event(transition, 0.0);
+        // Blink CSSAnimations::TransitionEventDelegate uses
+        // StartTimeFromDelay for both run and start.
+        let elapsed = (-transition.delay).max(0.0);
+        let data = self.transition_event(transition, elapsed);
         self.push(DomEventData::TransitionRun(data));
     }
 

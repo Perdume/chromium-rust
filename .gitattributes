@@ -63,3 +63,5 @@ script/tests/collections/*.woff2 binary
 vendor/blitz-dom/** -text linguist-vendored
 script/tests/upstream/dom-attributes-baseline/Element-setAttributeNodeNS-expected.txt whitespace=-blank-at-eof
 script/tests/upstream/parsing-adjacent/insert_adjacent_html.js whitespace=-blank-at-eof
+script/tests/upstream/css-effect-events/animationevent-pseudoelement.html whitespace=-blank-at-eof
+script/tests/upstream/css-effect-events/animationevent-types.html whitespace=-blank-at-eof

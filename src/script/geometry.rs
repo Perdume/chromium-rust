@@ -269,6 +269,10 @@ pub(super) fn measure(page: &Page, ids: &[NodeId], id: NodeId) -> Value {
     } else {
         json!({})
     };
+    let effects = doc.css_effects(id);
+    if !effects.is_empty() {
+        result["effects"] = json!(effects);
+    }
     if !node.has_boxes() || !visible(doc, id) {
         return result;
     }

@@ -178,6 +178,9 @@ impl Page {
         if due || !self.doc.needs_css_frame() {
             self.advance_frame(self.clock_origin.elapsed());
         }
+        if due && self.worker.is_some() {
+            self.resolve();
+        }
         due
     }
     pub fn poll_tab(&mut self, visible: bool) -> bool {
@@ -290,6 +293,9 @@ impl Page {
         self.images.resolve(&mut self.doc);
         if layout {
             self.doc.set_incremental_layout(incremental);
+        }
+        if crate::script::dispatch_live_effects(self) {
+            self.images.resolve(&mut self.doc);
         }
         if self.worker.is_some()
             && !self.module_pending()
@@ -519,6 +525,118 @@ mod tests {
             let at = (10 + width as usize * y) * 4;
             assert_eq!(pixels[at..at + 3], want, "at y={y} with width={width}");
         }
+    }
+
+    #[test]
+    #[ignore = "run with upstream/compare-effect-events.sh"]
+    fn blink_effect_event_times() {
+        let path = std::env::var("BLINK_EFFECT_VECTORS").unwrap();
+        let input = std::fs::read_to_string(path).unwrap();
+        let mut cases = 0;
+        for line in input.lines() {
+            let cols: Vec<_> = line.split_whitespace().collect();
+            let [delay, duration, count, expected] = cols[..] else {
+                panic!("invalid timing vector")
+            };
+            let html = format!(
+                r#"<!doctype html><style>
+@keyframes slide{{from{{margin-left:0}}to{{margin-left:100px}}}}
+div{{width:40px;animation:slide {duration}s linear {delay}s {count} both;transition:width {duration}s linear {delay}s}}
+</style><div></div>
+<script>
+const box=document.querySelector('div'),a=[],t=[];
+function record(e){{
+  (e instanceof AnimationEvent ? a : t).push(e.elapsedTime);
+  document.title=a.join(',')+'/'+t.join(',');
+}}
+for(const type of ['animationstart','animationiteration','animationend','transitionrun','transitionstart','transitionend'])
+  box.addEventListener(type,record);
+getComputedStyle(box).width;box.style.width='80px';
+</script>"#
+            );
+            let mut page = shadow_page(&html, crate::script::Mode::Virtual);
+            crate::script::pump(&mut page, 2000).unwrap();
+            assert_eq!(page.title, expected, "{line}");
+            cases += 1;
+        }
+        assert_eq!(cases, 36);
+    }
+
+    #[test]
+    fn animation_dispatch_is_trusted_and_keeps_identity_across_frames() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>@keyframes step{from{width:10px}to{width:20px}}div{animation:step .125s 2 linear both}</style>
+<div onanimationstart="record(event)"></div>
+<script>
+const el=document.querySelector('div'),anim=el.getAnimations()[0],log=[];
+function record(e){
+ if(!e.isTrusted||!e.bubbles||!e.cancelable||e.composed||e.target!==el||e.animation!==anim||
+    !(anim instanceof Animation)||!(anim instanceof CSSAnimation)||anim.animationName!=='step')throw Error('dispatch');
+ log.push(e.type+'/'+e.elapsedTime);document.title=log.join(' ');
+}
+document.onanimationiteration=record;
+window.addEventListener('animationend',record);
+requestAnimationFrame(()=>{log.push('frame')});
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 500).unwrap();
+        assert_eq!(
+            page.title,
+            "animationstart/0 frame animationiteration/0.125 animationend/0.25"
+        );
+    }
+
+    #[test]
+    fn animation_cancel_at_timer_before_a_later_frame() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>@keyframes blink{to{opacity:0}}div{animation:blink 2s linear infinite}</style><div></div>
+<script>
+const el=document.querySelector('div'),anim=el.getAnimations()[0];
+el.onanimationcancel=e=>document.title=[e.type,e.elapsedTime,e.animation===anim,e.animation.playState,el.getAnimations().length].join('/');
+setTimeout(()=>el.style.animation='none',250);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 500).unwrap();
+        assert_eq!(page.title, "animationcancel/0.25/true/idle/0");
+    }
+
+    #[test]
+    fn animation_retained_handle_finishes_without_event_listeners() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>@keyframes fade{to{opacity:0}}div{animation:fade .25s both}</style>
+<div></div><script>
+const el=document.querySelector('div'),effect=el.getAnimations()[0];
+document.title=effect.playState;
+setTimeout(()=>document.title+='/'+effect.playState+'/'+(effect===el.getAnimations()[0]),500)
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 500).unwrap();
+        assert_eq!(page.title, "running/finished/true");
+    }
+
+    #[test]
+    fn animation_live_handler_repaints_without_virtual_time() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+body{margin:0}@keyframes slide{to{margin-left:100px}}
+div{animation:slide .25s linear;background:red;height:40px}
+</style><div></div><script>
+const box=document.querySelector('div');
+box.onanimationstart=()=>document.title='started';
+box.onanimationend=()=>{box.style.backgroundColor='green';document.title='finished'};
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        page.resolve();
+        assert_eq!(page.title, "started");
+        page.advance_frame(Duration::from_millis(300));
+        shadow_colors(&mut page, 360, &[(10, [0, 128, 0])]);
+        assert_eq!(page.title, "finished");
     }
 
     #[test]
