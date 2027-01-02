@@ -1,6 +1,6 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.79.0.
+Rust translations and modifications for chromium-rust 0.80.0.
 Blitz DOM 0.3.0-beta.8, modified for font requests, form states, HTML serialization,
 shadow and adopted stylesheets, resolved CSS values, animation updates, CSS effect queries, playback controls, effect timing, CSS keyframe queries and
 pointer hit testing, is included

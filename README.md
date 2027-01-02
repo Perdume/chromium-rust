@@ -1,4 +1,4 @@
-# Chromium Rust 0.79.0
+# Chromium Rust 0.80.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -286,6 +286,8 @@ console.log(motion.playState);       // "paused"
 ```
 
 `overallProgress`는 지연과 모든 반복을 포함한 전체 시간의 진행률입니다. CSS 애니메이션과 전환을 `cancel()`로 중단하는 기능, `onfinish`와 임의 타임라인 재생은 지원하지 않습니다.
+
+0.80.0에서는 `requestAnimationFrame()`을 호출하지 않은 페이지에서도 `document.timeline.currentTime`이 갱신됩니다. 같은 타이머 콜백과 그 직후의 마이크로태스크에서는 같은 시각을 읽습니다. 예를 들어 로드 직후 250ms 타이머로 애니메이션을 취소하면 가상 시간에서 `cancel` 이벤트의 `timelineTime`도 약 250ms입니다. 프레임 사이의 시각은 60Hz를 가정해 추정합니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

@@ -13,6 +13,30 @@ fn eval(cx: &mut Context, code: &str) -> String {
 }
 
 #[test]
+fn timeline_samples_once_per_task_without_requesting_frames() {
+    let cx = &mut document().cx;
+    eval(
+        cx,
+        r#"
+        const timestamps=[];
+        for (const ms of [1,16,17,32,34,250]) {
+            setTimeout(()=>{
+                const value=document.timeline.currentTime;
+                timestamps.push(value);
+                queueMicrotask(()=>{if (document.timeline.currentTime!==value) timestamps.push(-1)});
+            },ms);
+        }
+    "#,
+    );
+    pump(cx, 250).unwrap();
+    assert_eq!(next_delay(cx), None);
+    assert_eq!(
+        eval(cx, "timestamps.map(Math.round).join(',')"),
+        "0,0,17,17,33,250"
+    );
+}
+
+#[test]
 fn microtasks_cancel_an_entry_in_the_snapshot_and_defer_new_entries() {
     let cx = &mut document().cx;
     eval(

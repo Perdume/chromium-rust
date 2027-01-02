@@ -149,6 +149,7 @@ impl Realm {
         // Refresh the host's viewport and current image candidates before
         // dispatching callbacks so a zoom/resize preserves element identity.
         let cx = &mut self.cx;
+        timers::frames::task_start(cx);
         events::dom::cssom::invalidate(cx);
         modules::init(data, cx);
         fetch::receive(data, cx)?;

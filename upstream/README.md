@@ -274,6 +274,7 @@ done
 ./upstream/compare-iteration.sh ../reference
 ./upstream/compare-offsets.sh ../reference
 ./upstream/compare-overall.sh ../reference
+./upstream/compare-animation-clock.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -451,6 +452,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `compare-iteration.sh`는 `animation/timing_calculations.cc`에서 허용 오차 함수와 진행률, 반복 인덱스, 방향 계산 함수를 추출해 컴파일합니다. 밀리초 단위 시간과 세 구간, 지속 시간 4종, 횟수 6종, 시작점 4종과 방향 4종을 조합한 2,688개 입력을 Rust와 대조합니다. 입력으로 주어진 구간과 활성 시간의 계산은 이 비교에 포함되지 않습니다.
 - `compare-offsets.sh`는 `animation/keyframe_effect_model.cc`의 `KeyframeEffectModelBase::GetComputedOffsets`를 추출합니다. 키프레임 0~6개에 위치 생략과 숫자 0, 0.125, 0.5, 0.9, 1을 조합해 순서가 유효한 4,424개 입력을 비교합니다. 스크롤 타임라인의 이름 있는 범위는 제외합니다.
 - `compare-overall.sh`는 `animation/animation.cc`의 `Animation::overallProgress`를 추출합니다. 효과 유무, 미지정 시각을 포함한 현재 시각 15종과 0 및 무한대를 포함한 종료 시각 7종의 조합 210개에서 진행률과 미결정 상태를 대조합니다.
+- `compare-animation-clock.sh`는 `animation/animation_clock.cc`에서 `UpdateTime`과 `CurrentTime`을 추출합니다. 시작 시각 5종, 시각 차이 11종에 동적 갱신 허용 여부와 작업 변경 여부를 조합한 220건을 확인합니다. 각 입력에서 같은 작업 안의 두 번의 조회, 다음 작업에서의 조회, 과거 프레임을 전달한 뒤의 조회를 대조합니다.
 - `compare-keyframes.sh`는 Blink의 `StyleRuleKeyframes::FindKeyframeIndex`, `StyleRuleKeyframe::CssText`, `CSSKeyframesRule::cssText` 본문을 컴파일합니다. 정규화한 선택자 5종을 네 자리씩 배치한 625개 블록의 직렬화와 3,125번의 검색을 대조합니다. 입력 파싱과 이름 이스케이프는 비교 대상에서 제외했습니다. 이름은 `slide`로 고정합니다.
 - `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
@@ -691,9 +693,15 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 `tests/scripts/dom.rs`에서 `web-animations/interfaces/Animation`의 `cancel.html` 4건, `id.html` 2건, `oncancel.html` 1건과 `overallProgress.html` 6건, `KeyframeEffect/copy-constructor-revert-layer.html` 2건을 검사합니다. `src/engine.rs`에서 취소와 재시작, 중복 취소, 이벤트 순서와 생성자, 처리하지 않은 Promise 거부의 보고 여부, 취소 뒤 시각을 지정한 프레임의 픽셀을 확인합니다.
 
-CSS 애니메이션과 전환의 명시적 취소, 완료 이벤트, 비동기 재생 준비, 타임라인이 null인 상태에서의 시각 설정, CSS Typed OM 시각은 지원하지 않습니다. 취소 이벤트는 DOM 작업 대기열을 사용하므로 다른 프레임 이벤트와의 정확한 순서는 미검증입니다. `timelineTime`은 마지막으로 갱신한 `document.timeline.currentTime`을 따릅니다. 가상 시간에서 250ms 뒤 취소했을 때, `requestAnimationFrame`을 매 프레임 호출하면 둘 다 250ms이고 프레임 요청이 없으면 둘 다 0ms로 남는 사례를 확인했습니다.
+CSS 애니메이션과 전환의 명시적 취소, 완료 이벤트, 비동기 재생 준비, 타임라인이 null인 상태에서의 시각 설정, CSS Typed OM 시각은 지원하지 않습니다. 취소 이벤트는 DOM 작업 대기열을 사용하므로 다른 프레임 이벤트와의 정확한 순서는 미검증입니다. 0.79.0의 `timelineTime`은 마지막으로 갱신한 `document.timeline.currentTime`을 따랐습니다. 가상 시간에서 250ms 뒤 취소했을 때, `requestAnimationFrame`을 매 프레임 호출하면 둘 다 250ms이고 프레임 요청이 없으면 둘 다 0ms로 남는 사례를 확인했습니다.
 
 추가로 실행한 `Animation` 원본 문서 9개는 통과한 회귀 테스트 수에 포함하지 않습니다. 0.79.0에서 `finished.html`은 22건 중 18건이 통과했습니다. 재생 시각을 끝까지 옮겼다가 같은 작업 안에서 되돌리면 완료 Promise가 너무 일찍 이행됩니다. 취소 시 준비 Promise가 거부되는 순서도 다릅니다. `effect.html` 2건, `pause.html` 3건, `pending.html` 4건, `play.html` 1건, `ready.html` 1건, `startTime.html` 3건이 실패했습니다. `constructor.html`과 `onfinish.html`에는 시간 초과가 있었습니다.
+
+### 프레임 사이의 문서 시계
+
+0.80.0에서 `animation/animation_clock.cc`와 `animation/animation_clock.h`의 프레임 시각 갱신과 작업별 시각 보존을 `script/src/timers/frames/animation_clock.rs`로 옮겼습니다. `script/src/main.rs`와 `script/src/timers/mod.rs`가 호스트 요청 및 예약 작업 시작을 알립니다. `frames.rs`에서 프레임 처리 시각을 기록합니다. 프레임 사이에 첫 조회가 들어오면 이전 시각에서 16,666µs 단위로 진행한 값을 사용하고, 같은 작업의 나머지 조회에도 그 값을 반환합니다. 내부 시각은 뒤로 가지 않으며 페이지가 읽는 값에는 기존 시간 정밀도 제한을 적용합니다.
+
+`script/src/timers/frame_tests.rs`가 프레임 요청 없이 여러 타이머와 마이크로태스크에서 읽은 시각을 확인합니다. `src/engine.rs`의 취소 후 재생 검사는 250ms 시점의 문서와 이벤트 시각, 다른 요소에서의 재생과 일시정지, 완료 순서 및 최종 화면 위치를 확인합니다. 이 구현은 Chromium의 렌더링 수명 주기 전체나 실제 모니터의 가변 주사율을 모델링하지 않습니다. 호스트 요청을 작업 경계로 보는 방식, 숨겨진 문서와 여러 문서 사이의 동기화는 별도 검증이 필요합니다.
 
 ### 라이선스
 

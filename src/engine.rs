@@ -752,6 +752,46 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn animation_cancel_samples_timeline_without_frame_callbacks() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+body{margin:0}div{margin-left:10px;width:10px;height:10px;background:green}
+</style><div></div><div></div><script>
+const [x,y]=document.querySelectorAll('div');
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+const log=[];
+function read(){
+  log.push([a.playState,a.currentTime,getComputedStyle(x).marginLeft,
+      getComputedStyle(y).marginLeft].join('/'));
+}
+a.oncancel=event=>log.push('cancel-'+Math.round(event.timelineTime));
+a.finished.catch(err=>log.push(err.name));
+setTimeout(()=>{
+  log.push(Math.round(document.timeline.currentTime));
+  read();a.cancel();read();a.effect.target=y;a.play();read();
+  a.finished.then(()=>log.push('done'));
+},250);
+setTimeout(()=>{a.pause();read()},500);
+setTimeout(()=>{read();a.play()},625);
+setTimeout(()=>{read();document.title=log.join(' ')},1400);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 1600).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "250 running/250/50px/10px idle//10px/10px running/0/10px/0px ",
+                "AbortError cancel-250 paused/250/10px/50px paused/250/10px/50px done finished/1000/10px/200px"
+            )
+        );
+        let pixels = page.render(360, 300, 1.);
+        let at = (15 * 360 + 200) * 4;
+        assert_eq!(pixels[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(pixels[at - 4..at], [255; 4]);
+    }
+
+    #[test]
     fn animation_cancel_clears_style_and_seeks_same_effect() {
         let mut page = shadow_page(
             r#"<!doctype html><style>

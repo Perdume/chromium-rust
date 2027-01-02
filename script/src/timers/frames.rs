@@ -1,6 +1,7 @@
 // Copyright 2015 The Chromium Authors. See upstream/CHROMIUM-LICENSE.
 // Blink FrameRequestCallbackCollection (web-exposed callbacks), the
 // ScriptedAnimationController and PageAnimator timestamp handoff.
+mod animation_clock;
 use super::{Coordinator, elapsed};
 use boa_engine::{
     Context, JsNativeError, JsResult, JsValue, NativeFunction, js_string,
@@ -27,7 +28,7 @@ pub(super) struct Frames {
     pub deadline: Option<u64>,
     hidden: bool,
     update: bool,
-    timestamp_ms: f64,
+    animation_clock: animation_clock::AnimationClock,
 }
 
 impl Frames {
@@ -113,10 +114,10 @@ pub(super) fn service(cx: &mut Context, now: u64) -> JsResult<()> {
 
 fn execute_frame(cx: &mut Context, frame_us: u64) -> JsResult<()> {
     let state = Coordinator::get(cx);
+    let frame_us = state.frames.animation_clock.update(frame_us);
     let timestamp = state.clamper.milliseconds(frame_us);
     let legacy = state.wall_origin_ms as f64 + timestamp;
     let frames = &mut state.frames;
-    frames.timestamp_ms = timestamp;
     frames.deadline = None;
     frames.update = false;
     crate::media::notify(cx)?;
@@ -140,8 +141,15 @@ fn execute_frame(cx: &mut Context, frame_us: u64) -> JsResult<()> {
     Ok(())
 }
 
+pub(crate) fn task_start(cx: &mut Context) {
+    Frames::get(cx).animation_clock.task_start();
+}
+
 pub(crate) fn timeline_time(cx: &mut Context) -> f64 {
-    Frames::get(cx).timestamp_ms
+    let now = elapsed(cx);
+    let state = Coordinator::get(cx);
+    let us = state.frames.animation_clock.current(now, true);
+    state.clamper.milliseconds(us)
 }
 
 pub fn timeline(cx: &mut Context) -> JsObject {

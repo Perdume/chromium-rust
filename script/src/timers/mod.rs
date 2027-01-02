@@ -325,6 +325,7 @@ pub fn pump(cx: &mut Context, budget_ms: u32) -> JsResult<()> {
         let Some(action) = Coordinator::get(cx).take_ready(now) else {
             return Ok(());
         };
+        frames::task_start(cx);
         if let Err(e) = action.execute(cx) {
             crate::report_exception(e, cx);
         }
