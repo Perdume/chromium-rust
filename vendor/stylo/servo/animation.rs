@@ -47,7 +47,7 @@ pub struct PropertyAnimation {
     to: AnimationValue,
 
     /// The timing function of this `PropertyAnimation`.
-    timing_function: TimingFunction,
+    pub timing_function: TimingFunction,
 
     /// The duration of this `PropertyAnimation` in seconds.
     pub duration: f64,

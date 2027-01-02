@@ -67,3 +67,4 @@ script/tests/upstream/css-effect-events/animationevent-pseudoelement.html whites
 script/tests/upstream/css-effect-events/animationevent-types.html whitespace=-blank-at-eof
 script/tests/upstream/css-animation-reftests/animation-opacity-pause-and-set-time-ref.html whitespace=-blank-at-eof
 script/tests/upstream/css-animation-reftests/animation-transform-pause-and-set-time-ref.html whitespace=-blank-at-eof
+script/tests/upstream/effect-timing-baseline/getComputedTiming-expected.txt whitespace=-blank-at-eof

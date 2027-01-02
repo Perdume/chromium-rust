@@ -166,7 +166,8 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
             for helper in helpers {
                 // Keep upstream bytes intact. When inlining an external
                 // helper, escape closing tags in its example comments.
-                let file = helper.strip_prefix("resources/").unwrap_or(helper);
+                let local = helper.strip_prefix("../../").unwrap_or(helper);
+                let file = local.strip_prefix("resources/").unwrap_or(local);
                 let js = fs::read_to_string(format!("{dir}/{file}"))
                     .unwrap()
                     .replace("</script>", r"<\/script>");

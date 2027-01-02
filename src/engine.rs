@@ -670,6 +670,88 @@ setTimeout(()=>{{
     }
 
     #[test]
+    fn animation_keyframe_effect_retimes_the_same_rendered_object() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}div{width:20px;height:20px;background:green}</style><div></div><script>
+const el=document.querySelector('div');
+const key=new KeyframeEffect(el,[{marginLeft:'0px'},{marginLeft:'200px'}],{duration:1000,fill:'both'});
+const a=new Animation(key,document.timeline);
+const out=[a.effect===key,key.target===el,key instanceof AnimationEffect,a.playState,key.getComputedTiming().localTime];
+a.play();a.pause();a.currentTime=500;
+out.push(a.playState,a.effect===key,key.getComputedTiming().progress,getComputedStyle(el).marginLeft);
+key.updateTiming({duration:2000});
+out.push(a.currentTime,key.getComputedTiming().progress,getComputedStyle(el).marginLeft);
+document.title=JSON.stringify(out)
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            r#"[true,true,true,"idle",null,"paused",true,0.5,"100px",500,0.25,"50px"]"#
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (3600 + 50) * 4;
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(image[at - 4..at], [255; 4]);
+    }
+
+    #[test]
+    fn animation_computed_timing_matches_css_effect_and_transition_styles() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+@keyframes slide{from{margin-left:0}to{margin-left:200px}}
+div{animation:slide 1s 100ms linear alternate 3 both}
+span{margin-left:0px;transition:margin-left 1s ease-in 100ms}
+</style><div></div><span></span><script>
+const rows=[];
+function read(a,t){
+    a.pause();a.currentTime=t;
+    const k=a.effect,c=k.getComputedTiming();
+    const x=parseFloat(getComputedStyle(k.target).marginLeft);
+    rows.push([k.target.tagName,k===a.effect,c.delay,c.activeDuration,c.endTime,c.localTime,
+               c.currentIteration,+c.progress.toFixed(4),c.fill,c.direction,c.easing,
+               Math.abs(c.progress*200-x)<0.01]);
+}
+const a=document.querySelector('div').getAnimations()[0];
+read(a,1350);read(a,200);
+const sp=document.querySelector('span');
+getComputedStyle(sp).marginLeft;sp.style.marginLeft='200px';
+read(sp.getAnimations()[0],600);
+document.title=JSON.stringify(rows);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                r#"[["DIV",true,100,3000,3100,1350,1,0.75,"both","alternate","linear",true],"#,
+                r#"["DIV",true,100,3000,3100,200,0,0.1,"both","alternate","linear",true],"#,
+                r#"["SPAN",true,100,1000,1100,600,0,0.3154,"backwards","normal","ease-in",true]]"#
+            )
+        );
+    }
+
+    #[test]
+    fn animation_empty_effect_wakes_finished_after_pause_and_resume() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const el=document.querySelector('div'),a=el.animate(null, {duration:100,delay:20,iterations:2,fill:'both'}),out=[];
+a.finished.then(()=>{out.push(a.currentTime,a.playState,a.effect.getComputedTiming().progress);document.title=out.join('/')});
+setTimeout(()=>{a.pause();out.push(a.currentTime)},50);
+setTimeout(()=>{out.push(a.currentTime);a.play()},150);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 319).unwrap();
+        assert_ne!(page.title, "50/50/220/finished/1");
+        crate::script::pump(&mut page, 320).unwrap();
+        assert_eq!(page.title, "50/50/220/finished/1");
+    }
+
+    #[test]
     fn animation_control_tracks_pixels_across_pause_seek_and_resume() {
         for transition in [false, true] {
             let effect = if transition {

@@ -3089,9 +3089,11 @@ impl BaseDocument {
     }
 
     /// CSS effects on the element itself after the latest style traversal.
-    /// Each entry carries kind, CSS name, state, ID, local time and end time in seconds.
-    pub fn css_effects(&self, id: NodeId) -> Vec<(bool, String, &'static str, u64, f64, f64)> {
-        use style::animation::AnimationState;
+    /// Each entry carries identity and local/end times, followed by timing
+    /// parameters (seconds, count, fill, direction, effect-level easing).
+    pub fn css_effects(&self, id: NodeId) -> Vec<(bool, String, &'static str, u64, f64, f64, (f64, f64, f64, String, String, String))> {
+        use style::animation::{AnimationState, KeyframesIterationState};
+        use style_traits::ToCss;
         let state = |value: &AnimationState| match value {
             AnimationState::Pending | AnimationState::Running => "running",
             AnimationState::Paused(_) => "paused",
@@ -3111,13 +3113,22 @@ impl BaseDocument {
                     AnimationState::Paused(progress) => progress * duration,
                     _ => self.animation_time() - t.start_time,
                 };
-                out.push((true, name, state(&t.state), t.effect_id, time + t.delay, (t.delay + duration).max(0.0)));
+                out.push((true, name, state(&t.state), t.effect_id, time + t.delay, (t.delay + duration).max(0.0),
+                    (t.delay, duration, 1., "backwards".into(), "normal".into(),
+                     t.property_animation.timing_function.to_css_string())));
             }
         }
         for a in &set.animations {
             if a.state != AnimationState::Canceled {
+                let count = match a.iteration_state {
+                    KeyframesIterationState::Finite(_, n) => n,
+                    KeyframesIterationState::Infinite(_) => f64::INFINITY,
+                };
+                // For CSS animations easing belongs to individual keyframes.
                 out.push((false, a.name.to_string(), state(&a.state), a.effect_id,
-                    a.local_time(self.animation_time()), a.end_time()));
+                    a.local_time(self.animation_time()), a.end_time(),
+                    (a.delay, a.duration, count, a.fill_mode.to_css_string(),
+                     a.direction.to_css_string(), "linear".into())));
             }
         }
         out

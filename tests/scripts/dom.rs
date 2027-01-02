@@ -1503,3 +1503,40 @@ fn playback_wpt() {
         2,
     );
 }
+
+#[test]
+fn effect_timing_wpt() {
+    run_wpt(
+        "effect-timing",
+        &[
+            ("active-time.html", 14),
+            ("local-time.html", 2),
+            ("phases-and-states.html", 11),
+            ("current-iteration.html", 51),
+            ("simple-iteration-progress.html", 49),
+            ("updateTiming.html", 68),
+        ],
+        &[
+            "../../testcommon.js",
+            "../../resources/effect-tests.js",
+            "../../resources/easing-tests.js",
+            "../../resources/timing-tests.js",
+        ],
+        195,
+    );
+}
+
+#[test]
+fn effect_timing_chromium_baseline() {
+    let html =
+        include_str!("../../script/tests/upstream/effect-timing-baseline/getComputedTiming.html");
+    let (_, body) = html.split_once("<script>").unwrap();
+    let (source, _) = body.split_once("</script>").unwrap();
+    super::events::check_baseline(
+        source,
+        41,
+        include_str!(
+            "../../script/tests/upstream/effect-timing-baseline/getComputedTiming-expected.txt"
+        ),
+    );
+}

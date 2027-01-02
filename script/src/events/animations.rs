@@ -2,7 +2,11 @@
 // AnimationEvent/TransitionEvent payloads. Timing stays in the host.
 use super::*;
 pub(super) mod create;
+mod easing;
+mod iteration;
+mod keyframes;
 mod playback;
+mod timing;
 use boa_engine::{JsSymbol, object::builtins::JsArray};
 
 #[derive(Trace, Finalize)]
@@ -16,6 +20,11 @@ pub(super) struct Info {
     current_ms: Option<f64>,
     end_ms: Option<f64>,
     timeline_ms: f64,
+    keyframes: Option<JsObject>,
+    #[unsafe_ignore_trace]
+    timing: timing::Timing,
+    model_only: bool,
+    rate: f64,
     label: JsString,
     program: Option<(String, String)>,
     ready: Option<JsObject>,
@@ -38,10 +47,8 @@ impl<const K: u8> Class for Interface<K> {
         Err(invalid("Illegal constructor"))
     }
     fn construct(target: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsObject> {
-        if K != 0
-            || !args.get_or_undefined(0).is_null_or_undefined()
-            || !args.get_or_undefined(1).is_null_or_undefined()
-        {
+        let timeline = args.get_or_undefined(1);
+        if K != 0 || (!timeline.is_null_or_undefined() && *timeline != playback::timeline(cx)?) {
             return Err(invalid("Unsupported animation constructor"));
         }
         let proto = target
@@ -49,7 +56,16 @@ impl<const K: u8> Class for Interface<K> {
             .ok_or_else(|| invalid("Expected new"))?
             .get(js_string!("prototype"), cx)?
             .as_object();
-        let obj = make::<0>("", "", "idle", cx)?;
+        let arg = args.get_or_undefined(0);
+        let obj = if arg.is_null_or_undefined() {
+            make::<0>("", "", "idle", cx)?
+        } else {
+            let key = arg
+                .as_object()
+                .filter(|o| o.is::<keyframes::Effect>())
+                .ok_or_else(|| invalid("Expected KeyframeEffect"))?;
+            create::attach(key, false, cx)?
+        };
         if let Some(proto) = proto {
             obj.set_prototype(Some(proto));
         }
@@ -114,6 +130,7 @@ fn register<const K: u8, B: Class>(cx: &mut Context) -> JsResult<()> {
 }
 
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
+    keyframes::install(cx)?;
     register::<0, Target>(cx)?;
     register::<1, Interface<0>>(cx)?;
     register::<2, Interface<0>>(cx)
@@ -135,6 +152,10 @@ fn make<const K: u8>(
         current_ms: None,
         end_ms: None,
         timeline_ms: 0.,
+        keyframes: None,
+        timing: Default::default(),
+        model_only: false,
+        rate: 1.,
         label: js_string!(),
         program: None,
         ready: None,
@@ -269,8 +290,34 @@ pub(super) fn list(
         .retain(|obj| {
             let value = obj.downcast_ref::<Target>().unwrap();
             let effect = value.effect.as_ref().unwrap();
-            effect.program.is_some() || !effect.pseudo.is_empty() || current.contains(obj)
+            effect.program.is_some()
+                || effect.model_only
+                || !effect.pseudo.is_empty()
+                || current.contains(obj)
         });
+    let candidates = node.downcast_ref::<Target>().unwrap().effects.clone();
+    for item in candidates {
+        let model = item
+            .downcast_ref::<Target>()
+            .unwrap()
+            .effect
+            .as_ref()
+            .unwrap()
+            .model_only;
+        if model && !current.contains(&item) {
+            playback::sync(&item, None, cx)?;
+            let include = {
+                let value = item.downcast_ref::<Target>().unwrap();
+                let effect = value.effect.as_ref().unwrap();
+                effect.state != "idle"
+                    && (effect.state != "finished"
+                        || matches!(effect.timing.fill(), "forwards" | "both"))
+            };
+            if include {
+                current.push(item)
+            }
+        }
+    }
     Ok(JsArray::from_iter(current.into_iter().map(JsValue::from), cx).into())
 }
 
@@ -278,4 +325,49 @@ impl Info {
     pub(super) fn scripted(&self) -> bool {
         self.program.is_some()
     }
+}
+
+// Effects with no active renderer record do not generate CSS end events.
+// Keep a wakeup only while script is waiting for their completion.
+#[derive(Default)]
+struct Pending(Vec<JsObject>);
+
+pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
+    let Some(queue) = cx.get_data::<Pending>() else {
+        return Ok(());
+    };
+    for obj in queue.0.clone() {
+        playback::sync(&obj, None, cx)?;
+    }
+    if let Some(queue) = cx.host_defined_mut().get_mut::<Pending>() {
+        queue.0.retain(|obj| {
+            obj.downcast_ref::<Target>()
+                .unwrap()
+                .effect
+                .as_ref()
+                .unwrap()
+                .callbacks
+                .is_some()
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn next_delay(cx: &Context) -> Option<u64> {
+    let queue = cx.get_data::<Pending>()?;
+    let now = playback::now(cx);
+    queue
+        .0
+        .iter()
+        .filter_map(|obj| {
+            let data = obj.downcast_ref::<Target>()?;
+            let e = data.effect.as_ref()?;
+            if e.state != "running" || e.callbacks.is_none() || e.rate == 0. {
+                return None;
+            }
+            let end = if e.rate < 0. { 0. } else { e.end_ms? };
+            let left = (end - e.current_ms?) / e.rate - (now - e.timeline_ms);
+            Some(((left * 1000.).ceil() as u64).max(1))
+        })
+        .min()
 }

@@ -47,6 +47,9 @@ fn entries(obj: &JsObject, cx: &mut Context) -> JsResult<Vec<(String, JsValue)>>
     Ok(fields)
 }
 fn declaration(key: &str, value: &JsValue, cx: &mut Context) -> JsResult<String> {
+    if !dom::cssom::active(cx) {
+        return Err(exception::create("NotSupportedError", cx)?);
+    }
     let value = value.to_string(cx)?.to_std_string_lossy();
     let css = dom::cssom::request(
         json!({"op":"set","keyframe":true,"css":"","property":key,"value":value,"important":false}),
@@ -54,7 +57,7 @@ fn declaration(key: &str, value: &JsValue, cx: &mut Context) -> JsResult<String>
     Ok(css.as_str().unwrap_or_default().to_owned())
 }
 
-fn frames(value: &JsValue, cx: &mut Context) -> JsResult<String> {
+pub(super) fn frames(value: &JsValue, cx: &mut Context) -> JsResult<String> {
     let Some(source) = value.as_object() else {
         if value.is_null_or_undefined() {
             return Ok(String::new());
@@ -130,103 +133,97 @@ pub(in crate::events) fn animate(
         return Err(exception::create("NotSupportedError", cx)?);
     }
     let options = args.get_or_undefined(1);
-    let option = |key: &str, cx: &mut Context| -> JsResult<JsValue> {
-        if let Some(obj) = options.as_object() {
-            obj.get(JsString::from(key), cx)
-        } else if key == "duration" {
-            Ok(options.clone())
-        } else {
-            Ok(JsValue::undefined())
-        }
-    };
-    let number = |key: &str, default: f64, cx: &mut Context| -> JsResult<f64> {
-        let v = option(key, cx)?;
-        if v.is_undefined() || (key == "duration" && v.as_string().is_some_and(|s| s == "auto")) {
-            Ok(default)
-        } else {
-            v.to_number(cx)
-        }
-    };
-    let duration = number("duration", 0., cx)?;
-    let delay = number("delay", 0., cx)?;
-    let iterations = number("iterations", 1., cx)?;
-    if !duration.is_finite()
-        || duration < 0.
-        || !delay.is_finite()
-        || iterations.is_nan()
-        || iterations < 0.
-    {
-        return Err(invalid("Invalid animation timing"));
-    }
-    let count = if iterations.is_infinite() {
-        "infinite".to_string()
-    } else {
-        iterations.to_string()
-    };
-    let keyword = |key: &str, values: &[&str], cx: &mut Context| -> JsResult<String> {
-        let v = option(key, cx)?;
+    let timing = timing::Timing::default().parse(options, cx)?;
+    let label = if let Some(o) = options.as_object() {
+        let v = o.get(js_string!("id"), cx)?;
         if v.is_undefined() {
-            return Ok(values[0].to_string());
-        }
-        let s = v.to_string(cx)?.to_std_string_lossy();
-        if values.contains(&s.as_str()) {
-            Ok(s)
+            js_string!()
         } else {
-            Err(invalid("Unsupported animation option"))
+            v.to_string(cx)?
         }
-    };
-    let mut fill = keyword(
-        "fill",
-        &["none", "both", "forwards", "backwards", "auto"],
-        cx,
-    )?;
-    if fill == "auto" {
-        fill = "none".into()
-    }
-    let direction = keyword(
-        "direction",
-        &["normal", "reverse", "alternate", "alternate-reverse"],
-        cx,
-    )?;
-    let easing = keyword(
-        "easing",
-        &[
-            "linear",
-            "ease",
-            "ease-in",
-            "ease-out",
-            "ease-in-out",
-            "step-start",
-            "step-end",
-        ],
-        cx,
-    )?;
-    let label = option("id", cx)?;
-    let label = if label.is_undefined() {
-        js_string!()
     } else {
-        label.to_string(cx)?
+        js_string!()
     };
     let css = frames(input, cx)?;
+    let key = keyframes::Effect::from_data(
+        keyframes::Effect {
+            target: Some(node.clone()),
+            animation: None,
+            timing,
+            css,
+        },
+        cx,
+    )?;
+    let item = attach(key, true, cx)?;
+    item.downcast_mut::<Target>()
+        .unwrap()
+        .effect
+        .as_mut()
+        .unwrap()
+        .label = label;
+    Ok(item.into())
+}
+
+pub(super) fn declaration_for(name: &str, t: &timing::Timing) -> JsResult<String> {
+    let duration = t.duration.unwrap_or_default();
+    if !duration.is_finite() || t.start != 0. || t.end_delay != 0. {
+        return Err(invalid("Unsupported painted effect timing"));
+    }
+    let count = if t.count.is_infinite() {
+        "infinite".to_owned()
+    } else {
+        t.count.to_string()
+    };
+    Ok(format!(
+        "{name} {duration}ms {} {}ms {count} {} {}",
+        t.easing,
+        t.delay,
+        t.direction,
+        t.fill()
+    ))
+}
+
+pub(super) fn attach(key: JsObject, running: bool, cx: &mut Context) -> JsResult<JsObject> {
+    let (owner, timing, css) = {
+        let data = key.downcast_ref::<keyframes::Effect>().unwrap();
+        if data.animation.is_some() {
+            return Err(invalid("Effect already associated"));
+        }
+        (data.target.clone(), data.timing.clone(), data.css.clone())
+    };
+    let model_only = css.is_empty() || owner.is_none();
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let name = format!("--cr-motion-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let item = make::<0>(&name, "", "running", cx)?;
+    let item = make::<0>(&name, "", if running { "running" } else { "idle" }, cx)?;
     {
         let mut data = item.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
-        e.owner = Some(node.clone());
-        e.label = label;
-        e.program = Some((
-            format!("@keyframes {name} {{{css}}}"),
-            format!("{name} {duration}ms {easing} {delay}ms {count} {direction} {fill}"),
-        ));
+        e.owner = owner.clone();
+        e.keyframes = Some(key.clone());
+        // Zero-length effects may have a delay but no renderer animation.
+        e.model_only = model_only || timing.active() == 0.;
+        e.end_ms = Some(timing.end()).filter(|v| v.is_finite());
+        e.current_ms = running.then_some(0.);
+        e.timeline_ms = playback::now(cx);
+        if !model_only {
+            e.program = Some((
+                format!("@keyframes {name} {{{css}}}"),
+                declaration_for(&name, &timing)?,
+            ));
+        }
+        e.timing = timing;
     }
-    node.downcast_mut::<Target>()
-        .unwrap()
-        .effects
-        .push(item.clone());
-    playback::sync(&item, None, cx)?;
-    Ok(item.into())
+    key.downcast_mut::<keyframes::Effect>().unwrap().animation = Some(item.clone());
+    if let Some(node) = owner {
+        node.downcast_mut::<Target>()
+            .unwrap()
+            .effects
+            .push(item.clone());
+    }
+    if running {
+        playback::sync(&item, None, cx)?;
+    }
+    Ok(item)
 }
 
 pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut String) {
@@ -234,7 +231,10 @@ pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut S
     let mut list = Vec::new();
     for obj in &data.effects {
         let item = obj.downcast_ref::<Target>().unwrap();
-        if let Some((css, timing)) = &item.effect.as_ref().unwrap().program {
+        let e = item.effect.as_ref().unwrap();
+        if e.state != "idle"
+            && let Some((css, timing)) = &e.program
+        {
             sheet.push_str(css);
             list.push(timing.clone());
         }

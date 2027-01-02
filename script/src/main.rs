@@ -343,6 +343,7 @@ impl Realm {
     }
     fn snapshot(&mut self) -> JsResult<Value> {
         let cx = &mut self.cx;
+        events::animations::tick(cx)?;
         modules::checkpoint(cx)?;
         let title = self
             .doc
@@ -364,8 +365,12 @@ impl Realm {
         }
         let global_click =
             events::listens(&self.doc, cx) || events::listens(&cx.global_object(), cx);
+        let next_wake = timers::next_delay(cx)
+            .into_iter()
+            .chain(events::animations::next_delay(cx))
+            .min();
         Ok(
-            json!({"effects":effects,"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx),"virtualUs":timers::virtual_elapsed(cx)}),
+            json!({"effects":effects,"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":next_wake,"virtualUs":timers::virtual_elapsed(cx)}),
         )
     }
 }

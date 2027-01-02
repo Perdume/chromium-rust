@@ -1,4 +1,4 @@
-# Chromium Rust 0.76.0
+# Chromium Rust 0.77.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -248,7 +248,19 @@ motion.pause();
 motion.currentTime = 500;
 ```
 
-`currentTime`과 `startTime`은 밀리초 단위입니다. 재생이 끝나면 `finished`가 해당 객체로 이행되고 다시 재생하면 새 Promise를 반환합니다. 현재 재생 속도는 1배로 고정됩니다. `ready`는 즉시 이행하며 `pending`은 항상 거짓입니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다. 하위 트리 조회, `KeyframeEffect` 객체 편집, `reverse()`와 `cancel()`은 지원하지 않습니다.
+`currentTime`과 `startTime`은 밀리초 단위입니다. 재생이 끝나면 `finished`가 해당 객체로 이행되고 다시 재생하면 새 Promise를 반환합니다.
+
+0.77.0에서는 `Animation.effect`에서 같은 `KeyframeEffect` 객체를 다시 가져올 수 있습니다. `getTiming()`은 설정값을, `getComputedTiming()`은 현재 진행률, 반복 인덱스, 활성 시간과 종료 시각 등을 반환합니다. 위 예제에서 500ms 위치를 유지한 채 재생 시간을 늘리면 진행률과 화면 위치가 함께 바뀝니다.
+
+```js
+const effect = motion.effect;
+console.log(effect.getComputedTiming().progress); // 0.5
+effect.updateTiming({ duration: 2000 });
+console.log(effect.getComputedTiming().progress); // 0.25
+console.log(getComputedStyle(box).marginLeft);    // 50px
+```
+
+`new KeyframeEffect(target, frames, options)`와 `new Animation(effect, document.timeline)`으로도 효과를 만들 수 있습니다. 스타일을 바꾸지 않는 빈 효과에서는 재생 속도와 방향, 반복 시작점, 종료 지연도 계산합니다. 실제 속성을 그리는 효과의 속도는 1배로 고정되며, 반복 시작점 변경, 종료 지연, 무한 길이와 활성 시간이 0인 상태로의 전환에는 제한이 있습니다. CSS에서 시작한 효과에 `updateTiming()`을 적용하는 기능, `Animation.effect` 교체, 하위 트리 조회, `reverse()`와 `cancel()`은 지원하지 않습니다. `ready`는 즉시 이행하며 `pending`은 항상 거짓입니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

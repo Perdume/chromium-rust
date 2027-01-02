@@ -10,6 +10,12 @@ fn millis(row: &Value) -> Option<f64> {
 pub(super) fn refresh(item: &JsObject, row: &Value, result: &Value) {
     let mut value = item.downcast_mut::<Target>().unwrap();
     let info = value.effect.as_mut().unwrap();
+    if info.kind != 0 && row[6].is_array() {
+        info.timing = timing::Timing::from_layout(&row[6]);
+        if let Some(key) = &info.keyframes {
+            key.downcast_mut::<keyframes::Effect>().unwrap().timing = info.timing.clone();
+        }
+    }
     info.id = row[3].as_u64();
     let time = millis(&row[4]);
     if info.state != "finished" || info.current_ms != time || row[2] != "finished" {
@@ -57,7 +63,7 @@ pub(super) fn settle(obj: &JsObject, cx: &mut Context) -> JsResult<()> {
 
 fn finished(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
     sync(obj, None, cx)?;
-    let (promise, done) = {
+    let (promise, done, model) = {
         let mut data = obj.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
         if let Some(p) = &e.finished {
@@ -66,10 +72,18 @@ fn finished(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
         let (p, cb) = boa_engine::object::builtins::JsPromise::new_pending(cx);
         e.finished = Some(p.clone());
         e.callbacks = Some(cb);
-        (p, e.state == "finished")
+        (p, e.state == "finished", e.model_only)
     };
     if done {
         settle(obj, cx)?;
+    } else if model {
+        if cx.get_data::<Pending>().is_none() {
+            cx.insert_data(Pending::default());
+        }
+        let queue = cx.host_defined_mut().get_mut::<Pending>().unwrap();
+        if !queue.0.contains(obj) {
+            queue.0.push(obj.clone())
+        }
     }
     Ok(promise.into())
 }
@@ -83,7 +97,52 @@ fn receiver(this: &JsValue) -> JsResult<JsObject> {
         .ok_or_else(|| invalid("Expected Animation"))
 }
 
+pub(super) fn timeline(cx: &mut Context) -> JsResult<JsValue> {
+    cx.global_object()
+        .get(js_string!("document"), cx)?
+        .as_object()
+        .ok_or_else(|| invalid("No document"))?
+        .get(js_string!("timeline"), cx)
+}
+
+pub(super) fn now(cx: &Context) -> f64 {
+    crate::timers::virtual_elapsed(cx)
+        .map_or_else(|| crate::timers::timestamp(cx), |us| us as f64 / 1000.)
+}
+
+// Effects without a painted property have no Stylo record. They still
+// advance on the document clock and retain explicit seeks outside the interval.
+fn sample_model(e: &mut Info, cx: &Context) {
+    if e.state != "running" {
+        return;
+    }
+    let now = now(cx);
+    let mut time = e.current_ms.unwrap_or_default() + (now - e.timeline_ms) * e.rate;
+    if e.rate > 0. && e.end_ms.is_some_and(|end| time >= end) {
+        time = e.end_ms.unwrap().max(e.current_ms.unwrap_or_default());
+        e.state = js_string!("finished");
+    } else if e.rate < 0. && time <= 0. {
+        time = 0f64.min(e.current_ms.unwrap_or_default());
+        e.state = js_string!("finished");
+    }
+    e.current_ms = Some(time);
+    e.timeline_ms = now;
+}
+
 pub(super) fn sync(obj: &JsObject, cmd: Option<Value>, cx: &mut Context) -> JsResult<bool> {
+    {
+        let mut data = obj.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        if e.model_only {
+            if e.state == "idle" {
+                return Ok(false);
+            }
+            sample_model(e, cx);
+            drop(data);
+            settle(obj, cx)?;
+            return Ok(true);
+        }
+    }
     let (owner, kind, id, name) = {
         let data = obj.downcast_ref::<Target>().unwrap();
         let e = data.effect.as_ref().unwrap();
@@ -120,7 +179,11 @@ fn read(this: &JsValue, start: bool, cx: &mut Context) -> JsResult<JsValue> {
     Ok(if e.state == "idle" || (start && e.state == "paused") {
         JsValue::null()
     } else if start {
-        (((e.timeline_ms - time) * 1000.).round() / 1000.).into()
+        if e.rate == 0. {
+            JsValue::null()
+        } else {
+            (((e.timeline_ms - time / e.rate) * 1000.).round() / 1000.).into()
+        }
     } else {
         time.into()
     })
@@ -150,6 +213,15 @@ fn update(
         }
         position = Some(n);
     }
+    {
+        let mut data = obj.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        if e.state == "idle" && e.kind == 0 && e.keyframes.is_some() {
+            e.state = js_string!("running");
+            e.current_ms = Some(0.);
+            e.timeline_ms = now(cx);
+        }
+    }
     let active = sync(&obj, None, cx)?;
     if !active {
         let data = obj.downcast_ref::<Target>().unwrap();
@@ -163,26 +235,34 @@ fn update(
             return Err(exception::create("InvalidStateError", cx)?);
         }
     }
-    let (id, mut time, end, mut playing) = {
+    let (id, mut time, end, mut playing, model, rate) = {
         let data = obj.downcast_ref::<Target>().unwrap();
         let e = data.effect.as_ref().unwrap();
         (
-            e.id.unwrap(),
+            e.id,
             e.current_ms.unwrap(),
             e.end_ms,
             e.state != "paused",
+            e.model_only,
+            e.rate,
         )
     };
     match cmd {
         "pause" => playing = false,
         "play" => {
-            if time < 0. || end.is_some_and(|end| time >= end) {
+            if rate < 0. && (time <= 0. || end.is_some_and(|end| time > end)) {
+                time = end.ok_or(exception::create("InvalidStateError", cx)?)?;
+            } else if rate > 0. && (time < 0. || end.is_some_and(|end| time >= end)) {
                 time = 0.;
             }
             playing = true;
         }
         "finish" => {
-            let Some(limit) = end else {
+            let Some(limit) = (if rate < 0. {
+                Some(0.)
+            } else {
+                end.filter(|_| rate > 0.)
+            }) else {
                 return Err(exception::create("InvalidStateError", cx)?);
             };
             time = limit;
@@ -190,12 +270,35 @@ fn update(
         }
         "startTime" => {
             let data = obj.downcast_ref::<Target>().unwrap();
-            time = data.effect.as_ref().unwrap().timeline_ms - position.unwrap();
+            time = (if model {
+                now(cx)
+            } else {
+                data.effect.as_ref().unwrap().timeline_ms
+            } - position.unwrap())
+                * rate;
             playing = true;
         }
         "currentTime" => time = position.unwrap(),
         _ => unreachable!(),
     }
+    if model {
+        let mut data = obj.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        e.current_ms = Some(time);
+        e.timeline_ms = now(cx);
+        e.state = if playing {
+            js_string!("running")
+        } else {
+            js_string!("paused")
+        };
+        sample_model(e, cx);
+        drop(data);
+        settle(&obj, cx)?;
+        return Ok(JsValue::undefined());
+    }
+    let Some(id) = id else {
+        return Err(exception::create("InvalidStateError", cx)?);
+    };
     let command = json!({"id":id,"time":time/1000.,"playing":playing});
     if !sync(&obj, Some(command), cx)? {
         if !active || !playing || !end.is_some_and(|end| time >= end) {
@@ -253,7 +356,52 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
         .build();
         class.accessor(JsString::from(name), Some(get), Some(set), ACCESS);
     }
-    for key in ["id", "timeline", "ready", "pending", "finished"] {
+    let rate_get = FunctionObjectBuilder::new(
+        class.context().realm(),
+        NativeFunction::from_copy_closure(|this, _, _| {
+            let obj = receiver(this)?;
+            let rate = obj
+                .downcast_ref::<Target>()
+                .unwrap()
+                .effect
+                .as_ref()
+                .unwrap()
+                .rate;
+            Ok(rate.into())
+        }),
+    )
+    .build();
+    let rate_set = FunctionObjectBuilder::new(
+        class.context().realm(),
+        NativeFunction::from_copy_closure(|this, args, cx| {
+            let obj = receiver(this)?;
+            let rate = args.get_or_undefined(0).to_number(cx)?;
+            if !rate.is_finite() {
+                return Err(invalid("Invalid playback rate"));
+            }
+            sync(&obj, None, cx)?;
+            let mut data = obj.downcast_mut::<Target>().unwrap();
+            let e = data.effect.as_mut().unwrap();
+            if (!e.model_only || e.program.is_some()) && rate != 1. {
+                return Err(exception::create("NotSupportedError", cx)?);
+            }
+            e.rate = rate;
+            if e.model_only && e.state == "finished" {
+                e.state = js_string!("running");
+                e.timeline_ms = now(cx)
+            }
+            Ok(JsValue::undefined())
+        }),
+    )
+    .length(1)
+    .build();
+    class.accessor(
+        js_string!("playbackRate"),
+        Some(rate_get),
+        Some(rate_set),
+        ACCESS,
+    );
+    for key in ["id", "timeline", "ready", "pending", "finished", "effect"] {
         let getter = FunctionObjectBuilder::new(
             class.context().realm(),
             NativeFunction::from_copy_closure(move |this, _, cx| {
@@ -268,14 +416,10 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
                         .label
                         .clone()
                         .into()),
+                    "effect" => keyframes::get(&obj, cx),
                     "finished" => finished(&obj, cx),
                     "pending" => Ok(false.into()),
-                    "timeline" => cx
-                        .global_object()
-                        .get(js_string!("document"), cx)?
-                        .as_object()
-                        .ok_or_else(|| invalid("No document"))?
-                        .get(js_string!("timeline"), cx),
+                    "timeline" => timeline(cx),
                     _ => {
                         if let Some(p) = obj
                             .downcast_ref::<Target>()
