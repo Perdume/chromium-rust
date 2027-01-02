@@ -9,6 +9,7 @@ pub mod dom;
 mod event;
 mod exception;
 pub(crate) mod messaging;
+pub(crate) mod numeric;
 mod payload;
 mod reader;
 pub(crate) mod rejections;

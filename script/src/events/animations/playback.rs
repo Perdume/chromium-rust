@@ -148,30 +148,53 @@ pub(super) fn sync(obj: &JsObject, cmd: Option<Value>, cx: &mut Context) -> JsRe
     Ok(false)
 }
 
+fn start_time(e: &Info) -> Option<f64> {
+    if e.null_timeline {
+        return e.detached_start;
+    }
+    if e.notifications.pending {
+        return e.notifications.pause_start;
+    }
+    if e.state == "idle" || e.state == "paused" || e.rate == 0. {
+        return None;
+    }
+    Some(((e.timeline_ms - e.current_ms? / e.rate) * 1000.).round() / 1000.)
+}
+
 fn read(this: &JsValue, start: bool, cx: &mut Context) -> JsResult<JsValue> {
     let obj = receiver(this)?;
     sync(&obj, None, cx)?;
     let data = obj.downcast_ref::<Target>().unwrap();
     let e = data.effect.as_ref().unwrap();
-    if e.null_timeline && start {
-        return Ok(e.detached_start.map_or_else(JsValue::null, JsValue::from));
-    }
-    let Some(time) = e.current_ms else {
-        return Ok(JsValue::null());
+    let time = if start {
+        start_time(e)
+    } else {
+        e.current_ms.filter(|_| e.state != "idle")
     };
-    Ok(
-        if e.state == "idle" || (start && (e.state == "paused" || e.notifications.pending)) {
-            JsValue::null()
-        } else if start {
-            if e.rate == 0. {
-                JsValue::null()
-            } else {
-                (((e.timeline_ms - time / e.rate) * 1000.).round() / 1000.).into()
-            }
-        } else {
-            time.into()
-        },
-    )
+    Ok(time.map_or_else(JsValue::null, JsValue::from))
+}
+
+// Animation::setStartTime(null) holds the old current time, if resolved.
+// Unlike pause(), it completes any pending task without scheduling a new one.
+fn clear_start(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
+    sync(obj, None, cx)?;
+    let mut data = obj.downcast_mut::<Target>().unwrap();
+    let e = data.effect.as_mut().unwrap();
+    if e.kind != 0 {
+        drop(data);
+        return update(&obj.clone().into(), "pause", None, cx);
+    }
+    take_clock(e, cx);
+    e.detached_start = None;
+    e.state = if e.current_ms.is_some() {
+        js_string!("paused")
+    } else {
+        js_string!("idle")
+    };
+    drop(data);
+    notifications::complete_ready(obj, false, cx)?;
+    sync(obj, None, cx)?;
+    Ok(JsValue::undefined())
 }
 
 // Renderer rules without forwards fill may have already been removed.
@@ -385,7 +408,7 @@ fn update(
     let mut position = None;
     if let Some(v) = value {
         if cmd == "startTime" && v.is_null_or_undefined() {
-            return update(this, "pause", None, cx);
+            return clear_start(&obj, cx);
         }
         if v.is_null_or_undefined() {
             if read(this, false, cx)?.is_null() {
@@ -393,7 +416,7 @@ fn update(
             }
             return Err(invalid("Cannot unset a resolved animation time"));
         }
-        let n = v.to_number(cx)?;
+        let n = numeric::milliseconds(v, cx)?;
         if !n.is_finite() || n.abs() > 9.22e15 {
             return Err(invalid("Invalid animation time"));
         }
@@ -520,6 +543,11 @@ fn update(
         _ => unreachable!(),
     }
     if prepare {
+        if cmd == "pause" && !seek_from_idle {
+            let mut data = obj.downcast_mut::<Target>().unwrap();
+            let e = data.effect.as_mut().unwrap();
+            e.notifications.pause_start = start_time(e);
+        }
         notifications::begin(&obj, cx);
     }
     if model {

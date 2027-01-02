@@ -51,6 +51,11 @@ impl Realm {
         // Blink NavigatorBase::platform for the reduced Linux desktop UA.
         let navigator = boa_engine::object::ObjectInitializer::new(&mut cx)
             .property(
+                js_string!("userAgent"),
+                boa_engine::JsString::from(data["userAgent"].as_str().unwrap_or_default()),
+                Attribute::ENUMERABLE,
+            )
+            .property(
                 js_string!("platform"),
                 js_string!("Linux x86_64"),
                 Attribute::ENUMERABLE,

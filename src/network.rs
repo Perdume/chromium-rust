@@ -1,3 +1,8 @@
+pub(crate) const USER_AGENT: &str = concat!(
+    "ChromiumRust/",
+    env!("CARGO_PKG_VERSION"),
+    " (Linux; Blitz)"
+);
 mod cors;
 mod sheets;
 pub(crate) use sheets::Sheets;
@@ -62,7 +67,7 @@ impl Client {
             .timeout_global(Some(Duration::from_secs(14)))
             .max_redirects(6)
             .save_redirect_history(true)
-            .user_agent("ChromiumRust/0.52 (Linux; Blitz)")
+            .user_agent(USER_AGENT)
             .build();
         Self {
             web: config.into(),

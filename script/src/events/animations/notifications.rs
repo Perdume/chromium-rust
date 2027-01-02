@@ -8,6 +8,9 @@ use boa_engine::{
 #[derive(Default, Trace, Finalize)]
 pub(super) struct State {
     pub pending: bool,
+    // CommitPendingPause clears start time only when the pause is ready.
+    // An intervening play keeps it visible until the same task resolves.
+    pub pause_start: Option<f64>,
     task: Option<crate::timers::Key>,
     ready: Option<JsPromise>,
     ready_callbacks: Option<ResolvingFunctions>,
@@ -85,6 +88,7 @@ pub(super) fn complete_ready(obj: &JsObject, cancel: bool, cx: &mut Context) -> 
         if let Some(rate) = e.pending_rate.take() {
             e.rate = rate;
         }
+        n.pause_start = None;
         n.pending = false;
         if let Some(key) = n.task.take() {
             crate::timers::cancel_dom_task(cx, key);
@@ -194,19 +198,13 @@ pub(super) fn queue_event(
     timeline: Option<f64>,
     cx: &mut Context,
 ) -> JsResult<()> {
-    if obj
-        .downcast_ref::<Target>()
-        .unwrap()
-        .listeners
-        .iter()
-        .any(|l| l.name == name)
-    {
-        let target = obj.clone();
-        let event = payload::playback_event(name, current, timeline, cx)?;
-        crate::timers::queue_dom_task(cx, move |cx| {
-            dispatch(&target, &target, &event, true, cx)?;
-            Ok(JsValue::undefined())
-        });
-    }
+    // A finished promise reaction can install a listener before dispatch.
+    // Capture the event timestamps now, but read listeners in the DOM task.
+    let target = obj.clone();
+    let event = payload::playback_event(name, current, timeline, cx)?;
+    crate::timers::queue_dom_task(cx, move |cx| {
+        dispatch(&target, &target, &event, true, cx)?;
+        Ok(JsValue::undefined())
+    });
     Ok(())
 }

@@ -1627,3 +1627,40 @@ fn animation_playback_rates_wpt() {
         74,
     );
 }
+
+#[test]
+fn animation_seek_wpt() {
+    run_wpt(
+        "animation-seek",
+        &[
+            ("canceling-an-animation.html", 8),
+            ("finishing-an-animation.html", 21),
+            ("pausing-an-animation.html", 6),
+            ("play-states.html", 16),
+            ("setting-the-current-time-of-an-animation.html", 10),
+            ("setting-the-start-time-of-an-animation.html", 13),
+            ("the-current-time-of-an-animation.html", 5),
+            ("updating-the-finished-state.html", 27),
+        ],
+        &["../../testcommon.js", "../../resources/timing-override.js"],
+        106,
+    );
+}
+
+#[test]
+fn css_typed_units_wpt() {
+    run_wpt(
+        "css-typed-units",
+        &[
+            ("cssUnitValue-value.html", 1),
+            ("cssUnitValue.html", 36),
+            ("factory-absolute-length.html", 7),
+            ("factory-duration.html", 2),
+            ("factory-font-relative-length.html", 12),
+            ("factory-frequency.html", 2),
+            ("numeric-factory.tentative.html", 34),
+        ],
+        &["../../resources/testhelper.js"],
+        94,
+    );
+}

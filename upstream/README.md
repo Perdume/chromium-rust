@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,509개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,542개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -267,6 +267,7 @@ done
 ./upstream/compare-flat-tree.sh ../reference
 ./upstream/compare-dom-rect.sh ../reference
 ./upstream/compare-cssom.sh ../reference
+./upstream/compare-css-units.sh ../reference
 ./upstream/compare-rules.sh ../reference
 ./upstream/compare-keyframes.sh ../reference
 ./upstream/compare-effect-events.sh ../reference
@@ -749,7 +750,25 @@ CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순
 
 스크립트로 만든 애니메이션과 해당 문서의 타임라인에 한정됩니다. CSS 애니메이션과 전환의 배속 변경, 스크롤 타임라인, 다른 문서의 시계, 컴포지터와의 프레임 동기화는 지원하지 않습니다. 보간에 사용하는 CSS 규칙의 합성 순서와 세부 이징, 실제 모니터 주사율에 따른 시각 일치도 추가 검증이 필요합니다. `startTime.html`의 가상 시각 0과 `constructor.html`의 iframe 문제는 남아 있습니다.
 
-0.83.0에서 별도로 조사한 `pausing-an-animation.html`은 6건 중 4건이 통과했습니다. 일시정지 요청이 대기 중일 때와 그 요청을 중단할 때 기존 시작 시각을 유지해야 하는 2건이 남았습니다. `setting-the-current-time-of-an-animation.html`은 10건 중 9건이 통과했고 CSS Typed OM 입력에서 차이가 있습니다. `navigator.userAgent`가 없어 `resources/timing-override.js`가 중단되는 문서는 통과 건수에 포함하지 않았습니다.
+0.83.0에서 별도로 조사한 `pausing-an-animation.html`은 6건 중 4건이 통과했습니다. 일시정지 요청이 대기 중일 때와 그 요청을 중단할 때 기존 시작 시각을 유지해야 하는 2건은 0.84.0에서 통과했습니다. `setting-the-current-time-of-an-animation.html`은 당시 10건 중 9건이 통과했고 CSS Typed OM 입력에서 차이가 있었습니다. `navigator.userAgent`가 없어 `resources/timing-override.js`가 중단되는 문서는 통과 건수에 포함하지 않았습니다.
+
+### CSS 숫자와 애니메이션 시각
+
+| Blink 원본 | Rust 구현 |
+| --- | --- |
+| `css/cssom/css_numeric_value.cc`, `css_unit_value.cc`, `css_style_value.idl`, `css_unit_values.idl` | `script/src/events/numeric.rs`와 `script/src/css.rs`가 `CSSStyleValue`, `CSSNumericValue`, `CSSUnitValue` 상속 관계, 단일 숫자 토큰 파싱, 단위별 생성 함수, `type()`, `equals()`, `to()`를 처리합니다. 숫자 부분을 원본에서 다시 읽어 64비트 정밀도를 유지합니다. |
+| `css/css_primitive_value.cc`의 `ConversionToCanonicalUnitsScaleFactor` | `numeric.rs`의 `canonical`이 같은 차원의 절대 단위끼리 변환합니다. 문맥이 필요한 상대 길이를 절대 길이로 바꾸는 기능은 지원하지 않습니다. |
+| `animation/animation.cc`의 `ConvertCSSNumberishToTime`, `setStartTime`, `CommitPendingPause`, `QueueFinishedEvent` | `script/src/events/animations/playback.rs`가 문서 타임라인의 설정값을 밀리초로 바꿉니다. `notifications.rs`는 대기 중인 일시정지의 시작 시각을 유지하고 준비 완료 시 지웁니다. 이벤트 시각은 완료 시에 저장하며, 완료 Promise의 콜백에서 등록한 리스너도 이어지는 이벤트를 받습니다. |
+| `execution_context/navigator_base.cc`의 `userAgent` | `src/network.rs`가 패키지 버전으로 만든 HTTP 식별 문자열을 `src/script.rs`가 문서 실행기에 전달합니다. `script/src/main.rs`에서 읽기 전용 `navigator.userAgent`로 공개합니다. `tests/scripts/network_fetch.rs`는 문서 요청과 `fetch()`의 실제 헤더를 JavaScript 값과 대조합니다. 이 구현의 제품명은 `ChromiumRust`입니다. |
+
+`compare-css-units.sh`는 고정 원본에서 단위 열거형과 변환 계수 함수, 해상도 상수와 원주율을 추출합니다. `css-units-reference.cc`는 길이, 각도, 시간, 주파수, 해상도의 단위 쌍 89개에 대해 변환 비율을 구합니다. 헤드리스 Rust 브라우저에서 각 쌍마다 입력 7개를 변환하고 단위명과 숫자를 비교합니다. 623건의 허용 오차는 기준값의 절댓값과 1 중 큰 쪽의 10⁻¹²배입니다. C++은 비교용 프로그램에서만 사용합니다.
+
+`tests/scripts/dom.rs`에 원본 WPT 15개 문서의 검사 200건을 추가했습니다.
+
+- `animation-seek` 106건에는 취소 8건, 강제 완료 21건, 일시정지 6건, 재생 상태 16건, 현재 시각 설정 10건, 시작 시각 설정 13건, 현재 시각 조회 5건, 완료 상태 갱신 27건이 포함됩니다.
+- `css-typed-units` 94건은 단위값 생성자와 값 변경 37건, 단위별 생성 함수 34건, 절대 길이·글꼴 상대 길이·시간·주파수 생성 함수 23건입니다.
+
+별도로 조사한 `parse.tentative.html`과 `equals.tentative.html`은 `CSSMathSum` 등 복합 수식 객체가 없어 일부 검사가 실패합니다. `startTime.html`은 가상 시각 0에서 시작 시각이 양수여야 한다는 검사가 실패합니다. `start-time-compat.html`의 프레임별 시작 시각과 `constructor.html`의 iframe 대상 검사는 시간 초과입니다. 이 문서들은 전체 통과 건수에서 제외했습니다.
 
 ### 라이선스
 

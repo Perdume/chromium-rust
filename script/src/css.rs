@@ -111,6 +111,7 @@ pub(crate) fn install(cx: &mut Context, host: bool) -> JsResult<()> {
             Attribute::CONFIGURABLE,
         )
         .build();
+    crate::events::numeric::install(&css, cx)?;
     for (name, f) in [
         ("escape", NativeFunction::from_fn_ptr(escape)),
         ("supports", NativeFunction::from_fn_ptr(supports)),

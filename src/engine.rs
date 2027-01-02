@@ -752,6 +752,87 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn css_numeric_units_convert_preserve_precision_and_reject_invalid_values() {
+        let mut page = shadow_page(
+            r#"<!doctype html><body><script>
+const log=[],n=CSSNumericValue.parse("1.23456789s");
+log.push(n instanceof CSSUnitValue,n instanceof CSSNumericValue,n instanceof CSSStyleValue,
+  n.value,n.type().time,n.to("ms").value.toFixed(5),CSS.ms(125).to("s").value,
+  String(CSS.percent(25)),CSS.in(1).to("px").value,CSS.turn(.5).to("deg").value,
+  CSS.kHz(1).to("Hz").value,CSS.px(96).equals(CSS.in(1)),CSS.number(2).equals(2,CSS.number(2)));
+const box=CSS.number(2);
+log.push(box.equals(3,{valueOf(){box.value=3;return 3}}));
+for(const fn of [()=>CSSNumericValue.parse("1s 2ms"),()=>n.to("px"),()=>n.value=Infinity,
+                 ()=>new CSSUnitValue(7,"bad"),()=>CSS.s(NaN),()=>CSSNumericValue.prototype.to.call({},"s")]){
+  try{fn()}catch(e){log.push(e.name)}
+}
+log.push(n.value);document.title=log.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "true/true/true/1.23456789/1/1234.56789/0.125/25%/96/180/1000/false/true/true/",
+                "SyntaxError/TypeError/TypeError/TypeError/TypeError/TypeError/1.23456789"
+            )
+        );
+    }
+
+    #[test]
+    fn animation_typed_seek_and_pause_preserve_start_until_ready() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;background:green}</style>
+<div></div><script>
+const x=document.querySelector('div'),a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+const t=CSS.s(.5),log=[];
+Object.defineProperty(t,'value',{get(){throw Error("getter must not run")}});
+a.pause();a.currentTime=t;
+function read(){log.push([a.currentTime,a.startTime,a.pending,a.playState,getComputedStyle(x).marginLeft].join('/'))}
+read();a.startTime=CSS.ms(-250);read();a.pause();read();
+a.play();read();a.startTime=null;read();
+for(const unit of [CSS.px(2),CSS.deg(30),CSS.percent(50)]) {
+  try{a.currentTime=unit}catch(e){log.push(e.name)}
+}
+a.currentTime=CSSNumericValue.parse('7.5e-1s');
+setTimeout(()=>{read();document.title=log.join(' ')},100);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "500//false/paused/100px 250/-250/false/running/50px ",
+                "250/-250/true/paused/50px 250/-250/true/running/50px ",
+                "250//false/paused/50px TypeError TypeError TypeError 750//false/paused/150px"
+            )
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 150) * 4;
+        assert_eq!(image[at - 4..at], [255; 4]);
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+    }
+
+    #[test]
+    fn animation_finish_listener_added_by_promise_observes_queued_event() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const a=document.querySelector('div').animate({},80),log=[];
+function onFinish(e){
+  log.push(e.type,e.currentTime,e.timelineTime>=66.5&&e.timelineTime<=66.8,e.target===a);
+  document.title=log.join('/');
+}
+a.finished.then(()=>{log.push('resolved',a.playState);a.addEventListener('finish',onFinish)});
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(page.title, "resolved/finished/finish/80/true/true");
+    }
+
+    #[test]
     fn animation_rate_changes_preserve_position_and_reverse_finish_once() {
         let mut page = shadow_page(
             r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;margin-left:10px;background:green}</style>

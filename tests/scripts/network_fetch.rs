@@ -651,3 +651,32 @@ fn form_data_from_controls_to_multipart() {
     assert_eq!(title, "received");
     assert_eq!(paths, ["/form", "/send"]);
 }
+
+#[test]
+fn navigator_user_agent_matches_document_and_fetch_headers() {
+    let expected = concat!(
+        "ChromiumRust/",
+        env!("CARGO_PKG_VERSION"),
+        " (Linux; Blitz)"
+    );
+    let (title, requests) = serve_raw("/agent.html", move |path, method, headers, _| {
+        assert_eq!(method, "GET");
+        let ua = header(headers, "user-agent").unwrap();
+        assert_eq!(ua, expected);
+        match path {
+            "/agent.html" => reply(
+                "text/html",
+                r#"<!doctype html><body><script>
+                const original=navigator.userAgent;
+                navigator.userAgent="modified";
+                fetch("/echo").then(r=>r.text()).then(value=>{
+                  document.title=[original,navigator.userAgent===original,value===original].join("|");
+                });
+            </script>"#,
+            ),
+            "/echo" => reply("text/plain", ua.to_owned()),
+            _ => panic!("unexpected request {path}"),
+        }
+    });
+    assert_eq!(title, format!("{expected}|true|true"), "{requests:?}");
+}

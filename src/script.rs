@@ -457,6 +457,7 @@ impl Worker {
             .spawn()?;
         let reader = BufReader::new(child.stdout.take().unwrap());
         input["networkEnabled"] = json!(true);
+        input["userAgent"] = json!(crate::network::USER_AGENT);
         input["cssQueries"] = json!(true);
         input["cssProperties"] = cssom::names();
         input["layoutFonts"] = json!(true);

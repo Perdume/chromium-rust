@@ -1,4 +1,4 @@
-# Chromium Rust 0.83.0
+# Chromium Rust 0.84.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -331,6 +331,22 @@ run.finished.then(() => console.log(run.currentTime)); // 0
 ```
 
 가상 시간으로 이 예제를 실행하면 왼쪽 여백은 160px에서 출발해 100ms마다 40px씩 줄어듭니다. 배속을 0으로 설정하면 재생 위치가 유지됩니다. `timeline`에 `null`을 대입해 문서 시계를 분리하고 `document.timeline`으로 다시 연결할 수도 있습니다. 일시정지 상태에서는 분리 중에도 설정한 위치를 유지합니다.
+
+0.84.0에서는 `currentTime`과 `startTime`에 숫자, 밀리초, 초 단위의 CSS 값을 지정할 수 있습니다. 아래 예제는 1초 동안 200px 이동하는 요소를 750ms에서 정지시킵니다.
+
+```js
+const target = document.body.appendChild(document.createElement("div"));
+const animation = target.animate({ marginLeft: ["0px", "200px"] }, 1000);
+animation.pause();
+const position = CSSNumericValue.parse("0.75s");
+animation.currentTime = position;
+console.log(position.to("ms").value);               // 750
+console.log(getComputedStyle(target).marginLeft); // 150px
+```
+
+`CSS.ms(750)`, `CSS.s(0.75)`, `new CSSUnitValue(750, "ms")`도 같은 위치를 가리킵니다. 문서 타임라인에서 백분율이나 각도를 시간으로 지정하면 `TypeError`가 발생합니다. CSS Typed OM은 단일 숫자와 단위 변환을 지원합니다. `calc()` 같은 복합 수식의 객체 표현은 미구현입니다.
+
+이미 재생 중인 애니메이션은 일시정지 요청 직후에도 시작 시각을 유지합니다. `await animation.ready`로 정지 완료를 기다리면 `startTime`이 `null`이 됩니다. `startTime`에 직접 `null`을 지정하면 대기 중인 요청을 마치고 현재 위치를 유지합니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

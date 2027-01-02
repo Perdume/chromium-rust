@@ -113,6 +113,10 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
                     "<script src='/resources/testharness",
                 )
                 .replace(
+                    r#"src="/web-animations/resources/timing-override.js">"#,
+                    r#"src="../../resources/timing-override.js">"#,
+                )
+                .replace(
                     r#"src="/web-animations/testcommon.js">"#,
                     r#"src="../../testcommon.js">"#,
                 )
