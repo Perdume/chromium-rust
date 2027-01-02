@@ -97,7 +97,21 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
     for &(name, count) in cases {
         let source = fs::read_to_string(format!("{dir}/{name}")).unwrap();
         let result = if name.ends_with(".js") {
-            window_script(&source)
+            if source
+                .lines()
+                .any(|line| line == "// META: script=../../resources/testhelper.js")
+            {
+                assert!(helpers.contains(&"../../resources/testhelper.js"));
+                let helper = fs::read_to_string(format!("{dir}/testhelper.js")).unwrap();
+                // Keep the helper in its own script so a strict-mode prologue
+                // in the original WPT continues to apply.
+                run_window(
+                    serde_json::json!({"nodes":[],"selectors":{},"scripts":[HARNESS,REPORT,helper,source,
+                    {"phase":"interactive"},{"phase":"DOMContentLoaded"},{"phase":"complete"}],"pumpMs":5}),
+                )
+            } else {
+                window_script(&source)
+            }
         } else {
             let mut html = source
                 .replace(

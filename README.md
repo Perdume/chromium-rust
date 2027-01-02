@@ -1,4 +1,4 @@
-# Chromium Rust 0.84.0
+# Chromium Rust 0.85.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -344,7 +344,19 @@ console.log(position.to("ms").value);               // 750
 console.log(getComputedStyle(target).marginLeft); // 150px
 ```
 
-`CSS.ms(750)`, `CSS.s(0.75)`, `new CSSUnitValue(750, "ms")`도 같은 위치를 가리킵니다. 문서 타임라인에서 백분율이나 각도를 시간으로 지정하면 `TypeError`가 발생합니다. CSS Typed OM은 단일 숫자와 단위 변환을 지원합니다. `calc()` 같은 복합 수식의 객체 표현은 미구현입니다.
+`CSS.ms(750)`, `CSS.s(0.75)`, `new CSSUnitValue(750, "ms")`도 같은 위치를 가리킵니다. 문서 타임라인에서 백분율이나 각도를 시간으로 지정하면 `TypeError`가 발생합니다. 0.85.0부터는 시간으로 환산할 수 있는 수식도 지정할 수 있습니다.
+
+```js
+const delay = CSS.ms(50);
+const offset = new CSSMathProduct(new CSSMathSum(CSS.s(0.25), delay), 2);
+console.log(offset.to("ms").value); // 600
+delay.value = 125;
+console.log(offset.to("ms").value); // 750
+const parsed = CSSNumericValue.parse("calc(1s - 2 * (50ms + 75ms))");
+console.log(parsed.to("ms").value); // 750
+```
+
+수식은 피연산자를 참조합니다. `delay.value`를 바꾸면 다음 계산부터 새 값이 쓰입니다. 이미 정지한 애니메이션을 새 위치로 옮기려면 `animation.currentTime = offset`을 다시 실행하세요. 상대 길이와 절대 길이가 섞인 수식은 문맥 없이 픽셀 값으로 변환할 수 없습니다.
 
 이미 재생 중인 애니메이션은 일시정지 요청 직후에도 시작 시각을 유지합니다. `await animation.ready`로 정지 완료를 기다리면 `startTime`이 `null`이 됩니다. `startTime`에 직접 `null`을 지정하면 대기 중인 요청을 마치고 현재 위치를 유지합니다.
 

@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,542개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,584개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -268,6 +268,7 @@ done
 ./upstream/compare-dom-rect.sh ../reference
 ./upstream/compare-cssom.sh ../reference
 ./upstream/compare-css-units.sh ../reference
+./upstream/compare-css-dimensions.sh ../reference
 ./upstream/compare-rules.sh ../reference
 ./upstream/compare-keyframes.sh ../reference
 ./upstream/compare-effect-events.sh ../reference
@@ -768,8 +769,26 @@ CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순
 - `animation-seek` 106건에는 취소 8건, 강제 완료 21건, 일시정지 6건, 재생 상태 16건, 현재 시각 설정 10건, 시작 시각 설정 13건, 현재 시각 조회 5건, 완료 상태 갱신 27건이 포함됩니다.
 - `css-typed-units` 94건은 단위값 생성자와 값 변경 37건, 단위별 생성 함수 34건, 절대 길이·글꼴 상대 길이·시간·주파수 생성 함수 23건입니다.
 
-별도로 조사한 `parse.tentative.html`과 `equals.tentative.html`은 `CSSMathSum` 등 복합 수식 객체가 없어 일부 검사가 실패합니다. `startTime.html`은 가상 시각 0에서 시작 시각이 양수여야 한다는 검사가 실패합니다. `start-time-compat.html`의 프레임별 시작 시각과 `constructor.html`의 iframe 대상 검사는 시간 초과입니다. 이 문서들은 전체 통과 건수에서 제외했습니다.
+0.84.0에서 별도로 조사한 `parse.tentative.html`과 `equals.tentative.html`은 복합 수식 객체가 없어 일부 검사가 실패했고 0.85.0에서 모두 통과했습니다. `startTime.html`은 가상 시각 0에서 시작 시각이 양수여야 한다는 검사가 실패합니다. `start-time-compat.html`의 프레임별 시작 시각과 `constructor.html`의 iframe 대상 검사는 시간 초과입니다. 이 문서들은 전체 통과 건수에서 제외했습니다.
 
 ### 라이선스
 
 각 소스의 저작권 표시와 라이선스는 NOTICES, CHROMIUM-LICENSE, V8-LICENSE, SKIA-LICENSE, BOA-STRING-LICENSE, WPT-LICENSE.md, LGPL-2.1에 있습니다. 포함된 Blitz 그리기 모듈의 원본 라이선스는 paint/LICENSE-MIT에 있습니다.
+
+## CSS Typed OM 수식과 애니메이션 시간 변환 (0.85.0)
+
+| Blink 원본 | Rust 대응 코드와 동작 |
+| --- | --- |
+| `css/cssom/css_numeric_value_type.cc` | `script/src/events/numeric/dimension.rs`가 길이, 각도, 시간, 주파수, 해상도, 비율 단위(fr), 백분율의 지수와 백분율 기준 차원을 계산합니다. |
+| `css_math_{sum,product,negate,invert,min,max,clamp}.cc`, `css_numeric_array.idl` | `numeric/math.rs`가 7개 수식 객체와 피연산자 목록, 산술 메서드, 문자열 변환 및 구조 비교를 구현합니다. 하위 단위 객체를 바꾸면 계산 결과도 바뀝니다. |
+| `css_numeric_value.cc`의 `parse`, `CalcToNumericValue` | `numeric/parser.rs`가 CSS 토큰에서 괄호, 연산자 우선순위, 덧셈·뺄셈 공백을 검사하고 변환 가능한 리터럴을 계산합니다. `calc()`, `-webkit-calc()`, `min()`, `max()`, `clamp()`를 처리합니다. |
+| `css_numeric_sum_value.h`, 각 연산의 `SumValue`, `CSSNumericValue::to`, `toSum` | `numeric/conversion.rs`가 표준 단위별 항을 모으고 곱과 역수의 단위를 약분합니다. `toSum()`은 인자가 없으면 단위명 순으로, 있으면 지정된 순서대로 호환 단위를 한 번씩 소진합니다. |
+| `animation/animation.cc`의 `ConvertCSSNumberishToTime` | `numeric.rs`가 수식을 단일 숫자나 밀리초로 환산해 문서 타임라인에 전달합니다. 잘못된 시간을 대입하면 기존 위치가 유지됩니다. |
+
+`compare-css-dimensions.sh`는 고정된 Blink 클래스와 구현에서 자료 저장용 벡터 및 검사 매크로만 어댑터로 대체합니다. `css-dimensions-reference.cc`가 단위 없는 수와 7개 기본 차원, 역수, 제곱, 시간과의 곱, 백분율이 섞인 합으로 입력 35개를 구성합니다. 모든 순서쌍에 덧셈과 곱셈을 적용해 나온 지수와 백분율 기준, 연산 거부 여부를 헤드리스 Rust 브라우저에서 2,450건 대조합니다. C++ 코드는 검증 때만 사용합니다.
+
+`tests/scripts/dom.rs::css_typed_math_wpt`는 고정 WPT의 HTML 4개와 JS 7개에서 총 201건을 실행합니다. JS 문서의 `META`가 지정한 `testhelper.js`는 별도 스크립트로 먼저 실행합니다. `.any.js`는 Window 환경에서만 검증했습니다. `src/engine.rs`는 수식의 재파싱과 잘못된 입력, 피연산자 변경에 따른 600ms에서 750ms로의 이동, 최종 150px 경계의 픽셀도 확인합니다.
+
+현재 구현은 수식 파싱에 피연산자와 함수 등 4,096개, 중첩 단계 32개, 객체 트리에 깊이 64와 펼친 노드 65,536개, 곱을 전개할 때 생성하는 항에 누적 16,384개 한도를 둡니다. 이 한도는 자체 자원 보호용입니다. Blink의 모든 단순화 규칙, 무한대·NaN·0으로 나누기의 특수값, `CSSMathRandom`, 문서 스타일을 참조하는 단위 변환과 전체 Typed OM 스타일 맵은 검증 범위에 포함되지 않습니다.
+
+별도 조사에서 원본 WPT `css/css-typed-om/stylevalue-serialization/cssMathValue.tentative.html`은 25건 모두 통과했습니다. 같은 경로의 `cssUnitValue.tentative.html`은 6건 중 4건만 통과했습니다. `CSSStyleValue.parse("width", "1px")`와 `attributeStyleMap.get("width")`에서 얻은 값을 변경하는 2건이 실패했습니다. `css/css-typed-om/parse-calc-expressions.html`도 속성 이름을 받는 `CSSStyleValue.parse()`가 없어 2건 모두 실패했습니다. 이 세 문서는 위 201건에 포함하지 않았습니다.

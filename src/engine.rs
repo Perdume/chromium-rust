@@ -781,6 +781,69 @@ log.push(n.value);document.title=log.join('/');
     }
 
     #[test]
+    fn css_math_shared_operands_drive_animation_and_keep_position_on_error() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;background:green}</style>
+<div></div><script>
+const x=document.querySelector('div'),a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+const t=CSS.ms(50),sum=new CSSMathSum(CSS.s(.25),t),out=[];
+const product=new CSSMathProduct(sum,2);
+a.pause();a.currentTime=product;
+out.push(a.currentTime,getComputedStyle(x).marginLeft,sum.values instanceof CSSNumericArray,
+    product instanceof CSSMathValue,product instanceof CSSNumericValue,
+    sum.values[1]===t,[...sum.values].length);
+t.value=125;
+Object.defineProperty(sum,'values',{get(){throw Error('unexpected getter')}});
+a.currentTime=product;
+out.push(String(product),a.currentTime,getComputedStyle(x).marginLeft);
+try{a.currentTime=new CSSMathSum(CSS.ms(1),CSS.percent(5))}catch(e){out.push(e.name)}
+out.push(a.currentTime);
+document.title=out.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 100).unwrap();
+        assert_eq!(
+            page.title,
+            "600/120px/true/true/true/true/2/calc((0.25s + 125ms) * 2)/750/150px/TypeError/750"
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 150) * 4;
+        assert_eq!(image[at - 4..at], [255; 4]);
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+    }
+
+    #[test]
+    fn css_math_parses_precedence_and_bounds_recursive_expressions() {
+        let mut page = shadow_page(
+            r#"<!doctype html><body><script>
+const parse=CSSNumericValue.parse,out=[];
+const v=parse('calc(9em - 8px + 1vh + (2 * min(10px, 20%)))');
+out.push(String(v),v.equals(parse(String(v))),v.type().percentHint);
+out.push(parse('calc(1s - 2 * (50ms + 75ms))').to('ms').value,
+    parse('clamp(500ms, 2s, 1s)').to('s').value,
+    parse('calc(2in / 96px)').to('number').value);
+for(const value of ['calc(1px+ 2px)','calc(1px +2px)','calc(1 + 2px)','calc(1ms) 3px',
+    'max(1px, 1s)','clamp(1,2)','calc(1 + )','calc('.repeat(80)+'1'+')'.repeat(80)]){
+  try{parse(value);out.push(value)}catch(e){out.push(e.name)}
+}
+let x=CSS.number(1);
+try{for(let i=0;i<30;i++)x=new CSSMathSum(x,x)}catch(e){out.push(e.name)}
+document.title=out.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 100).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "calc(9em - 8px + 1vh + (2 * min(10px, 20%)))/true/length/750/1/2/",
+                "SyntaxError/SyntaxError/SyntaxError/SyntaxError/SyntaxError/SyntaxError/SyntaxError/SyntaxError/RangeError"
+            )
+        );
+    }
+
+    #[test]
     fn animation_typed_seek_and_pause_preserve_start_until_ready() {
         let mut page = shadow_page(
             r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;background:green}</style>

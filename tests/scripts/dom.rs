@@ -1664,3 +1664,25 @@ fn css_typed_units_wpt() {
         94,
     );
 }
+
+#[test]
+fn css_typed_math_wpt() {
+    run_wpt(
+        "css-typed-math",
+        &[
+            ("add-two-types.tentative.any.js", 28),
+            ("arithmetic.tentative.any.js", 67),
+            ("create-a-type.tentative.any.js", 8),
+            ("cssMathInvert-type.any.js", 3),
+            ("cssMathNegate-type.any.js", 2),
+            ("cssMathValue.tentative.html", 23),
+            ("cssnumericvalue-multiply-two-types.tentative.any.js", 7),
+            ("equals.tentative.html", 11),
+            ("parse.tentative.html", 22),
+            ("to.tentative.any.js", 19),
+            ("toSum.tentative.html", 11),
+        ],
+        &["../../resources/testhelper.js"],
+        201,
+    );
+}

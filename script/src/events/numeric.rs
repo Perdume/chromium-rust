@@ -1,5 +1,8 @@
 // Blink css/cssom/{css_numeric_value,css_unit_value}.cc and css_unit_values.idl.
-// This covers single numeric tokens. Compound CSSMathValue trees are separate.
+mod conversion;
+mod dimension;
+mod math;
+mod parser;
 use super::*;
 use boa_engine::JsSymbol;
 use cssparser::{Parser, Token};
@@ -96,12 +99,9 @@ fn name_arg(v: &JsValue, cx: &mut Context) -> JsResult<&'static str> {
 // Animation::ConvertCSSNumberishToTime only admits numbers and times
 // for a document timeline. Do not consult JS properties on branded values.
 pub(super) fn milliseconds(v: &JsValue, cx: &mut Context) -> JsResult<f64> {
-    if let Some(o) = v.as_object()
-        && let Some(u) = o.downcast_ref::<Unit>()
-    {
-        return match u.name {
-            "number" | "ms" => Ok(u.value),
-            "s" => Ok(u.value * 1000.),
+    if let Some(o) = math::numeric(v) {
+        return match conversion::one(&o) {
+            Some(("number" | "ms", n)) if n.is_finite() => Ok(n),
             _ => Err(invalid("Expected a CSS time or number")),
         };
     }
@@ -123,17 +123,7 @@ impl Class for Style {
         c.method(
             js_string!("toString"),
             0,
-            NativeFunction::from_fn_ptr(|this, _, cx| {
-                let obj = receiver(this)?;
-                let u = obj.downcast_ref::<Unit>().unwrap();
-                let suffix = match u.name {
-                    "number" => "",
-                    "percent" => "%",
-                    other => other,
-                };
-                let n = JsValue::from(u.value).to_string(cx)?.to_std_string_lossy();
-                Ok(JsString::from(format!("{n}{suffix}")).into())
-            }),
+            NativeFunction::from_fn_ptr(|this, _, cx| math::serialize(&math::checked(this)?, cx)),
         );
         Ok(())
     }
@@ -155,85 +145,55 @@ impl Class for Numeric {
             1,
             NativeFunction::from_fn_ptr(|_, args, cx| {
                 let text = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
-                let Some(u) = parse(&text) else {
+                let Some(u) = parser::value(&text, cx) else {
                     return Err(exception::create("SyntaxError", cx)?);
                 };
-                Ok(Unit::from_data(u, cx)?.into())
+                Ok(u.into())
             }),
         );
         c.method(
             js_string!("type"),
             0,
             NativeFunction::from_fn_ptr(|this, _, cx| {
-                let obj = receiver(this)?;
-                let name = obj.downcast_ref::<Unit>().unwrap().name;
-                let mut out = ObjectInitializer::new(cx);
-                if name != "number" {
-                    let dimension = match canonical(name).0 {
-                        "percent" => "percent",
-                        "deg" => "angle",
-                        "ms" => "time",
-                        "hz" => "frequency",
-                        "dppx" => "resolution",
-                        "fr" => "flex",
-                        _ => "length",
-                    };
-                    out.property(JsString::from(dimension), 1, Attribute::all());
-                }
-                Ok(out.build().into())
+                Ok(math::dimension(&math::checked(this)?).object(cx))
             }),
         );
         c.method(
             js_string!("equals"),
             0,
             NativeFunction::from_fn_ptr(|this, args, cx| {
-                let obj = receiver(this)?;
-                // Web IDL converts every argument before testing equality. A
-                // conversion can run JS that changes this or another operand.
-                enum Operand {
-                    Unit(JsObject),
-                    Number(f64),
-                }
-                let mut values = Vec::with_capacity(args.len());
-                for value in args {
-                    if let Some(other) = value.as_object().filter(|o| o.is::<Unit>()) {
-                        values.push(Operand::Unit(other));
-                    } else {
-                        values.push(Operand::Number(number(value, cx)?));
-                    }
-                }
-                let u = obj.downcast_ref::<Unit>().unwrap();
-                Ok(values
-                    .iter()
-                    .all(|v| match v {
-                        Operand::Unit(o) => {
-                            let other = o.downcast_ref::<Unit>().unwrap();
-                            u.name == other.name && u.value == other.value
-                        }
-                        Operand::Number(n) => u.name == "number" && u.value == *n,
-                    })
-                    .into())
+                let obj = math::checked(this)?;
+                // Web IDL converts every argument before testing equality.
+                let values = math::operands(args, cx)?;
+                Ok(values.iter().all(|other| math::equals(&obj, other)).into())
             }),
         );
-        c.method(
-            js_string!("to"),
-            1,
-            NativeFunction::from_fn_ptr(|this, args, cx| {
-                let obj = receiver(this)?;
-                let name = name_arg(required(args, 0)?, cx)?;
-                let u = obj.downcast_ref::<Unit>().unwrap();
-                let (from, a) = canonical(u.name);
-                let (to, b) = canonical(name);
-                if from != to {
-                    return Err(invalid("Incompatible units"));
-                }
-                let value = u.value * (a / b);
-                if !value.is_finite() {
-                    return Err(invalid("CSS conversion overflow"));
-                }
-                Ok(Unit::from_data(Unit { value, name }, cx)?.into())
-            }),
-        );
+        for (name, sum) in [("to", false), ("toSum", true)] {
+            c.method(
+                JsString::from(name),
+                usize::from(!sum),
+                NativeFunction::from_copy_closure(move |this, args, cx| {
+                    conversion::convert(&math::checked(this)?, args, sum, cx)
+                }),
+            );
+        }
+        use math::Op::*;
+        for (name, op, reverse) in [
+            ("add", Sum, false),
+            ("sub", Sum, true),
+            ("mul", Product, false),
+            ("div", Product, true),
+            ("min", Min, false),
+            ("max", Max, false),
+        ] {
+            c.method(
+                JsString::from(name),
+                0,
+                NativeFunction::from_copy_closure(move |this, args, cx| {
+                    math::arithmetic(math::checked(this)?, op, reverse, args, cx)
+                }),
+            );
+        }
         Ok(())
     }
 }
@@ -298,6 +258,7 @@ pub(crate) fn install(css: &JsObject, cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<Style>()?;
     register::<Numeric, Style>(cx)?;
     register::<Unit, Numeric>(cx)?;
+    math::install(cx)?;
     for &name in UNITS {
         let f = NativeFunction::from_copy_closure(move |_, args, cx| {
             let value = number(required(args, 0)?, cx)?;
