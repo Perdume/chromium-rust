@@ -1224,3 +1224,60 @@ fn shadow_boundaries() {
         serde_json::json!({"status":0,"count":4,"failures":[]})
     );
 }
+
+#[test]
+fn adjacent_insertion_wpt() {
+    run_wpt(
+        "dom-adjacent",
+        &[
+            ("Element-insertAdjacentElement.html", 6),
+            ("Element-insertAdjacentText.html", 6),
+            ("insert-adjacent.html", 14),
+        ],
+        &[],
+        26,
+    );
+    run_wpt(
+        "parsing-adjacent",
+        &[
+            ("insert-adjacent-parent-errors.html", 7),
+            ("insert-adjacent.html", 4),
+            ("insert_adjacent_html.html", 31),
+        ],
+        &["insert_adjacent_html.js"],
+        42,
+    );
+}
+
+#[test]
+fn geometry_cssom_view_wpt() {
+    run_wpt(
+        "cssom-geometry",
+        &[
+            ("DOMRectList.html", 2),
+            ("GetBoundingRect.html", 1),
+            ("cssom-getBoundingClientRect-001.html", 2),
+            ("cssom-getBoundingClientRect-002.html", 1),
+            ("cssom-getClientRects-002.html", 1),
+            ("cssom-getClientRects.html", 1),
+            ("getBoundingClientRect-empty-inline-002.html", 4),
+            ("getBoundingClientRect-empty-inline.html", 1),
+            ("getBoundingClientRect-newline.html", 1),
+            ("offsetParent-body-and-html.html", 6),
+            ("offsetParent-fixed.html", 2),
+            ("offsetTop-offsetLeft-nested-offsetParents.html", 1),
+            ("offsetTopLeft-border-box.html", 28),
+            (
+                "scrollWidthHeight-child-border-within-padding.tentative.html",
+                5,
+            ),
+            ("scrollWidthHeight-flex-column-padding-001.html", 2),
+            (
+                "scrollWidthHeight-overflow-visible-negative-margins.html",
+                50,
+            ),
+        ],
+        &[],
+        108,
+    );
+}

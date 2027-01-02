@@ -492,6 +492,136 @@ mod tests {
     }
 
     #[test]
+    fn geometry_article_reflows_and_moves_highlights() {
+        for (w, h, x, y) in [(840, 595, 680., 510.), (420, 470, 330., 410.)] {
+            let mut page = Page::parse(
+                include_str!("../examples/geometry.html"),
+                "https://example.test/notes",
+                &fonts(),
+                Some(crate::network::Client::new().resources()),
+                crate::script::Mode::Live,
+                Viewport::new(w, h, 1., Default::default()),
+                Default::default(),
+            );
+            let first = page.render(w, h, 1.);
+            let lines = |frame: &[u8]| {
+                let mut count = 0;
+                let mut last = false;
+                for row in frame
+                    .chunks_exact(w as usize * 4)
+                    .skip(if w > 500 { 330 } else { 220 })
+                {
+                    let mark = row
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|p| {
+                            p[0] > 248 && (211..=236).contains(&p[1]) && (151..=190).contains(&p[2])
+                        })
+                        .count()
+                        > 18;
+                    count += usize::from(mark && !last);
+                    last = mark;
+                }
+                count
+            };
+            let n = lines(&first);
+            assert!(n >= 2, "{w} {}", page.title);
+            assert!(page.title.ends_with(&format!("{n}줄")));
+            page.click(x, y);
+            let next = page.render(w, h, 1.);
+            assert!(page.title.contains("1번째"), "{}", page.title);
+            assert!(lines(&next) < n);
+            page.click(x, y);
+            page.click(x, y);
+            assert!(first == page.render(w, h, 1.));
+            page.click(x - 100., y);
+            let enlarged = page.render(w, h + 450, 1.);
+            assert!(lines(&enlarged) > n, "{w} {}", page.title);
+            assert!(page.title.ends_with(&format!("{}줄", lines(&enlarged))));
+        }
+    }
+
+    #[test]
+    fn geometry_live_elements_and_transforms() {
+        let page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}#outer{position:relative;margin:13px 17px;padding:11px;border:3px solid;width:200px}#target{width:45.5px;height:60px;margin:7px;padding:4px;border:1px solid}</style>
+<div id=outer><div id=target></div></div>
+<script>
+const p=document.getElementById('outer'), c=p.firstElementChild;
+const r=c.getBoundingClientRect(), list=c.getClientRects();
+function check(x,s){if(!x)throw new Error(s)}
+check(r instanceof DOMRect && r instanceof DOMRectReadOnly && r.x===38 && r.y===34 && r.width===55.5 && r.height===70,'initial');
+check(list instanceof DOMRectList && list.length===1 && list.item(0)===list[0] && list.item(1)===null && [...list][0]===list[0],'list');
+check(c.offsetParent===p && c.offsetLeft===18 && c.offsetTop===18 && c.offsetWidth===56 && c.clientWidth===54 && c.scrollWidth===54,'metrics');
+c.style.width='72px';
+check(c.getBoundingClientRect().width===82 && r.width===55.5 && list[0].width===55.5,'snapshot');
+p.style.transform='translate(20px, 10px)';
+c.style.transform='scale(2)';
+const b=c.getBoundingClientRect();
+check(b.left===17 && b.top===9 && b.width===164 && b.height===140 && c.offsetWidth===82,'transform');
+p.style.display='none';
+check(c.getClientRects().length===0 && c.getBoundingClientRect().left===0 && c.offsetParent===null,'hidden');
+p.style.display='block';
+check(c.getBoundingClientRect().width===164,'restored');
+c.remove();
+check(c.getClientRects().length===0 && c.getBoundingClientRect().width===0,'disconnected');
+document.title='checked';
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        assert_eq!(page.title, "checked");
+    }
+
+    #[test]
+    fn geometry_range_utf16_and_slot_position() {
+        let page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}div{white-space:pre;font:20px/30px monospace;margin:10px;padding:10px}</style>
+<div id=target>가a😀b
+한글</div><script>
+const host=document.querySelector('#target'),t=host.firstChild,r=new Range();
+const root=host.attachShadow({mode:'closed'});
+root.innerHTML='<section style="padding-top:12px"><slot></slot></section>';
+function rect(a,b){r.setStart(t,a);r.setEnd(t,b);return r.getBoundingClientRect()}
+const korean=rect(0,1), emoji=rect(2,4), partial=rect(2,3), next=rect(4,5), end=rect(5,5), start=rect(6,6);
+const all=rect(0,8),rects=r.getClientRects();
+const out=[korean.x===20,korean.y===32,korean.width>0,emoji.width>0,emoji.x===partial.x,emoji.width===partial.width,
+ Math.abs(emoji.right-next.left)<.01,end.width===0,start.x===20,start.y-end.y===30,all.height===60,rects.length===2];
+root.querySelector("slot").name="hidden";
+out.push(r.getClientRects().length===0,rects.length===2);
+document.title=out.every(Boolean)?"checked":JSON.stringify(out);
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        assert_eq!(page.title, "checked");
+    }
+
+    #[test]
+    fn geometry_dom_rect_bindings() {
+        let page = shadow_page(
+            r#"<!doctype html><script>
+const order=[],r=DOMRect.fromRect({get width(){order.push('w');return -4},get x(){order.push('x');return 12},
+get height(){order.push('h');return -2},get y(){order.push('y');return 5}});
+const frozen=DOMRectReadOnly.fromRect(r);
+r.y=8;
+let errors=0;
+for(const f of [()=>DOMRect(),()=>DOMRect.fromRect(1),()=>new DOMRectList(),()=>DOMRect.prototype.toJSON.call({})]){
+    try{f()}catch(e){if(e instanceof TypeError)errors++}
+}
+const ok=order.join('')==='hwxy' && errors===4 && r.top===6 && r.right===12 && r.bottom===8 && r.left===8 &&
+ frozen instanceof DOMRectReadOnly && !(frozen instanceof DOMRect) && frozen.top===3 && !Reflect.set(frozen,'x',99) &&
+ Number.isNaN(new DOMRect(Infinity,0,-Infinity).right) && Object.is(new DOMRect(-0).left,-0) &&
+ Object.keys(frozen.toJSON()).join(',')==='x,y,width,height,top,right,bottom,left';
+document.title=ok?'checked':'error '+errors;
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        assert_eq!(page.title, "checked");
+    }
+
+    #[test]
     fn shadow_declarative_without_script_and_without_worker() {
         use crate::script::Mode;
         let html = r#"<!doctype html><style>body{margin:0}.tile{height:40px;background:red}</style>
@@ -606,12 +736,16 @@ a.querySelector('section').attachShadow({mode:'closed'}).innerHTML='<style>.tile
     fn shadow_slot_fallback_wpt_pixels() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("script/tests/upstream/dom-shadow-paint");
-        for i in 1..=8 {
+        let names = (1..=8)
+            .map(|i| format!("slot-fallback-content-{i:03}"))
+            .chain([
+                "manual-slot-assignment-no-wrong-unassign".to_owned(),
+                "imperative-slot-layout-invalidation-001".to_owned(),
+            ]);
+        for name in names {
             let render = |suffix: &str| {
-                let html = std::fs::read_to_string(
-                    folder.join(format!("slot-fallback-content-{i:03}{suffix}.html")),
-                )
-                .unwrap();
+                let html =
+                    std::fs::read_to_string(folder.join(format!("{name}{suffix}.html"))).unwrap();
                 let mut page = shadow_page(&html, crate::script::Mode::Live);
                 page.render(600, 400, 1.)
             };
@@ -624,7 +758,7 @@ a.querySelector('section').attachShadow({mode:'closed'}).innerHTML='<style>.tile
                 .zip(reference.as_chunks::<4>().0.iter())
                 .filter(|(a, b)| a != b)
                 .count();
-            assert_eq!(different, 0, "slot-fallback-content-{i:03}");
+            assert_eq!(different, 0, "{name}");
         }
     }
 

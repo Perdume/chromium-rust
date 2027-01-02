@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.70.0"
+version = "0.71.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -445,6 +445,7 @@ dependencies = [
  "cssparser",
  "encoding_rs",
  "html5ever",
+ "kurbo",
  "parley",
  "png",
  "rustls",

@@ -193,25 +193,85 @@ pub(super) fn contents(o: &JsObject, cx: &mut Context) -> JsObject {
     fragment
 }
 
-pub(super) fn replace(
+// Blink ContextNodeForInsertion and Element::InsertAdjacentHTMLInternal.
+// Parse against the target's parent for the outside positions. No implicit
+// shadow roots are created by insertAdjacentHTML.
+pub(super) fn adjacent(
     o: &JsObject,
-    outer: bool,
-    text: &JsString,
+    name: &str,
+    args: &[JsValue],
     cx: &mut Context,
-) -> JsResult<()> {
-    let p = if outer {
-        let Some(p) = parent(o) else { return Ok(()) };
-        if kind(&p) == 9 {
-            return Err(event::exception("NoModificationAllowedError", cx)?);
+) -> JsResult<JsValue> {
+    if kind(o) != 1 {
+        return Err(invalid("Expected Element"));
+    }
+    let position = required(args, 0)?
+        .to_string(cx)?
+        .to_std_string_lossy()
+        .to_ascii_lowercase();
+    let value = required(args, 1)?;
+    let element = if name == "insertAdjacentElement" {
+        let el = node(value)?;
+        if kind(&el) != 1 {
+            return Err(invalid("Expected Element"));
         }
-        p
+        Some(el)
     } else {
-        o.clone()
+        None
     };
-    let context = if kind(&p) == 11 {
+    let text = if element.is_none() {
+        Some(value.to_string(cx)?)
+    } else {
+        None
+    };
+    let markup = name == "insertAdjacentHTML";
+    let (p, anchor) = match position.as_str() {
+        "beforebegin" | "afterend" => {
+            let container = parent(o);
+            if markup && container.as_ref().is_none_or(|p| kind(p) == 9) {
+                return Err(event::exception("NoModificationAllowedError", cx)?);
+            }
+            let Some(p) = container else {
+                return Ok(if element.is_some() {
+                    JsValue::null()
+                } else {
+                    JsValue::undefined()
+                });
+            };
+            let anchor = if position == "beforebegin" {
+                Some(o.clone())
+            } else {
+                sibling(o, true, false)
+            };
+            (p, anchor)
+        }
+        "afterbegin" => (o.clone(), children(o).first().cloned()),
+        "beforeend" => (o.clone(), None),
+        _ => return Err(event::exception("SyntaxError", cx)?),
+    };
+    let mut returned = JsValue::undefined();
+    let nodes = if let Some(el) = element {
+        returned = el.clone().into();
+        vec![el]
+    } else if markup {
+        parse_nodes(&p, text.as_ref().unwrap(), true, cx)?
+    } else {
+        vec![chars(3, text.unwrap(), owner(o), cx)]
+    };
+    edit::splice(&p, nodes, anchor, None, false, cx)?;
+    Ok(returned)
+}
+
+fn parse_nodes(
+    p: &JsObject,
+    text: &JsString,
+    adjacent: bool,
+    cx: &mut Context,
+) -> JsResult<Vec<JsObject>> {
+    let context = if kind(p) == 11 || (adjacent && select::tag(p, "HTML")) {
         html("body")
     } else {
-        get(&p, |n| {
+        get(p, |n| {
             let local = n.local_name().to_std_string_lossy();
             let ns = n
                 .namespace
@@ -221,7 +281,7 @@ pub(super) fn replace(
             QualName::new(None, ns.as_str().into(), local.as_str().into())
         })
     };
-    let doc = owner(o).ok_or_else(|| invalid("Missing owner document"))?;
+    let doc = owner(p).ok_or_else(|| invalid("Missing owner document"))?;
     let root = chars(11, JsString::default(), Some(doc.clone()), cx);
     let sink = Sink {
         document: Handle::other(root),
@@ -240,6 +300,25 @@ pub(super) fn replace(
     } else {
         Vec::new()
     };
+    Ok(nodes)
+}
+
+pub(super) fn replace(
+    o: &JsObject,
+    outer: bool,
+    text: &JsString,
+    cx: &mut Context,
+) -> JsResult<()> {
+    let p = if outer {
+        let Some(p) = parent(o) else { return Ok(()) };
+        if kind(&p) == 9 {
+            return Err(event::exception("NoModificationAllowedError", cx)?);
+        }
+        p
+    } else {
+        o.clone()
+    };
+    let nodes = parse_nodes(&p, text, false, cx)?;
     if outer {
         let prev = sibling(o, false, false);
         let next = sibling(o, true, false);

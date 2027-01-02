@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>새벽의 오름</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e5e1d7;color:#252f26;font:16px sans-serif}
+main{width:90%;max-width:724px;margin:32px auto;border-radius:6px;background:#fffdf5;padding:28px 36px}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between}
+header{font-size:14px;color:#465448;margin-bottom:19px}
+b{font:bold 12px monospace;letter-spacing:1.8px}
+canvas{display:block;width:100%;height:auto}
+h1{font-size:32px;margin:20px 0 8px;letter-spacing:-1px}
+section{position:relative}
+p{font-size:20px;line-height:1.85;margin:0;word-break:keep-all}
+i{position:absolute;background:#ffba44;opacity:.43;border-radius:2px;pointer-events:none}
+footer{margin-top:20px;border-top:1px solid #e4e3d9;padding-top:18px}
+nav{gap:8px}
+button{font:bold 14px sans-serif;border:0;background:#e9eee5;color:#21473e;padding:11px 17px;border-radius:6px}
+#next{background:#21473e;color:white}
+#number{font:bold 14px monospace;color:#8a502c}
+@media(max-width:550px){main{margin:16px auto;padding:20px}h1{font-size:26px}p{font-size:17px}b{letter-spacing:1px}button{padding:10px 12px;font-size:13px}}
+</style>
+<main>
+<header><b>FIELD NOTES &nbsp; 03</b><span>제주 · 가을</span></header>
+<canvas width="1304" height="336"></canvas>
+<h1>새벽의 오름</h1>
+<section><p>첫 버스에서 내리니 들판은 아직 어두웠다. 억새 사이로 난 길을 따라 한참을 걸었다. 능선에 닿자 밤새 바다를 건너온 빛이 오름의 가장자리부터 천천히 풀려났다.</p></section>
+<footer><span id="number"></span><nav><button id="size">크게 읽기</button><button id="next">다음 문장 →</button></nav></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const c=$("canvas").getContext("2d");
+c.scale(2,2);
+function band(tone,base,a,b,phase){
+  c.beginPath();c.moveTo(0,168);
+  for(let x=0;x<=652;x+=2)c.lineTo(x,base+a*Math.sin(x/83+phase)+b*Math.cos(x/41+phase)+1.4*Math.cos(x/7+phase));
+  c.lineTo(652,168);c.closePath();c.fillStyle=tone;c.fill();
+}
+c.fillStyle="#ffd196";c.fillRect(0,0,652,168);
+c.beginPath();c.arc(438,71,44,0,Math.PI*2);c.fillStyle="#ff7844";c.fill();
+band("#df9665",90,15,8,.42);
+band("#aa7453",103,16,10,1.9);
+band("#65765f",112,25,8,-.63);
+band("#344f47",128,20,11,4.6);
+band("#1f3b34",151,14,9,3.1);
+c.strokeStyle="#2a4336";c.lineWidth=2;
+for(const [x,y,w] of [[130,47,11],[168,34,8],[182,57,6]]){
+  c.beginPath();c.moveTo(x-w,y-4);c.quadraticCurveTo(x-3,y-5,x,y);c.quadraticCurveTo(x+4,y-6,x+w,y-5);c.stroke();
+}
+const text=$("p").firstChild, sentences=text.data.split(". ");
+const range=document.createRange();
+let current=2, large=false;
+function highlight(){
+  const container=$("section");
+  for(const mark of container.querySelectorAll("i"))mark.remove();
+  const sentence=sentences[current];
+  const offset=text.data.indexOf(sentence);
+  range.setStart(text,offset);
+  range.setEnd(text,offset+sentence.length+(current===2?0:1));
+  const base=container.getBoundingClientRect();
+  const lines=range.getClientRects();
+  for(const r of lines){
+    if(r.width===0)continue;
+    const mark=document.createElement("i");
+    mark.style.left=(r.left-base.left)+"px";
+    mark.style.top=(r.top-base.top+r.height*.52)+"px";
+    mark.style.width=r.width+"px";
+    mark.style.height=r.height*.34+"px";
+    container.append(mark);
+  }
+  $("#number").textContent="0"+(current+1)+" / 03";
+  document.title="새벽의 오름 · "+(current+1)+"번째 문장 · "+lines.length+"줄";
+}
+$("#size").onclick=()=>{
+  large=!large;
+  $("p").style.fontSize=(large?30:(innerWidth<=550?17:20))+"px";
+  $("#size").textContent=large?"작게 읽기":"크게 읽기";
+  highlight();
+};
+$("#next").onclick=()=>{current=(current+1)%sentences.length;highlight()};
+window.addEventListener("resize",highlight);
+highlight();
+</script>
+</html>

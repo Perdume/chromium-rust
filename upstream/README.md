@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,143개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,190개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -255,6 +255,7 @@ done
 ./upstream/compare-entry-list.sh ../reference
 ./upstream/compare-shadow.sh ../reference
 ./upstream/compare-flat-tree.sh ../reference
+./upstream/compare-dom-rect.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -427,6 +428,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-dom-rect.sh`는 Blink `geometry/dom_rect_read_only.h`의 네 방향 경계 접근자와 `geometry_util.h`의 최솟값·최댓값 계산을 원문 그대로 컴파일합니다. 좌표와 치수에 각각 10개 값을 넣은 10,000가지 조합을 Rust와 대조합니다. NaN은 두 결과가 모두 NaN인지 확인하고, 다른 수는 부호 있는 0과 무한대를 포함해 64비트 표현이 같은지 확인합니다.
 - `compare-flat-tree.sh`는 `dom/flat_tree_traversal.cc`의 `FlatTreeTraversal::TraverseChild` 본문을 추출합니다. 자식 4개를 두 슬롯 중 하나에 배정하거나 제외한 81가지 경우에 슬롯 순서, 배정 순서, 두 슬롯의 대체 자식 유무를 조합합니다. 총 1,296가지에서 일반 부모, 호스트, 슬롯 둘의 첫 자식과 마지막 자식을 Rust 레이아웃에 전달되는 트리와 비교합니다. 어댑터가 배정 목록을 제공하므로 배정 알고리즘 자체는 별도 WPT에서 검사합니다.
 - `compare-shadow.sh`는 고정된 Blink 소스에서 `IsValidShadowHostName`, `Node::TreeRoot`, `Node::ShadowIncludingRoot`, `Node::getRootNode` 본문을 추출합니다. WPT의 HTML 태그 이름 111개를 소문자와 대문자로 비교합니다. 16단계로 중첩한 트리에서 문서 연결 여부 두 가지, 노드 50개, composed 생략과 false 및 true를 조합해 루트 조회 300건을 비교합니다. C++ 어댑터가 각 노드의 부모, 호스트, 문서 및 트리 소속을 제공합니다. 사용자 정의 요소 이름과 화면 배치는 이 비교에서 제외합니다.
 - `compare-entry-list.sh`는 선택 목록, 버튼, 일반 입력, 체크박스, 숨겨진 입력, 제출 및 이미지 입력을 처리하는 Blink 함수 본문 9개를 추출합니다. 제출 버튼, 이름 유무, 체크 상태, 텍스트 방향, 옵션별 선택 및 비활성 상태 등을 조합한 4,096가지 경우에 Rust가 만든 이름과 값의 순서를 대조합니다. C++ 어댑터에서 컨트롤의 순서와 이미지 좌표 (0, 0)를 고정합니다. 이 비교에서는 레이아웃, 이벤트, 파일 내용과 네트워크 전송을 검사하지 않습니다.
@@ -544,9 +546,25 @@ HTML 토큰화는 html5ever에 의존합니다. 다운로드와 디코딩이 끝
 
 Blink의 `css/resolver/scoped_style_resolver.cc`, `css/resolver/style_resolver.cc`, `css/selector_checker.cc`, `css/style_engine.cc`를 참조했습니다. 실제 규칙 매칭과 우선순위 계산에는 Rust Stylo를 사용합니다. 루트별 인라인 스타일, `:host`, `::slotted()`, 중첩 루트, 미디어 조건, 클릭 후 슬롯 이동과 스타일 교체를 픽셀로 확인합니다.
 
-`src/engine.rs`의 `shadow_slot_fallback_wpt_pixels`는 `script/tests/upstream/dom-shadow-paint`에 보관한 Chromium WPT `slot-fallback-content-001`부터 `008`까지를 각 기준 HTML과 같은 환경에서 렌더링합니다. 600 × 400 픽셀의 RGBA 값이 8쌍 모두 일치했습니다. 기준 HTML도 이 엔진으로 렌더링하므로 Chromium과의 전체 화면 일치를 보장하지 않습니다. 추가 원본 두 쌍인 `imperative-slot-layout-invalidation-001`과 `manual-slot-assignment-no-wrong-unassign`은 `getBoundingClientRect()` 호출에서 중단되어 통과 수에 넣지 않았습니다.
+`src/engine.rs`의 `shadow_slot_fallback_wpt_pixels`는 `script/tests/upstream/dom-shadow-paint`에 보관한 Chromium WPT `slot-fallback-content-001`부터 `008`까지를 각 기준 HTML과 같은 환경에서 렌더링합니다. 600 × 400 픽셀의 RGBA 값이 8쌍 모두 일치했습니다. 기준 HTML도 이 엔진으로 렌더링하므로 Chromium과의 전체 화면 일치를 보장하지 않습니다. 0.71.0에서 `getBoundingClientRect()`와 `insertAdjacentHTML()`을 추가한 뒤 `imperative-slot-layout-invalidation-001`과 `manual-slot-assignment-no-wrong-unassign`도 각각 기준 HTML과 일치했습니다. 이 두 쌍을 포함해 10쌍을 계속 검사합니다.
 
 슬롯이 다른 형제 사이의 선택자 매칭과 암시적 `@scope`에는 제약이 있습니다. `styleSheets`는 연결된 인라인 style 요소의 목록과 소유자를 제공합니다. 루트별 외부 스타일시트와 `@import`, `adoptedStyleSheets`, 전체 CSSOM은 남아 있습니다. 포커스 위임 동작, 사용자 정의 요소 레지스트리, 참조 대상 지정, 전체 HTML 파서의 삽입 시점과 스크립트 실행 순서도 완성되지 않았습니다. 슬롯 변경 전후에 트리를 순회하므로 큰 트리에서 Blink와 성능 차이가 날 수 있습니다.
+
+### 위치 계산과 인접 삽입
+
+`script/src/events/dom/geometry.rs`에서 `DOMRectReadOnly`와 `DOMRect`의 생성, `fromRect()`, 경계와 `toJSON()`을 구현했습니다. `DOMRectList`의 항목은 측정 시점의 값입니다. 이후 화면 배치가 바뀌어도 이미 반환한 목록이나 좌표는 바뀌지 않습니다.
+
+| Chromium 156.0.8078.159 원본 | Rust 구현과 확인 범위 |
+| --- | --- |
+| `dom/element.cc`의 `GetBoundingClientRect`, `getClientRects`와 `html/html_element.cc` | `src/script/geometry.rs`에서 배치를 갱신한 뒤 요소 경계와 줄별 사각형을 읽습니다. 상위 요소의 2차원 변환을 합성하고, 위치 기준 요소와 테두리·스크롤 영역의 크기를 계산합니다. |
+| `dom/range.cc`의 `GetBorderAndTextQuads`, `layout/inline/offset_mapping.cc`, `layout/layout_text.cc` | `script/src/events/dom/range.rs`가 범위에 포함된 바깥 요소와 텍스트를 문서 순서로 모읍니다. 렌더러는 UTF-16 위치를 UTF-8 바이트 위치로 바꾸고, 공백 처리 후의 Parley 글자 배치에서 선택 영역과 커서 위치를 얻습니다. |
+| `dom/element.cc`의 `ContextNodeForInsertion`, `InsertAdjacentHTMLInternal`, `InsertAdjacent` | `script/src/events/dom/parser.rs`가 위치에 맞는 파싱 문맥을 선택합니다. `edit::splice`로 기존 자식을 유지하면서 노드들을 삽입합니다. 부모가 없을 때의 반환값이나 예외는 메서드에 따라 다릅니다. |
+
+레이아웃을 읽을 때 글꼴과 DOM의 변경을 동기적으로 반영합니다. `script/src/events/dom/fonts/layout.rs`에서 같은 실행 단계의 요청 내용이 같으면 결과를 재사용합니다. 조회를 위해 페이지의 사용자 정의 스타일 접근자를 실행하지 않습니다. 한 번의 스크립트 처리에서 렌더러로 보낼 수 있는 배치 조회는 글꼴 요청과 합해 128회입니다. 범위 항목과 반환할 사각형은 각각 16,384개로 제한합니다.
+
+`tests/scripts/dom.rs`는 `cssom-geometry`의 원본 HTML 16개에서 108건, `dom-adjacent`와 `parsing-adjacent` 6개에서 68건을 검사합니다. 모두 통과했습니다. 로컬 파일 실행 시 테스트 도우미와 `/fonts/ahem.css` 요청은 각각 고정한 WPT 도우미와 Ahem.ttf로 대체합니다. 별도로 `src/engine.rs`에서 한글과 이모지 범위, 슬롯 배정 변경, 숨기거나 분리한 요소, 중첩 변환, 사각형 객체의 변경과 읽기 전용 속성을 검사합니다.
+
+추가로 확인한 `cssom-getBoundingClientRect-003.html`의 SVG tspan 두 항목은 좌표가 일치하지 않습니다. `offsetParent_element_test.html`은 `getComputedStyle()` 호출에서 중단됐습니다. `scrollWidthHeight-negative-margin-001.html`은 네 단언 묶음이 통과했지만 전체 테스트 하네스 상태가 실패여서 집계에서 제외했습니다. 3차원 변환, 세로쓰기, 중첩 스크롤, 빈 인라인과 복잡한 양방향 텍스트, SVG 및 하위 문서의 모든 좌표를 검증하지 않았습니다. 일반 CSSOM과 Trusted Types도 완성되지 않았습니다.
 
 ### 라이선스
 

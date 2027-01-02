@@ -3,6 +3,7 @@
 mod collection;
 mod css;
 mod layout;
+pub(super) use layout::measure;
 pub(crate) use layout::{Host, Layout, write_frame};
 mod selection;
 pub(super) use css::{STRETCH, angle, keyword_width};

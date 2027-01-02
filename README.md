@@ -1,4 +1,4 @@
-# Chromium Rust 0.70.0
+# Chromium Rust 0.71.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -201,6 +201,16 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 ```sh
 ./chromium-rust --file examples/shadow.html --width 840 --height 605 --screenshot ferry.png
 ```
+
+0.71.0에서는 요소와 텍스트 범위의 위치를 `getBoundingClientRect()`와 `getClientRects()`로 읽을 수 있습니다. `DOMRect`, `DOMRectReadOnly`, `DOMRectList`와 일부 `offset*`, `client*`, `scroll*` 속성도 지원합니다. 기존 요소의 앞뒤나 내부에 HTML, 요소, 텍스트를 넣는 `insertAdjacentHTML()`, `insertAdjacentElement()`, `insertAdjacentText()`를 추가했습니다.
+
+[새벽의 오름](examples/geometry.html)은 선택한 문장이 차지하는 각 줄의 위치를 측정해 강조 표시를 그립니다. **다음 문장**을 누르면 강조 영역이 이동합니다. **크게 읽기**를 누르면 글자가 커진 뒤 다시 배치된 줄에 맞춰 표시합니다.
+
+```sh
+./chromium-rust --file examples/geometry.html --width 840 --height 595 --screenshot reading.png
+```
+
+[위치 계산과 인접 삽입](upstream/README.md#위치-계산과-인접-삽입)에 원본 비교 범위, 웹 표준 테스트 결과와 미구현 항목을 정리했습니다.
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 

@@ -133,6 +133,24 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
                         include_str!("../../script/tests/upstream/dom-constants.js")
                     ),
                 );
+            // Use the same pinned WPT font in the local-file runner.
+            if suite == "cssom-geometry" && html.contains("/fonts/ahem.css") {
+                use base64::prelude::{BASE64_STANDARD, Engine as _};
+                let font = BASE64_STANDARD
+                    .encode(include_bytes!("../../script/tests/upstream/fonts/Ahem.ttf"));
+                let css = format!(
+                    r#"<style>@font-face{{font-family:Ahem;src:url(data:font/ttf;base64,{font}) format("truetype")}}</style>"#
+                );
+                for end in [">", " />"] {
+                    html = html.replace(
+                        &format!(
+                            r#"<link rel="stylesheet" type="text/css" href="/fonts/ahem.css"{end}"#
+                        ),
+                        &css,
+                    );
+                }
+                assert!(!html.contains("/fonts/ahem.css"));
+            }
             for helper in helpers {
                 // Keep upstream bytes intact. When inlining an external
                 // helper, escape closing tags in its example comments.

@@ -1,5 +1,6 @@
 mod declarative;
 pub(crate) mod fonts;
+mod geometry;
 mod tree;
 use crate::engine::Page;
 pub(crate) use declarative::attach;
@@ -561,14 +562,26 @@ impl Worker {
             if data["fontLayout"] == true {
                 layout_queries += 1;
                 if layout_queries > 128 {
-                    return Err("font layout query limit exceeded".into());
+                    return Err("layout query limit exceeded".into());
                 }
                 // The worker is waiting for a reply. Apply the same checked
                 // font and DOM updates as a full turn, without running JS.
                 layout_changed |= page.fonts.apply(&mut data, &mut self.reader)?;
                 layout_changed |= self.apply_nodes(page, data["nodes"].take())?;
                 page.resolve();
-                request = page.fonts.usage(&page.doc).unwrap_or_else(|| json!([]));
+                let usage = page.fonts.usage(&page.doc).unwrap_or_else(|| json!([]));
+                request = if let Some(parts) = data.get("measureRange") {
+                    json!({"usage":usage,"box":geometry::range(page,&self.ids,parts)?})
+                } else if let Some(slot) = data.get("measure") {
+                    let i = slot
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or("invalid geometry index")?;
+                    let id = *self.ids.get(i).ok_or("unknown geometry element")?;
+                    json!({"usage":usage,"box":geometry::measure(page,&self.ids,id)})
+                } else {
+                    usage
+                };
                 continue;
             }
             if let Some(query) = data.get("cssSupports") {

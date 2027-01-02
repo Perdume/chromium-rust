@@ -7,6 +7,7 @@ mod tokens;
 use std::collections::BTreeMap;
 mod edit;
 pub(crate) mod fonts;
+mod geometry;
 mod indexed;
 mod inline;
 mod lists;
@@ -478,6 +479,9 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
     let k = kind(o);
     let data = matches!(k, 2 | 3 | 4 | 7 | 8);
     Ok(match key {
+        "offsetWidth" | "offsetHeight" | "offsetTop" | "offsetLeft" | "offsetParent"
+        | "clientLeft" | "clientTop" | "clientHeight" | "clientWidth" | "scrollWidth"
+        | "scrollHeight" => return geometry::read(o, key, cx),
         "contentType" => get(o, |n| {
             n.mime.clone().unwrap_or({
                 if n.xml {
@@ -796,6 +800,10 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
 fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let first = args.get_or_undefined(0);
     match name {
+        "insertAdjacentHTML" | "insertAdjacentText" | "insertAdjacentElement" => {
+            parser::adjacent(o, name, args, cx)
+        }
+        "getBoundingClientRect" | "getClientRects" => geometry::read(o, name, cx),
         "focus" | "blur" => validity::focus(o, name == "focus", cx),
         "decode" => pictures::decode(o, cx),
         "getContext" => canvas::context(o, args, cx),
@@ -1232,6 +1240,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     parser::install(cx)?;
     range::install(cx)?;
     indexed::install(cx)?;
+    geometry::install(cx)?;
     attributes::install(cx)?;
     let node = prototype("Node", 0, &host, cx)?;
     let attribute = prototype("Attr", 2, &node, cx)?;
@@ -1340,6 +1349,37 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     for proto in [&shadow, &element] {
         bind(proto, &[("setHTMLUnsafe", 1)], &[], cx)?;
     }
+    bind(
+        &element,
+        &[
+            ("getBoundingClientRect", 0),
+            ("getClientRects", 0),
+            ("insertAdjacentHTML", 2),
+            ("insertAdjacentText", 2),
+            ("insertAdjacentElement", 2),
+        ],
+        &[
+            "clientLeft",
+            "clientTop",
+            "clientHeight",
+            "clientWidth",
+            "scrollWidth",
+            "scrollHeight",
+        ],
+        cx,
+    )?;
+    bind(
+        &html_element,
+        &[],
+        &[
+            "offsetWidth",
+            "offsetHeight",
+            "offsetTop",
+            "offsetLeft",
+            "offsetParent",
+        ],
+        cx,
+    )?;
     bind(&element, &[("attachShadow", 1)], &["shadowRoot"], cx)?;
     bind(&doc, &[("adoptNode", 1), ("importNode", 1)], &[], cx)?;
     let character = prototype("CharacterData", 255, &node, cx)?;

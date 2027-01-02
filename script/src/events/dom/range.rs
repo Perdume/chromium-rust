@@ -345,9 +345,86 @@ fn select(o: &JsObject, contents: bool, cx: &mut Context) -> JsResult<[Point; 2]
         Ok([around(o, false, cx)?, around(o, true, cx)?])
     }
 }
+// Range::GetBorderAndTextQuads visits fully selected outer elements
+// and selected text runs in DOM order. Locate each text in the projected
+// child list, including manual distribution and fallback suppression.
+pub(super) struct GeometryPart(pub JsObject, pub Option<[usize; 3]>);
+fn text_position(o: &JsObject) -> Option<(JsObject, usize)> {
+    let p = parent(o)?;
+    if let Some(host) = shadow::host(&p) {
+        return Some((host, index(&p, o)));
+    }
+    if get(&p, |n| n.attached.is_some()) {
+        let slot = slots::assigned_slot(o, false)?;
+        let i = slots::assigned(&slot).iter().position(|v| v == o)?;
+        return Some((slot, i));
+    }
+    if kind(&p) != 1 || (select::tag(&p, "SLOT") && !slots::assigned(&p).is_empty()) {
+        return None;
+    }
+    Some((p.clone(), index(&p, o)))
+}
+fn geometry_parts(pair: &[Point; 2]) -> JsResult<Vec<GeometryPart>> {
+    let [a, b] = pair;
+    let mut parts = vec![];
+    let start = path(a);
+    let end = path(b);
+    let top = common(pair);
+    let mut prefix = path(&Point {
+        container: top.clone(),
+        offset: 0,
+    });
+    prefix.pop();
+    let mut pending = vec![(top, prefix, false)];
+    while let Some((o, prefix, inside)) = pending.pop() {
+        if parts.len() >= 16384 || prefix.len() > 512 {
+            return Err(invalid("Range too large"));
+        }
+        if matches!(kind(&o), 3 | 4) {
+            let from = if a.container == o { a.offset } else { 0 };
+            let to = if b.container == o {
+                b.offset
+            } else {
+                length(&o)
+            };
+            if let Some((p, i)) = text_position(&o) {
+                parts.push(GeometryPart(p, Some([i, from, to])));
+            }
+            continue;
+        }
+        let selected = inside || (!start.starts_with(&prefix) && !end.starts_with(&prefix));
+        if !inside && selected && kind(&o) == 1 {
+            parts.push(GeometryPart(o.clone(), None));
+        }
+        let depth = prefix.len();
+        for (i, child) in children(&o).into_iter().enumerate().rev() {
+            let coord = i * 2 + 1;
+            if (start.starts_with(&prefix) && coord < start[depth])
+                || (end.starts_with(&prefix) && coord > end[depth])
+            {
+                continue;
+            }
+            let mut next = prefix.clone();
+            next.push(coord);
+            pending.push((child, next, selected));
+        }
+    }
+    Ok(parts)
+}
+
 fn invoke(name: &str, this: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let r = bounds(this)?;
     match name {
+        "getBoundingClientRect" | "getClientRects" => {
+            let pair = r.borrow().clone();
+            let parts = geometry_parts(&pair)?;
+            let result = if parts.is_empty() {
+                serde_json::Value::Null
+            } else {
+                fonts::measure(Some(&pair[0].container), Some(&parts), cx)?
+            };
+            return geometry::answer(name, &result, None, cx);
+        }
         "setStart" | "setEnd" | "setStartBefore" | "setEndBefore" | "setStartAfter"
         | "setEndAfter" => {
             let o = node(required(args, 0)?)?;
@@ -415,6 +492,8 @@ impl Class for Range {
     }
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
         for (name, len) in [
+            ("getBoundingClientRect", 0),
+            ("getClientRects", 0),
             ("setStart", 2),
             ("setEnd", 2),
             ("setStartBefore", 1),
