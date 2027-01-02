@@ -1609,7 +1609,75 @@ impl BaseDocument {
         }
     }
 
+    /// Set the original scope before applying child mutations. This
+    /// prevents a queued style element from escaping to the document.
+    pub fn set_shadow_host(&mut self, id: NodeId, host: Option<NodeId>) {
+        let node = &mut self.nodes[id];
+        let Some(el) = node.element_data_mut() else {
+            return;
+        };
+        if el.shadow_host == host {
+            return;
+        }
+        el.shadow_host = host;
+        if host.is_some()
+            && let Some(old) = self.nodes_to_stylesheet.remove(&id)
+        {
+            self.stylist.remove_stylesheet(old, &self.guard.read());
+            self.stylesheet_generation += 1;
+            el.special_data = SpecialElementData::None;
+        }
+        node.set_restyle_hint(RestyleHint::restyle_subtree());
+    }
+
+    /// Parse each inline sheet independently. Shadow sheets have their own
+    /// cascade data, never enter the document sheet set and cannot import
+    /// external rules through the worker's snapshot channel.
+    pub fn set_shadow_styles(&mut self, id: NodeId, sheets: &[(&str, &str)]) {
+        let mut scope = Box::new(style::author_styles::AuthorStyles::new());
+        for &(css, media) in sheets {
+            let sheet = Stylesheet::from_str(
+                css,
+                self.url.url_extra_data(),
+                Origin::Author,
+                ServoArc::new(self.guard.wrap(MediaList::empty())),
+                self.guard.clone(),
+                None,
+                None,
+                QuirksMode::NoQuirks,
+                AllowImportRules::No,
+            );
+            let sheet = DocumentStyleSheet(ServoArc::new(sheet));
+            if !media.is_empty() {
+                self.set_stylesheet_media(&sheet, media)
+            }
+            scope
+                .stylesheets
+                .append_stylesheet(sheet, &self.guard.read());
+        }
+        let _ = scope.flush(&mut self.stylist, &self.guard.read());
+        let node = &mut self.nodes[id];
+        node.element_data_mut().unwrap().shadow_styles = Some(scope);
+        node.set_restyle_hint(RestyleHint::restyle_subtree());
+        node.mark_damaged();
+    }
+
     pub fn process_style_element(&mut self, target_id: NodeId) {
+        if self.nodes[target_id]
+            .element_data()
+            .is_some_and(|el| el.shadow_host.is_some())
+        {
+            return;
+        }
+        // Detached template contents (including declarative shadow roots)
+        // are inert and must never contribute document author rules.
+        let mut root = target_id;
+        while let Some(parent) = self.nodes[root].parent {
+            root = parent;
+        }
+        if root != self.root_node().id {
+            return;
+        }
         // The document parser already supplies the style element's text.
         // HTML raw text and XML CDATA must retain literal entity spellings.
         let css = self.nodes[target_id].text_content();
@@ -3026,6 +3094,21 @@ impl BaseDocument {
     /// Invalidate the styles that a change to the stylist's device affects.
     /// `viewport_units_changed` is whether styles that used viewport units need recomputing.
     fn restyle_for_device_change(&mut self, viewport_units_changed: bool) {
+        let mut hosts = Vec::new();
+        for (id, n) in self.nodes.iter_mut() {
+            if let Some(scope) = n
+                .element_data_mut()
+                .and_then(|el| el.shadow_styles.as_mut())
+                && !scope.stylesheets.is_empty()
+            {
+                scope.stylesheets.force_dirty();
+                let _ = scope.flush(&mut self.stylist, &self.guard.read());
+                hosts.push(id);
+            }
+        }
+        for id in hosts {
+            self.nodes[id].set_restyle_hint(RestyleHint::restyle_subtree());
+        }
         let origins = {
             let guard = &self.guard;
             let guards = StylesheetGuards {

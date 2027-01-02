@@ -98,7 +98,12 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
         {
             return Err("invalid attributes".into());
         }
-        for child in row["children"].as_array().ok_or("missing children")? {
+        for child in row["children"]
+            .as_array()
+            .ok_or("missing children")?
+            .iter()
+            .chain(row["shadow"].as_array().into_iter().flatten())
+        {
             if child.is_string() || child["comment"].is_string() {
                 continue;
             }
@@ -134,6 +139,117 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
     }
     Ok(())
 }
+// Blink FlatTreeTraversal and ScopedStyleResolver. The worker sends two
+// distinct child lists on each host. Only indices into the host's own light
+// children may be distributed. Validate the ownership forest before looking
+// up any element, then validate the flat tree again before DOM mutation.
+pub(super) fn project(old: &Value, nodes: &mut Value) -> Result<()> {
+    let rows = nodes.as_array_mut().ok_or("missing tree")?;
+    let mut hosts = vec![];
+    for (i, row) in rows.iter().enumerate() {
+        if row.get("shadowScope").is_some()
+            || row.get("shadowCss").is_some()
+            || row.get("lightCount").is_some()
+        {
+            return Err("unexpected computed shadow metadata".into());
+        }
+        if row.get("shadow").is_some() {
+            if !row["shadow"].is_array()
+                || !row["distribution"].is_array()
+                || row.get("namespaceURI").is_some()
+            {
+                return Err("invalid shadow root".into());
+            }
+            hosts.push(i)
+        } else if row.get("distribution").is_some() || old[i].get("shadowCss").is_some() {
+            return Err("missing shadow root".into());
+        }
+    }
+    if hosts.is_empty() {
+        return Ok(());
+    }
+    validate(old, rows)?;
+    let mut scopes = vec![None; rows.len()];
+    for &host in &hosts {
+        // Visit DOM order, including fallback content currently hidden by
+        // assignment. Its style elements still participate in this scope.
+        let mut stack = rows[host]["shadow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .filter_map(Value::as_u64)
+            .collect::<Vec<_>>();
+        let mut css = Vec::new();
+        while let Some(id) = stack.pop() {
+            let i = id as usize;
+            let row = &rows[i];
+            scopes[i] = Some(host);
+            let children = row["children"].as_array().unwrap();
+            if row["tagName"] == "STYLE"
+                && row.get("namespaceURI").is_none()
+                && row["attrs"]["type"]
+                    .as_str()
+                    .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("text/css"))
+            {
+                let text = children
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<String>();
+                css.push(json!([text, row["attrs"]["media"].as_str().unwrap_or("")]));
+            }
+            stack.extend(children.iter().rev().filter_map(Value::as_u64));
+        }
+        rows[host]["shadowCss"] = Value::Array(css);
+    }
+    for (i, scope) in scopes.iter().enumerate() {
+        if let Some(host) = scope {
+            rows[i]["shadowScope"] = json!(host)
+        }
+    }
+    let mut used = HashSet::new();
+    for host in hosts {
+        let map = rows[host].as_object_mut().unwrap();
+        let shadow = map.remove("shadow").unwrap();
+        let distribution = map.remove("distribution").unwrap();
+        let light = map.insert("children".into(), shadow).unwrap();
+        let mut light = light
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(Some)
+            .collect::<Vec<_>>();
+        map.insert("lightCount".into(), json!(light.len()));
+        for entry in distribution.as_array().unwrap() {
+            let dest = entry[0].as_u64().ok_or("missing shadow slot")? as usize;
+            if scopes.get(dest) != Some(&Some(host))
+                || !used.insert(dest)
+                || rows[dest]["tagName"] != "SLOT"
+                || rows[dest].get("namespaceURI").is_some()
+                || rows[dest].get("shadowCss").is_some()
+            {
+                return Err("invalid shadow slot".into());
+            }
+            let positions = entry[1]
+                .as_array()
+                .filter(|list| !list.is_empty())
+                .ok_or("empty slot assignment")?;
+            let mut list = Vec::with_capacity(positions.len());
+            for index in positions {
+                let pos = index.as_u64().ok_or("invalid light index")? as usize;
+                let child = light
+                    .get_mut(pos)
+                    .and_then(Option::take)
+                    .filter(|c| c.is_string() || c.is_u64())
+                    .ok_or("invalid slot assignment")?;
+                list.push(child.clone());
+            }
+            rows[dest]["children"] = Value::Array(list);
+        }
+    }
+    Ok(())
+}
+
 fn reflected(k: &str) -> bool {
     matches!(
         k,
@@ -146,6 +262,8 @@ fn reflected(k: &str) -> bool {
             | "lang"
             | "dir"
             | "role"
+            | "slot"
+            | "part"
             | "alt"
     ) || k.starts_with("data-")
         || k.starts_with("aria-")
@@ -188,6 +306,21 @@ pub(super) fn apply(
     let mirrored: HashSet<_> = ids.iter().copied().collect();
     let mut rebuild = Vec::new();
     for (i, &id) in ids.iter().enumerate() {
+        if rows[i]["shadowScope"] != old[i]["shadowScope"] {
+            let host = rows[i]["shadowScope"].as_u64().map(|j| ids[j as usize]);
+            dom.doc.set_shadow_host(id, host);
+            changed = true;
+        }
+        if let Some(styles) = rows[i]["shadowCss"].as_array()
+            && rows[i]["shadowCss"] != old[i]["shadowCss"]
+        {
+            let sheets = styles
+                .iter()
+                .map(|sheet| (sheet[0].as_str().unwrap(), sheet[1].as_str().unwrap()))
+                .collect::<Vec<_>>();
+            dom.doc.set_shadow_styles(id, &sheets);
+            changed = true;
+        }
         if let Some(flags) = rows[i]["formState"].as_array()
             && old[i]["formState"] != rows[i]["formState"]
         {
@@ -231,6 +364,7 @@ pub(super) fn apply(
         let before = old[i]["attrs"].as_object();
         let reflected = |key: &str| {
             reflected(key)
+                || (rows[i]["tagName"] == "SLOT" && key == "name")
                 || (rows[i]["tagName"] == "OPTION" && matches!(key, "selected" | "value" | "label"))
                 || (rows[i]["tagName"] == "SELECT" && matches!(key, "multiple" | "size"))
                 || (matches!(rows[i]["tagName"].as_str(), Some("CANVAS" | "IMG"))
@@ -321,6 +455,91 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn shadow_fixture(k: usize) -> Value {
+        let mut rows = json!([]);
+        for i in 0..10 {
+            let tag = if matches!(i, 6 | 7) { "SLOT" } else { "DIV" };
+            rows.as_array_mut()
+                .unwrap()
+                .push(json!({"tagName":tag,"attrs":{},"children":[]}));
+        }
+        rows[0]["children"] = json!([1]);
+        rows[1]["children"] = json!([2, 3, 4, 5]);
+        rows[1]["shadow"] = if k & 8 == 0 {
+            json!([6, 7])
+        } else {
+            json!([7, 6])
+        };
+        let mut mapping = vec![];
+        for s in 0usize..2 {
+            if k & (1 << s) != 0 {
+                rows[6 + s]["children"] = json!([8 + s]);
+            }
+            let mut positions = (0..4)
+                .filter(|p| (k / 16) / 3usize.pow(*p) % 3 == s + 1)
+                .collect::<Vec<_>>();
+            if k & 4 != 0 {
+                positions.reverse();
+            }
+            if !positions.is_empty() {
+                mapping.push(json!([6 + s, positions]));
+            }
+        }
+        rows[1]["distribution"] = json!(mapping);
+        rows
+    }
+
+    #[test]
+    fn shadow_rejects_malformed_projection() {
+        for (i, key, value) in [
+            (1, "shadow", json!([1])),
+            (1, "shadow", json!([11])),
+            (1, "shadow", json!([2, 6])),
+            (1, "shadow", json!([6, 6])),
+            (6, "children", json!([1])),
+            (6, "shadowScope", json!(1)),
+            (4, "shadowCss", json!([])),
+            (0, "lightCount", json!(4)),
+            (1, "distribution", json!([[2, [0]]])),
+            (1, "distribution", json!([[6, [0, 0]]])),
+            (1, "distribution", json!([[6, [0]], [7, [0]]])),
+            (1, "distribution", json!([[6, [0]], [6, [1]]])),
+            (1, "distribution", json!([[7, [4]]])),
+            (1, "distribution", json!([[8, [1]]])),
+            (1, "distribution", json!([[7, []]])),
+        ] {
+            let mut bad = shadow_fixture(3);
+            bad[i][key] = value;
+            assert!(project(&json!([]), &mut bad).is_err(), "{i} {key}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires upstream/compare-flat-tree.sh"]
+    fn blink_flat_tree() {
+        let data = std::fs::read_to_string(std::env::var("BLINK_FLAT_VECTORS").unwrap()).unwrap();
+        assert_eq!(data.lines().count(), 1296);
+        for (k, line) in data.lines().enumerate() {
+            let mut rows = shadow_fixture(k);
+            project(&json!([]), &mut rows).unwrap();
+            validate(&json!([]), rows.as_array().unwrap()).unwrap();
+            let mut result = vec![k as i64];
+            for i in [0, 1, 6, 7] {
+                let list = rows[i]["children"].as_array().unwrap();
+                for id in [list.first(), list.last()] {
+                    result.push(id.and_then(Value::as_i64).unwrap_or(-1));
+                }
+            }
+            assert_eq!(
+                result,
+                line.split_whitespace()
+                    .map(|s| s.parse::<i64>().unwrap())
+                    .collect::<Vec<_>>(),
+                "case {k}"
+            );
+        }
+    }
+
     #[test]
     fn validate_canvas_pixels_before_installing() {
         let mut remaining = 8;

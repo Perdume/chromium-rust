@@ -35,7 +35,7 @@ pub(in crate::events) fn assigned_slot(o: &JsObject, public: bool) -> Option<JsO
     }
     first(&r, &attr(o, "slot").unwrap_or_default())
 }
-fn assigned(o: &JsObject) -> Vec<JsObject> {
+pub(super) fn assigned(o: &JsObject) -> Vec<JsObject> {
     let r = root(o);
     let Some(data) = shadow::info(&r) else {
         return vec![];

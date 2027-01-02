@@ -349,7 +349,10 @@ impl Realm {
         let nodes = events::dom::snapshot(&self.doc, &mut self.nodes.borrow_mut(), cx, false)?;
         let mut clicks = Vec::new();
         for (idx, node) in self.nodes.borrow().iter().enumerate() {
-            if events::listens(node, cx) || events::dom::activates_form(node) {
+            if events::listens(node, cx)
+                || events::dom::listens_in_shadow(node, cx)
+                || events::dom::activates_form(node)
+            {
                 clicks.push(idx);
             }
         }

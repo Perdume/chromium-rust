@@ -133,6 +133,18 @@ impl Page {
             worker: None,
             queue,
         };
+        if !internal
+            && scripts == crate::script::Mode::Disabled
+            && page
+                .doc
+                .query_selector("template[shadowrootmode]")
+                .ok()
+                .flatten()
+                .is_some()
+            && let Err(e) = crate::script::attach(&mut page)
+        {
+            eprintln!("Declarative shadow DOM: {e}");
+        }
         if page.queue.can_advance() {
             page.poll_scripts();
         }
@@ -458,6 +470,163 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shadow_page(html: &str, mode: crate::script::Mode) -> Page {
+        Page::parse(
+            html,
+            "https://example.test/component",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            mode,
+            Viewport::new(360, 300, 1., Default::default()),
+            Default::default(),
+        )
+    }
+
+    fn shadow_colors(page: &mut Page, width: u32, samples: &[(usize, [u8; 3])]) {
+        let pixels = page.render(width, 300, 1.);
+        for &(y, want) in samples {
+            let at = (10 + width as usize * y) * 4;
+            assert_eq!(pixels[at..at + 3], want, "at y={y} with width={width}");
+        }
+    }
+
+    #[test]
+    fn shadow_declarative_without_script_and_without_worker() {
+        use crate::script::Mode;
+        let html = r#"<!doctype html><style>body{margin:0}.tile{height:40px;background:red}</style>
+<div><template shadowrootmode=CLOSED>
+<style>:host{display:block;padding-top:20px;background:#f0f}.tile{background:blue;height:40px}::slotted(.light){height:40px;background:green}.fallback{background:aqua;height:40px}</style>
+<div class=tile></div><slot name=yes></slot><slot name=yes><div class=fallback></div></slot>
+</template><div class=light slot=yes></div><div class=tile slot=missing></div></div>
+<div class=tile></div><template><style>.tile{background:black!important}</style></template>"#;
+        for mode in [Mode::Disabled, Mode::Live] {
+            let mut page = shadow_page(html, mode);
+            if mode == Mode::Disabled {
+                assert!(page.worker.is_none());
+            }
+            shadow_colors(
+                &mut page,
+                360,
+                &[
+                    (5, [255, 0, 255]),
+                    (30, [0, 0, 255]),
+                    (70, [0, 128, 0]),
+                    (110, [0, 255, 255]),
+                    (150, [255, 0, 0]),
+                    (190, [255, 255, 255]),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn shadow_reassign_on_closed_root_click_and_restyle() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}.tile{background:red;height:40px} #host>.light{height:40px} #host .inside{background:orange!important}</style>
+<div id=host><div class=light slot=a></div></div><div class=tile></div>
+<script>
+const h=document.getElementById("host"), r=h.attachShadow({mode:"closed"});
+r.innerHTML='<style>.tile{height:40px;background:blue}::slotted(.light){background:green}.fallback{height:40px;background:aqua}</style><div class="tile inside"></div><slot name=a><div class=fallback></div></slot>';
+const target=r.querySelector(".inside"), child=h.firstElementChild;
+r.addEventListener("click",e=>{
+  if (e.composedPath()[0]!==target || h.shadowRoot!==null || h.childNodes.length!==1) return;
+  child.slot="b";
+  r.querySelector("style").textContent=".tile{background:lime;height:40px}.fallback{height:40px;background:aqua}";
+  document.title=child.parentNode===h?"reassigned":"bad";
+});
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        shadow_colors(
+            &mut page,
+            360,
+            &[(10, [0, 0, 255]), (50, [0, 128, 0]), (90, [255, 0, 0])],
+        );
+        page.click(10., 10.);
+        assert_eq!(page.title, "reassigned");
+        shadow_colors(
+            &mut page,
+            360,
+            &[(10, [0, 255, 0]), (50, [0, 255, 255]), (90, [255, 0, 0])],
+        );
+    }
+
+    #[test]
+    fn shadow_media_rules_and_nested_scopes() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}</style>
+<div id=host></div><script>
+const a=document.getElementById('host').attachShadow({mode:'open'});
+a.innerHTML='<style>.tile{background:red;height:40px}@media(min-width:400px){.tile{background:blue}}</style><div class=tile></div><section></section>';
+a.querySelector('section').attachShadow({mode:'closed'}).innerHTML='<style>.tile{height:40px;background:green}</style><div class=tile></div>';
+</script>"#,
+            crate::script::Mode::Live,
+        );
+        for (width, top) in [(360, [255, 0, 0]), (480, [0, 0, 255]), (360, [255, 0, 0])] {
+            shadow_colors(&mut page, width, &[(10, top), (50, [0, 128, 0])]);
+        }
+    }
+
+    #[test]
+    fn shadow_boarding_pass_round_trip() {
+        for (w, h, x, y) in [(840, 605, 678., 340.), (420, 490, 310., 225.)] {
+            let mut page = shadow_page(
+                include_str!("../examples/shadow.html"),
+                crate::script::Mode::Live,
+            );
+            let outbound = page.render(w, h, 1.);
+            assert!(page.title.starts_with("가는 편 · 09:40"));
+            page.click(x, y);
+            assert!(page.title.starts_with("오는 편 · 17:20"), "{}", page.title);
+            let inbound = page.render(w, h, 1.);
+            let changes = |rows: std::ops::Range<usize>| {
+                let bytes = rows.start * w as usize * 4..rows.end * w as usize * 4;
+                outbound[bytes.clone()]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(inbound[bytes].as_chunks::<4>().0.iter())
+                    .filter(|(a, b)| a != b)
+                    .count()
+            };
+            assert!(changes(110..175) > 1000, "canvas");
+            assert!(
+                changes((y as usize + 35)..(y as usize + 75)) > 100,
+                "slotted route"
+            );
+            page.click(x, y);
+            assert!(page.title.starts_with("가는 편 · 09:40"));
+            assert!(outbound == page.render(w, h, 1.), "round trip at {w}");
+        }
+    }
+
+    #[test]
+    fn shadow_slot_fallback_wpt_pixels() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("script/tests/upstream/dom-shadow-paint");
+        for i in 1..=8 {
+            let render = |suffix: &str| {
+                let html = std::fs::read_to_string(
+                    folder.join(format!("slot-fallback-content-{i:03}{suffix}.html")),
+                )
+                .unwrap();
+                let mut page = shadow_page(&html, crate::script::Mode::Live);
+                page.render(600, 400, 1.)
+            };
+            let reference = render("-ref");
+            let actual = render("");
+            let different = actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(reference.as_chunks::<4>().0.iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(different, 0, "slot-fallback-content-{i:03}");
+        }
+    }
 
     #[test]
     fn form_click_validates_and_uses_the_final_entry_list() {

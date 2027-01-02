@@ -279,7 +279,12 @@ pub fn snapshot(
             let list = if cursor == 0 {
                 children(doc)
             } else {
-                children(&nodes[cursor - 1])
+                let element = &nodes[cursor - 1];
+                let mut list = children(element);
+                if let Some(r) = get(element, |n| n.attached.clone()) {
+                    list.extend(children(&r));
+                }
+                list
             };
             cursor += 1;
             for child in list {
@@ -322,15 +327,35 @@ pub fn snapshot(
             }
             n.name.to_std_string_lossy()
         });
-        let mut list = Vec::new();
-        for child in children(o) {
-            list.push(get(&child, |v| match v.kind {
-                1 => json!(slots[&child]),
+        // Keep the light tree intact. The renderer validates the ownership
+        // forest before using assignment positions to build the flat tree.
+        let encode = |child: &JsObject| {
+            get(child, |v| match v.kind {
+                1 => json!(slots[child]),
                 3 | 4 => Value::String(v.text.to_std_string_lossy()),
                 _ => json!({"comment":v.text.to_std_string_lossy()}),
-            }));
-        }
+            })
+        };
+        let light = children(o);
+        let list = light.iter().map(encode).collect::<Vec<_>>();
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
+        if let Some(r) = get(o, |n| n.attached.clone()) {
+            let positions = light
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| (v, i))
+                .collect::<HashMap<_, _>>();
+            let mut distribution = Vec::new();
+            for slot in descendants(&r).filter(|v| select::tag(v, "SLOT")) {
+                let assigned = slots::assigned(&slot);
+                if !assigned.is_empty() {
+                    let indices = assigned.iter().map(|v| positions[v]).collect::<Vec<_>>();
+                    distribution.push(json!([slots[&slot], indices]));
+                }
+            }
+            row["shadow"] = Value::Array(children(&r).iter().map(encode).collect());
+            row["distribution"] = Value::Array(distribution);
+        }
         if matches!(
             tag.as_str(),
             "SELECT" | "INPUT" | "TEXTAREA" | "BUTTON" | "OUTPUT" | "FIELDSET" | "FORM" | "OBJECT"
@@ -352,7 +377,7 @@ pub fn snapshot(
         if !layout_only
             && (tag == "CANVAS" || tag == "IMG")
             && get(o, Node::html)
-            && root(o) == *doc
+            && shadow::including_root(o) == *doc
         {
             let frame = if tag == "CANVAS" {
                 canvas::frame(o, &mut canvas_bytes)?
@@ -366,4 +391,8 @@ pub fn snapshot(
         rows.push(row);
     }
     Ok(rows)
+}
+
+pub(crate) fn listens_in_shadow(o: &JsObject, cx: &Context) -> bool {
+    get(o, |n| n.attached.clone()).is_some_and(|r| super::super::listens(&r, cx))
 }

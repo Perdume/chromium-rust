@@ -93,14 +93,14 @@ impl<'a> TShadowRoot for BlitzNode<'a> {
     }
 
     fn host(&self) -> <Self::ConcreteNode as TNode>::ConcreteElement {
-        todo!("Shadow roots not implemented")
+        *self
     }
 
     fn style_data<'b>(&self) -> Option<&'b style::stylist::CascadeData>
     where
         Self: 'b,
     {
-        todo!("Shadow roots not implemented")
+        Some(&self.0.element_data()?.shadow_styles.as_ref()?.data)
     }
 }
 
@@ -169,7 +169,7 @@ impl<'a> TNode for BlitzNode<'a> {
     }
 
     fn as_shadow_root(&self) -> Option<Self::ConcreteShadowRoot> {
-        // TODO: implement shadow DOM
+        // The synthetic root has no node in the flattened layout tree.
         None
     }
 }
@@ -191,15 +191,34 @@ impl selectors::Element for BlitzNode<'_> {
     }
 
     fn parent_element(&self) -> Option<Self> {
+        // Selector ancestry stays in the originating tree. Inheritance
+        // and layout instead follow the slot and then the host.
+        if self.parent_node_is_shadow_root() {
+            return None;
+        }
+        if let Some(slot) = self.assigned_slot() {
+            return slot.containing_shadow_host();
+        }
         TElement::traversal_parent(self)
     }
 
     fn parent_node_is_shadow_root(&self) -> bool {
-        false
+        self.element_data()
+            .and_then(|e| e.shadow_host)
+            .is_some_and(|host| Some(host) == self.parent)
     }
 
     fn containing_shadow_host(&self) -> Option<Self> {
-        None
+        self.containing_shadow()
+    }
+
+    fn assigned_slot(&self) -> Option<Self> {
+        let parent = TElement::traversal_parent(self)?;
+        if !parent.is_html_slot_element() {
+            return None;
+        }
+        let scope = parent.element_data()?.shadow_host?;
+        (self.element_data()?.shadow_host != Some(scope)).then_some(parent)
     }
 
     fn is_pseudo_element(&self) -> bool {
@@ -294,7 +313,9 @@ impl selectors::Element for BlitzNode<'_> {
             NonTSPseudoClass::FocusVisible => false,
             NonTSPseudoClass::Fullscreen => false,
             NonTSPseudoClass::Hover => self.element_state().contains(ElementState::HOVER),
-            NonTSPseudoClass::Indeterminate => self.element_state().contains(ElementState::INDETERMINATE),
+            NonTSPseudoClass::Indeterminate => {
+                self.element_state().contains(ElementState::INDETERMINATE)
+            }
             NonTSPseudoClass::Lang(_) => false,
             NonTSPseudoClass::CustomState(_) => false,
             NonTSPseudoClass::Link => self.element_state().contains(ElementState::UNVISITED),
@@ -365,7 +386,9 @@ impl selectors::Element for BlitzNode<'_> {
     }
 
     fn is_html_slot_element(&self) -> bool {
-        false
+        self.element_data().is_some_and(|el| {
+            el.name.ns == markup5ever::ns!(html) && el.name.local == local_name!("slot")
+        })
     }
 
     fn has_id(
@@ -442,11 +465,12 @@ impl<'a> TElement for BlitzNode<'a> {
         _opaque_host: OpaqueElement,
         _sheet_index: usize,
     ) -> Option<ImplicitScopeRoot> {
-        // We cannot currently implement this as we are using the NodeId as the OpaqueElement,
-        // and need a reference to the Slab to convert it back into an Element
-        //
-        // Luckily it is only needed for shadow dom.
-        todo!();
+        // No synthetic scope is available for implicit @scope roots.
+        None
+    }
+
+    fn inheritance_parent(&self) -> Option<Self> {
+        TElement::traversal_parent(self)
     }
 
     fn traversal_children(&self) -> style::dom::LayoutIterator<Self::TraversalChildrenIterator> {
@@ -651,11 +675,12 @@ impl<'a> TElement for BlitzNode<'a> {
     }
 
     fn shadow_root(&self) -> Option<<Self::ConcreteNode as TNode>::ConcreteShadowRoot> {
-        None
+        self.element_data()?.shadow_styles.as_ref().map(|_| *self)
     }
 
     fn containing_shadow(&self) -> Option<<Self::ConcreteNode as TNode>::ConcreteShadowRoot> {
-        None
+        let host = self.element_data()?.shadow_host?;
+        self.0.tree().get(host).map(BlitzNode)
     }
 
     fn get_attr(&self, attr: &style::LocalName, ns: &style::Namespace) -> Option<String> {

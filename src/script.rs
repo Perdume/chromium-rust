@@ -1,6 +1,8 @@
+mod declarative;
 pub(crate) mod fonts;
 mod tree;
 use crate::engine::Page;
+pub(crate) use declarative::attach;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -243,7 +245,14 @@ fn collect(
                 .ok_or("stale parser element")?
         };
         cursor += 1;
-        for &id in &parent.children {
+        // The static renderer uses the parsed fragment directly. Never put
+        // this extra, detached node into a live script realm's element list.
+        let fragment = if page.scripts == Mode::Disabled {
+            parent.element_data().and_then(|el| el.template_contents)
+        } else {
+            None
+        };
+        for id in parent.children.iter().copied().chain(fragment) {
             if indices.contains_key(&id)
                 || !page
                     .doc
@@ -291,7 +300,11 @@ fn collect(
             item["namespaceURI"] = json!(el.name.ns.to_string());
             item["tagName"] = json!(tag);
         }
-        if let Some(fragment) = el.template_contents.and_then(|id| page.doc.get_node(id)) {
+        if page.scripts == Mode::Disabled {
+            if let Some(idx) = el.template_contents.and_then(|id| indices.get(&id)) {
+                item["fragment"] = json!(idx);
+            }
+        } else if let Some(fragment) = el.template_contents.and_then(|id| page.doc.get_node(id)) {
             let mut markup = String::new();
             for &child in &fragment.children {
                 let Some(n) = page.doc.get_node(child) else {
@@ -364,9 +377,18 @@ fn collect(
                 .take_while(|(a, b)| a == b)
                 .count();
             if start != prior.len() || start != list.len() {
+                // When the parser resumes inside an open shadow host, its
+                // appended children belong after the light children in JS.
+                let offset = if start == prior.len() {
+                    elements[i]["lightCount"]
+                        .as_u64()
+                        .map_or(start, |n| n as usize)
+                } else {
+                    start
+                };
                 changes.push(json!([
                     i,
-                    start,
+                    offset,
                     prior.len() - start - end,
                     &list[start..list.len() - end]
                 ]));
@@ -630,7 +652,8 @@ impl Worker {
         Ok(changed)
     }
 
-    fn apply_nodes(&mut self, page: &mut Page, nodes: Value) -> Result<bool> {
+    fn apply_nodes(&mut self, page: &mut Page, mut nodes: Value) -> Result<bool> {
+        tree::project(&self.previous, &mut nodes)?;
         let mut changed = tree::apply(page, &mut self.ids, &self.previous, &nodes)?;
         for (i, id) in self.ids.iter().copied().enumerate() {
             let result = &nodes[i];

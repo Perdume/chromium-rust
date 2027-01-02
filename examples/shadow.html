@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>섬으로 가는 배</title>
+<style>
+body{margin:0;background:#e9efe9;color:#163c42;font:16px sans-serif}
+main{max-width:720px;margin:0 auto;padding:38px 5vw}
+header,footer{display:flex;align-items:center;justify-content:space-between}
+header{margin-bottom:23px}
+h1{font-size:28px;letter-spacing:-1px;margin:0}
+header span{font: bold 13px monospace;letter-spacing:1px}
+footer{font-size:14px;margin-top:20px;color:#3e5d60}
+.route{display:none}
+@media(max-width:550px){main{padding-top:26px}h1{font-size:23px}header span,footer span{display:none}}
+</style>
+<main>
+<header><h1>섬으로 가는 배</h1><span>ISLAND FERRY &nbsp; / &nbsp; 07</span></header>
+<ferry-pass id="pass">
+  <article><b>해오름항</b> &nbsp; → &nbsp; <b>소라섬</b></article>
+  <article><b>소라섬</b> &nbsp; → &nbsp; <b>해오름항</b></article>
+</ferry-pass>
+<footer>승선 시각은 출항 15분 전입니다.<span>예시 승선권</span></footer>
+</main>
+<script>
+const pass = document.getElementById("pass");
+const root = pass.attachShadow({mode:"closed",slotAssignment:"manual"});
+root.innerHTML = `<style>
+:host{display:block;background:#fffdf6;border-radius:18px;overflow:hidden;color:#103c46}
+canvas{display:block;width:100%;height:auto}
+section{padding:24px 32px}
+nav,.route,.info{display:flex;justify-content:space-between;align-items:center}
+.route{margin-top:12px}
+strong{color:#096964;font-size:15px}
+button{background:#103c46;color:white;border:0;border-radius:24px;font:bold 15px sans-serif;padding:10px 19px}
+::slotted(article){font-size:30px;letter-spacing:-1px}
+.info{border-top:2px dashed #c9d7d0;padding:20px 32px 24px}
+small{display:block;font-size:13px;color:#4a6669;margin-bottom:6px}
+b{font:bold 24px monospace}
+@media(max-width:550px){::slotted(article){font-size:23px}section,.info{padding:18px 20px}b{font-size:19px}}
+</style>
+<canvas width="1440" height="390"></canvas>
+<section><nav><strong></strong><button>오는 편 보기</button></nav>
+<div class="route"><slot>승선권을 선택하세요</slot></div></section>
+<div class="info"><div><small>출항</small><b id="time"></b></div>
+<div><small>선석</small><b id="pier"></b></div><div><small>좌석</small><b>14A</b></div>
+<div><small>승선권</small><b id="number"></b></div></div>`;
+const get=selector=>root.querySelector(selector);
+const canvas=get("canvas"), c=canvas.getContext("2d");
+c.scale(2,2);
+function rect(color,x,y,w,h){c.fillStyle=color;c.fillRect(x,y,w,h)}
+function shape(color,points){
+  c.fillStyle=color;c.beginPath();c.moveTo(...points[0]);
+  for(const p of points.slice(1))c.lineTo(...p);
+  c.closePath();c.fill();
+}
+function landscape(back){
+  const dark="#103c46",cream="#fffdf6";
+  rect(back?"#f9b183":"#a1dadd",0,0,720,195);
+  c.beginPath();c.arc(back?207:515,72,51,0,Math.PI*2);c.fillStyle=back?"#ffefaa":"#ff744a";c.fill();
+  shape("#4a9794",[[205,120],[285,88],[330,101],[409,70],[466,96],[518,86],[562,93],[685,41],[720,63],[720,135],[205,135]]);
+  shape("#196568",[[0,38],[41,51],[98,86],[141,81],[245,118],[317,124],[0,131]]);
+  shape(dark,[[720,66],[664,80],[613,105],[561,112],[511,130],[720,133]]);
+  rect("#138888",0,122,720,73);
+  for(let i=0;i<83;i++)rect(i%4===0?"#f8ecb5":"#5ab5ad",(i*137)%720,127+(i*23)%67,6+(i*39)%31,2);
+  c.save();if(back){c.translate(720,0);c.scale(-1,1)}
+  rect(dark,340,49,3,35);rect("#f5633e",317,50,24,11);
+  rect(cream,312,74,64,33);rect(cream,265,98,138,28);rect(dark,306,71,74,5);
+  for(let i=0;i<4;i++)rect(dark,319+14*i,81,9,10);
+  for(let i=0;i<9;i++)rect(dark,272+14*i,104,9,10);
+  shape(dark,[[252,121],[390,121],[431,108],[407,145],[270,145]]);
+  shape("#f5633e",[[266,139],[411,139],[406,146],[271,146]]);
+  for(let i=0;i<5;i++)rect(cream,145+i*25,145+i%2*6,42,3);
+  c.restore();
+}
+let back=false;
+function show(){
+  get("slot").assign(pass.children[back?1:0]);
+  get("strong").textContent=back?"오는 편  /  07월 18일":"가는 편  /  07월 16일";
+  get("button").textContent=back?"가는 편 보기":"오는 편 보기";
+  get("#time").textContent=back?"17:20":"09:40";
+  get("#pier").textContent=back?"02":"05";
+  get("#number").textContent=back?"SF-32":"SF-17";
+  document.title=(back?"오는 편 · 17:20":"가는 편 · 09:40")+" · 섬으로 가는 배";
+  landscape(back);
+}
+get("button").onclick=()=>{back=!back;show()};
+show();
+</script>
+</html>

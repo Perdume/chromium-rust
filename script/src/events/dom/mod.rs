@@ -33,6 +33,7 @@ pub(crate) fn html_element(v: &JsValue) -> JsResult<JsObject> {
 }
 use super::*;
 use boa_engine::object::ConstructorBuilder;
+pub(crate) use bridge::listens_in_shadow;
 pub use bridge::{connect, elements, resume, snapshot};
 use mutations::Change;
 pub use scripts::{execute, external};

@@ -94,6 +94,10 @@ pub struct ElementData {
 
     /// The element's template contents (\<template\> elements only)
     pub template_contents: Option<NodeId>,
+    /// Original tree scope, distinct from the flat layout parent.
+    pub(crate) shadow_host: Option<NodeId>,
+    /// The scope is stored on its host, without adding a layout box.
+    pub(crate) shadow_styles: Option<Box<style::author_styles::AuthorStyles<DocumentStyleSheet>>>,
     // /// Whether the node is a [HTML integration point] (https://html.spec.whatwg.org/multipage/#html-integration-point)
     // pub mathml_annotation_xml_integration_point: bool,
 
@@ -330,6 +334,8 @@ impl Clone for ElementData {
             inline_layout_data: self.inline_layout_data.clone(),
             list_item_data: self.list_item_data.clone(),
             template_contents: self.template_contents,
+            shadow_host: None,
+            shadow_styles: None,
 
             // Runtime state: reset to defaults.
             presentational_hints: OnceLock::new(),
@@ -445,6 +451,8 @@ impl ElementData {
             list_item_data: None,
             special_data: SpecialElementData::None,
             template_contents: None,
+            shadow_host: None,
+            shadow_styles: None,
             background_images: ThinVec::new(),
             mask_images: ThinVec::new(),
 

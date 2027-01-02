@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,111개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,143개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -30,7 +30,8 @@
 - 0.67.0에서 `src/stylo/dom.rs`의 `:valid`, `:invalid` 판정을 DOM 요소의 유효성 상태와 연결했습니다.
 - 0.68.0에서 `src/stylo/dom.rs`의 체크박스 상태를 `:indeterminate`와 연결했습니다. `assets/default.css`는 체크박스와 라디오 버튼에 기본 모양을 지정합니다. `paint/src/render/form_controls.rs`는 체크박스의 중간 상태를 가로선으로 표시하고 `appearance: none`이면 기본 모양을 그리지 않습니다.
 - 0.69.0에서 `src/node/serialize.rs`가 HTML을 직렬화할 때 중첩된 template의 별도 문서 조각을 읽도록 수정했습니다. 빈 slot 등 종료 태그가 필요한 요소에는 종료 태그를 써서 다시 파싱할 때 형제 관계를 보존합니다.
-- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 네 개의 차이를 출력합니다.
+- 0.70.0에서 `src/node/element.rs`에 호스트와 섀도 루트의 스타일 정보를 저장합니다. `src/stylo/dom.rs`는 선택자가 참조할 부모와 상속에 쓰는 부모를 구분합니다. `src/document.rs`는 분리된 템플릿의 스타일이 문서에 적용되지 않도록 하고, 창 크기가 바뀌면 섀도 루트의 미디어 조건을 다시 평가합니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 여섯 개의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -253,6 +254,7 @@ done
 ./upstream/compare-validity.sh ../reference
 ./upstream/compare-entry-list.sh ../reference
 ./upstream/compare-shadow.sh ../reference
+./upstream/compare-flat-tree.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -425,6 +427,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-flat-tree.sh`는 `dom/flat_tree_traversal.cc`의 `FlatTreeTraversal::TraverseChild` 본문을 추출합니다. 자식 4개를 두 슬롯 중 하나에 배정하거나 제외한 81가지 경우에 슬롯 순서, 배정 순서, 두 슬롯의 대체 자식 유무를 조합합니다. 총 1,296가지에서 일반 부모, 호스트, 슬롯 둘의 첫 자식과 마지막 자식을 Rust 레이아웃에 전달되는 트리와 비교합니다. 어댑터가 배정 목록을 제공하므로 배정 알고리즘 자체는 별도 WPT에서 검사합니다.
 - `compare-shadow.sh`는 고정된 Blink 소스에서 `IsValidShadowHostName`, `Node::TreeRoot`, `Node::ShadowIncludingRoot`, `Node::getRootNode` 본문을 추출합니다. WPT의 HTML 태그 이름 111개를 소문자와 대문자로 비교합니다. 16단계로 중첩한 트리에서 문서 연결 여부 두 가지, 노드 50개, composed 생략과 false 및 true를 조합해 루트 조회 300건을 비교합니다. C++ 어댑터가 각 노드의 부모, 호스트, 문서 및 트리 소속을 제공합니다. 사용자 정의 요소 이름과 화면 배치는 이 비교에서 제외합니다.
 - `compare-entry-list.sh`는 선택 목록, 버튼, 일반 입력, 체크박스, 숨겨진 입력, 제출 및 이미지 입력을 처리하는 Blink 함수 본문 9개를 추출합니다. 제출 버튼, 이름 유무, 체크 상태, 텍스트 방향, 옵션별 선택 및 비활성 상태 등을 조합한 4,096가지 경우에 Rust가 만든 이름과 값의 순서를 대조합니다. C++ 어댑터에서 컨트롤의 순서와 이미지 좌표 (0, 0)를 고정합니다. 이 비교에서는 레이아웃, 이벤트, 파일 내용과 네트워크 전송을 검사하지 않습니다.
 - `compare-validity.sh`는 Blink의 `HTMLSelectElement`, `ListedElement`, `ValidityState`에서 함수 본문 10개를 추출합니다. 옵션 두 개에 대해 multiple, required, disabled, 사용자 지정 오류, size 0~3, 선두 hr, 첫 값의 유무, 각 옵션의 선택 여부를 조합한 1,024가지 상태를 비교합니다. 비교 항목은 안내 옵션 여부, 필수 값 누락, 사용자 지정 오류, 유효성, 메시지의 종류입니다. C++ 어댑터는 첫 목록 항목과 검사 대상 여부를 제공하고 지역별 문구 대신 메시지의 종류만 구분합니다. 실제 선택 변경은 별도의 `compare-select.sh`에서 비교합니다.
@@ -535,7 +538,15 @@ HTML 토큰화는 html5ever에 의존합니다. 다운로드와 디코딩이 끝
 
 이름에 따른 첫 슬롯 배정, 수동 `assign()`, `assignedNodes()`, `assignedElements()`, 중첩 슬롯과 대체 콘텐츠 펼치기를 지원합니다. 변경 알림은 MutationObserver와 같은 마이크로태스크에 모아 슬롯별로 한 번씩 보냅니다. `dom-shadow`에서 원본 HTML 28개와 도우미 3개를 사용한 528건이 통과합니다. 별도로 살펴본 `dom/nodes/Node-isConnected.html`에서는 일반 노드 검사가 통과했고 iframe 검사는 하위 문서가 없어 실패했습니다.
 
-현재 스크립트 트리의 슬롯 배정은 레이아웃과 페인트에 반영되지 않습니다. `styleSheets`는 연결된 인라인 style 요소의 목록과 소유자를 제공합니다. 루트별 CSS 규칙과 선택자 적용, 외부 스타일시트, `adoptedStyleSheets`, 전체 CSSOM은 남아 있습니다. 포커스 위임 동작, 사용자 정의 요소 레지스트리, 참조 대상 지정, 전체 HTML 파서의 삽입 시점과 스크립트 실행 순서도 완성되지 않았습니다. 슬롯 변경 전후에 트리를 순회하므로 큰 트리에서 Blink와 성능 차이가 날 수 있습니다.
+#### 슬롯 배치와 스타일 적용
+
+`script/src/events/dom/bridge.rs`는 호스트의 원래 자식 목록과 섀도 루트의 자식 목록을 구분해서 보냅니다. `src/script/tree.rs`는 부모 중복과 순환을 확인하고 슬롯에 배정된 자식을 순서대로 배치합니다. 배정된 노드가 없으면 대체 자식을 유지합니다. 렌더러를 변경하기 전에 완성된 트리의 깊이와 참조도 다시 검사합니다. JavaScript를 비활성화한 경우 `src/script/declarative.rs`에서 HTML 파서의 문서 조각을 직접 읽어 이름별로 첫 슬롯에 배정합니다.
+
+Blink의 `css/resolver/scoped_style_resolver.cc`, `css/resolver/style_resolver.cc`, `css/selector_checker.cc`, `css/style_engine.cc`를 참조했습니다. 실제 규칙 매칭과 우선순위 계산에는 Rust Stylo를 사용합니다. 루트별 인라인 스타일, `:host`, `::slotted()`, 중첩 루트, 미디어 조건, 클릭 후 슬롯 이동과 스타일 교체를 픽셀로 확인합니다.
+
+`src/engine.rs`의 `shadow_slot_fallback_wpt_pixels`는 `script/tests/upstream/dom-shadow-paint`에 보관한 Chromium WPT `slot-fallback-content-001`부터 `008`까지를 각 기준 HTML과 같은 환경에서 렌더링합니다. 600 × 400 픽셀의 RGBA 값이 8쌍 모두 일치했습니다. 기준 HTML도 이 엔진으로 렌더링하므로 Chromium과의 전체 화면 일치를 보장하지 않습니다. 추가 원본 두 쌍인 `imperative-slot-layout-invalidation-001`과 `manual-slot-assignment-no-wrong-unassign`은 `getBoundingClientRect()` 호출에서 중단되어 통과 수에 넣지 않았습니다.
+
+슬롯이 다른 형제 사이의 선택자 매칭과 암시적 `@scope`에는 제약이 있습니다. `styleSheets`는 연결된 인라인 style 요소의 목록과 소유자를 제공합니다. 루트별 외부 스타일시트와 `@import`, `adoptedStyleSheets`, 전체 CSSOM은 남아 있습니다. 포커스 위임 동작, 사용자 정의 요소 레지스트리, 참조 대상 지정, 전체 HTML 파서의 삽입 시점과 스크립트 실행 순서도 완성되지 않았습니다. 슬롯 변경 전후에 트리를 순회하므로 큰 트리에서 Blink와 성능 차이가 날 수 있습니다.
 
 ### 라이선스
 

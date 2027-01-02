@@ -1,4 +1,4 @@
-# Chromium Rust 0.69.0
+# Chromium Rust 0.70.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -192,7 +192,15 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.68.0에서는 브라우저 창에서 제출 버튼을 누르거나 입력란에서 Enter를 누르면 폼을 검사하고 HTTP(S) GET 주소로 이동합니다. 제출을 취소하거나 검사에 실패하면 현재 페이지에 머뭅니다. `new FormData(form, submitter)`로 제출할 값을 읽고 `formdata` 이벤트에서 항목을 추가하거나 수정할 수 있습니다. 체크박스와 라디오 버튼은 클릭을 취소하면 이전 선택 상태로 돌아갑니다. [폼 데이터와 제출](upstream/README.md#폼-데이터와-제출)에서 실행 조건과 남은 작업을 확인할 수 있습니다.
 
-0.69.0에서는 `attachShadow()`로 열린 루트와 닫힌 루트를 만들고 `slot`에 요소나 텍스트를 배정할 수 있습니다. `getRootNode()`는 현재 트리의 루트를 반환합니다. `{composed: true}`를 넘기면 호스트를 거슬러 올라가 최상위 루트를 찾습니다. 이번 단계에서는 JavaScript로 읽고 바꾸는 트리와 이벤트 경로를 구현했습니다. 슬롯 배정 결과를 화면에 배치하고 각 루트에 CSS를 적용하는 작업은 남아 있습니다. [섀도 DOM과 슬롯](upstream/README.md#섀도-dom과-슬롯)에 원본 비교 결과와 한계를 정리했습니다.
+0.69.0에서는 `attachShadow()`로 열린 루트와 닫힌 루트를 만들고 `slot`에 요소나 텍스트를 배정할 수 있습니다. `getRootNode()`는 현재 트리의 루트를 반환합니다. `{composed: true}`를 넘기면 호스트를 거슬러 올라가 최상위 루트를 찾습니다. 이 버전에서 JavaScript로 읽고 바꾸는 트리와 이벤트 경로를 구현했습니다. [섀도 DOM과 슬롯](upstream/README.md#섀도-dom과-슬롯)에 원본 비교 결과와 한계를 정리했습니다.
+
+0.70.0에서는 슬롯에 배정된 요소와 텍스트를 화면에 그립니다. 배정된 노드가 없으면 슬롯의 대체 콘텐츠가 나타납니다. 각 섀도 루트 안의 `<style>`에 독립된 범위를 적용합니다. 스크립트를 꺼도 `<template shadowrootmode="closed">`와 `open`으로 선언한 내용을 표시합니다.
+
+[섬으로 가는 배](examples/shadow.html)에서 **오는 편 보기**를 누르면 승선권의 노선과 출항 시각이 바뀝니다. 두 노선 중 하나를 `slot.assign()`으로 선택합니다. 닫힌 루트 안의 캔버스는 배의 방향을 바꾸고 해 질 녘 풍경을 그립니다.
+
+```sh
+./chromium-rust --file examples/shadow.html --width 840 --height 605 --screenshot ferry.png
+```
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 
@@ -290,7 +298,7 @@ PATH="" ./target/release/chromium-rust --headless --file examples/sample.html
 
 `src/engine.rs`에서 문서를 파싱하고 배치한 뒤 `paint/`의 Rust 코드로 그립니다. 저장소에 포함한 blitz-paint 0.3.0-beta.8의 출처와 변경 범위는 [그리기 모듈 안내](paint/README.md)를 참고하세요. C++ 컴파일러는 선택적 원본 비교 도구에서만 사용합니다. `src/script.rs`와 `script/src/main.rs`가 문서별 JavaScript 실행 환경과 DOM 변경을 연결합니다. 파서가 트리 변경을 전송할 때 새 속성, 텍스트 등에 4 MB 예산을 적용합니다. 동기화하는 요소는 분리된 요소까지 문서당 누적 16,384개, 트리 깊이는 512단계로 제한합니다. 문서별 실행 프로세스의 누적 CPU 시간은 2초, 주소 공간은 512 MiB로 제한합니다.
 
-`document.title`, `getElementById`, 태그·클래스·ID, 일부 속성 선택자와 하위 요소를 찾는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 다른 출처의 스크립트, 외부 import map, 실시간 DOM 전체와 섀도 DOM의 화면 렌더링, Fetch API 전체, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
+`document.title`, `getElementById`, 태그·클래스·ID, 일부 속성 선택자와 하위 요소를 찾는 `querySelector` 및 `querySelectorAll`, `textContent`, `innerText`, 일부 스타일 변경, `onclick`과 `addEventListener('click', …)`를 지원합니다. 다른 출처의 스크립트, 외부 import map, 실시간 DOM 전체와 섀도 루트의 외부 스타일시트, Fetch API 전체, 확장 프로그램, DevTools는 구현되지 않았습니다. Chromium의 전체 웹 표준 테스트나 보안 검증을 통과한 버전이 아닙니다.
 
 `Event`, `CustomEvent`, `EventTarget`과 `dispatchEvent`를 지원합니다. 문서에 연결된 요소는 창, 문서와 상위 요소를 거쳐 이벤트를 전달합니다. `capture`, `once`, `passive`, `signal`을 처리하며 `AbortController.abort()`로 등록한 리스너를 취소할 수 있습니다. 사용자 클릭에서 `preventDefault()`를 호출하거나 인라인 `onclick`에서 `false`를 반환하면 링크 이동과 폼 제출을 취소합니다. 클릭은 기본 Event로 전달하므로 마우스 좌표나 포인터 속성은 제공하지 않습니다. 이벤트를 전달하는 도중 대상이 이동하면 현재 이벤트는 이전 경로를 끝까지 따라가고 다음 이벤트부터 새 경로를 사용합니다.
 
