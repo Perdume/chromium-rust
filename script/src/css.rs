@@ -71,7 +71,7 @@ fn supports(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue
     .into())
 }
 
-fn escape(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
+pub(crate) fn escape(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let input = argument(args, cx)?;
     let mut out = Vec::with_capacity(input.len());
     let mut hyphen = false;

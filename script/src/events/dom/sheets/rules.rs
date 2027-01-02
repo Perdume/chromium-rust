@@ -28,6 +28,7 @@ pub(in crate::events::dom) struct Entry {
     head: String,
     body: String,
     style: Option<JsObject>,
+    typed_style: Option<JsObject>,
     children: Vec<JsObject>,
     list: Option<JsObject>,
 }
@@ -110,6 +111,7 @@ pub(super) fn create(
         head: String::new(),
         body: String::new(),
         style: None,
+        typed_style: None,
         extra: Extra::None,
         children: vec![],
         list: None,
@@ -217,6 +219,7 @@ fn wrapper(v: &Value, parent: &JsObject, cx: &mut Context) -> JsResult<JsObject>
         media_list: None,
         dirty: false,
         style: None,
+        typed_style: None,
         extra: Extra::None,
         children: vec![],
         list: None,
@@ -448,6 +451,14 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         ),
         "disabled" => view(o, |e| e.disabled).into(),
         "media" if matches!(kind, 0 | 4) => return media::list(o, cx),
+        "styleMap" if kind == 1 => {
+            if let Some(v) = view(o, |e| e.typed_style.clone()) {
+                return Ok(v.into());
+            }
+            let v = cssom::typed::writable(o, cx)?;
+            edit(o, |e| e.typed_style = Some(v.clone()));
+            v.into()
+        }
         "style" if matches!(kind, 1 | 8 | 24) => {
             if let Some(s) = view(o, |e| e.style.clone()) {
                 return Ok(s.into());
@@ -638,7 +649,7 @@ pub(super) fn install(
     )?;
     bind(&group, &["cssRules"], &["insertRule", "deleteRule"], cx)?;
     bind(&condition, &["conditionText"], &[], cx)?;
-    bind(&style, &["selectorText", "style"], &[], cx)?;
+    bind(&style, &["selectorText", "style", "styleMap"], &[], cx)?;
     bind(&media, &["media"], &[], cx)?;
     let media_list = media::install(base, cx)?;
     let nested = prototype("CSSNestedDeclarations", 255, &rule, cx)?;

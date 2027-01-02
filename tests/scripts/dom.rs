@@ -1686,3 +1686,141 @@ fn css_typed_math_wpt() {
         201,
     );
 }
+
+// Typed OM style maps and values.
+#[test]
+fn css_typed_computed_wpt() {
+    run_wpt(
+        "css-typed-computed",
+        &[
+            ("computed.tentative.html", 7),
+            ("get-auto-min-size.html", 6),
+            ("get-disconnected-element.html", 1),
+            ("get-invalid.html", 1),
+            ("get-position.html", 2),
+            ("get-shorthand.html", 2),
+            ("get.html", 6),
+            ("getAll-shorthand.html", 2),
+            ("getAll.tentative.html", 6),
+            ("has.tentative.html", 7),
+            ("iterable.tentative.html", 5),
+        ],
+        &[],
+        45,
+    );
+}
+#[test]
+fn css_typed_declared_wpt() {
+    run_wpt(
+        "css-typed-declared",
+        &[
+            ("append.tentative.html", 14),
+            ("clear.html", 3),
+            ("declared.tentative.html", 7),
+            ("delete-invalid.html", 1),
+            ("delete-shorthand.html", 3),
+            ("delete.html", 5),
+            ("get-invalid.html", 1),
+            ("get-shorthand.html", 2),
+            ("get.html", 7),
+            ("getAll-shorthand.html", 2),
+            ("getAll.tentative.html", 7),
+            ("has.tentative.html", 9),
+            ("iterable.tentative.html", 5),
+            ("set-shorthand.html", 4),
+            ("set.tentative.html", 15),
+        ],
+        &[],
+        85,
+    );
+}
+#[test]
+fn css_typed_inline_wpt() {
+    run_wpt(
+        "css-typed-inline",
+        &[
+            ("append.tentative.html", 14),
+            ("clear.html", 3),
+            ("delete-invalid.html", 1),
+            ("delete-shorthand.html", 3),
+            ("delete.html", 5),
+            ("get-invalid.html", 1),
+            ("get-shorthand.html", 3),
+            ("get.html", 7),
+            ("getAll-shorthand.html", 2),
+            ("getAll.tentative.html", 7),
+            ("has.tentative.html", 8),
+            ("iterable.tentative.html", 5),
+            ("set-shorthand.html", 4),
+            ("set.tentative.html", 15),
+        ],
+        &[],
+        78,
+    );
+}
+#[test]
+fn css_typed_parsing_wpt() {
+    run_wpt(
+        "css-typed-parsing",
+        &[
+            ("cssKeywordValue-invalid.any.js", 1),
+            ("cssKeywordValue-value.any.js", 6),
+            ("cssKeywordValue.any.js", 5),
+            ("cssUnparsedValue-empty.any.js", 1),
+            ("cssUnparsedValue-indexed-getter-setter.html", 6),
+            ("cssUnparsedValue-iterable.html", 2),
+            ("cssUnparsedValue-length.html", 4),
+            ("cssUnparsedValue.html", 4),
+            ("cssVariableReferenceValue-invalid.html", 2),
+            ("cssVariableReferenceValue-variable.html", 3),
+            ("cssVariableReferenceValue.html", 3),
+            ("parse-calc-expressions.html", 2),
+            ("parse-invalid.html", 5),
+            ("parse.html", 5),
+            ("parseAll-invalid.html", 6),
+            ("parseAll.html", 5),
+        ],
+        &[],
+        60,
+    );
+}
+#[test]
+fn css_typed_serialization_wpt() {
+    run_wpt(
+        "css-typed-serialization",
+        &[
+            ("cssKeywordValue.tentative.html", 4),
+            ("cssMathValue.tentative.html", 25),
+            ("cssUnitValue.tentative.html", 6),
+            ("cssUnparsedValue.html", 6),
+        ],
+        &[],
+        41,
+    );
+}
+
+#[test]
+fn css_typed_map_crash_regressions() {
+    for name in [
+        "get-border-shorthand-crash.html",
+        "getAll-disconnected-element-crash.html",
+    ] {
+        let output = std::process::Command::new(super::binary())
+            .env("PATH", "")
+            .env_remove("DISPLAY")
+            .args(["--headless", "--virtual-time-budget=0", "--file"])
+            .arg(format!("script/tests/upstream/css-typed-crash/{name}"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{name} {output:?}",
+            output = output.stderr
+        );
+        assert!(
+            text.to_ascii_lowercase().contains("pass if no crash"),
+            "{name} {text}"
+        );
+    }
+}

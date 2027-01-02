@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,584개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,673개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -269,6 +269,7 @@ done
 ./upstream/compare-cssom.sh ../reference
 ./upstream/compare-css-units.sh ../reference
 ./upstream/compare-css-dimensions.sh ../reference
+./upstream/compare-css-typed-order.sh ../reference
 ./upstream/compare-rules.sh ../reference
 ./upstream/compare-keyframes.sh ../reference
 ./upstream/compare-effect-events.sh ../reference
@@ -791,4 +792,19 @@ CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순
 
 현재 구현은 수식 파싱에 피연산자와 함수 등 4,096개, 중첩 단계 32개, 객체 트리에 깊이 64와 펼친 노드 65,536개, 곱을 전개할 때 생성하는 항에 누적 16,384개 한도를 둡니다. 이 한도는 자체 자원 보호용입니다. Blink의 모든 단순화 규칙, 무한대·NaN·0으로 나누기의 특수값, `CSSMathRandom`, 문서 스타일을 참조하는 단위 변환과 전체 Typed OM 스타일 맵은 검증 범위에 포함되지 않습니다.
 
-별도 조사에서 원본 WPT `css/css-typed-om/stylevalue-serialization/cssMathValue.tentative.html`은 25건 모두 통과했습니다. 같은 경로의 `cssUnitValue.tentative.html`은 6건 중 4건만 통과했습니다. `CSSStyleValue.parse("width", "1px")`와 `attributeStyleMap.get("width")`에서 얻은 값을 변경하는 2건이 실패했습니다. `css/css-typed-om/parse-calc-expressions.html`도 속성 이름을 받는 `CSSStyleValue.parse()`가 없어 2건 모두 실패했습니다. 이 세 문서는 위 201건에 포함하지 않았습니다.
+0.85.0의 별도 조사에서 원본 WPT `css/css-typed-om/stylevalue-serialization/cssMathValue.tentative.html`은 25건 모두 통과했습니다. 같은 경로의 `cssUnitValue.tentative.html`은 6건 중 4건만 통과했습니다. `CSSStyleValue.parse("width", "1px")`와 `attributeStyleMap.get("width")`에서 얻은 값을 변경하는 2건이 실패했습니다. `css/css-typed-om/parse-calc-expressions.html`도 속성 이름을 받는 `CSSStyleValue.parse()`가 없어 2건 모두 실패했습니다. 이 세 문서는 위 201건에 포함하지 않았습니다.
+
+## CSS Typed OM 속성 파싱과 스타일 맵 (0.86.0)
+
+| Blink 원본 (`core/css/cssom`) | Rust 구현 |
+| --- | --- |
+| `css_style_value.cc`, `style_value_factory.cc`, `css_keyword_value.cc`, `css_unsupported_style_value.cc` | `script/src/events/numeric.rs`와 `script/src/events/dom/cssom/typed.rs`가 `CSSStyleValue.parse()`, `parseAll()`, `CSSKeywordValue`를 제공합니다. `src/script/cssom.rs`의 Stylo 선언 파서로 속성과 값을 검사합니다. 지원하는 목록형 속성은 최상위 쉼표를 기준으로 나누고, 단축 속성은 원래 속성에 묶인 기본 객체로 반환합니다. |
+| `css_unparsed_value.cc`, `css_style_variable_reference_value.cc` | `typed/segments.rs`가 문자열과 변수 참조의 순서, 인덱스 변경, 중첩 대체 값, 식별자 이스케이프 및 순환 참조를 처리합니다. |
+| `style_property_map_read_only_main_thread.cc`, `style_property_map.cc`, `inline_style_property_map.cc`, `declared_style_property_map.cc` | `typed/maps.rs`, `dom/mod.rs`, `dom/sheets/rules.rs`가 요소와 규칙의 기존 선언에 연결합니다. 여러 값을 변경할 때는 전체 검사가 성공한 뒤 선언을 반영합니다. 변수 참조가 남아 있는 단축 속성의 하위 목록에는 값을 덧붙일 수 없습니다. |
+| `computed_style_property_map.cc` | `src/script/cssom.rs`에서 계산된 개별 속성값을 일괄 직렬화합니다. `dom/cssom.rs`는 최근 요소의 결과를 DOM 변경과 호스트 실행 시점에 무효화합니다. `getComputedStyle()`의 레이아웃 의존 값과 구분해 너비 백분율과 `min-width: auto`를 유지합니다. |
+
+`compare-css-typed-order.sh`는 고정한 Blink의 `ComparePropertyNames` 함수 본문을 추출합니다. `css-typed-order-reference.cc`가 문자열을 UTF-16 코드 단위로 비교합니다. Rust가 노출한 속성에 사용자 정의 속성 9개를 추가한 뒤 302개 이름의 집합과 정렬 순서를 비교했습니다. 개별 속성의 전체 지원 여부는 이 검사로 판단할 수 없습니다.
+
+`tests/scripts/dom.rs`의 원본 WPT 60개 문서에서 309건을 확인했습니다. 속성 파싱과 객체 생성 60건, 문자열 변환 41건, 인라인 스타일 78건, 스타일시트 규칙 85건, 계산된 스타일 45건입니다. 0.85.0에서 실패한 4건이 이 안에 포함됩니다. `.any.js`는 Window 환경에서 실행합니다. 별도 충돌 재현 문서 2개는 표현할 수 없는 테두리 단축 속성과 문서에서 분리된 요소를 대상으로 실행 종료 상태와 오류 출력, 본문을 확인합니다. `src/engine.rs`에서 잘못된 목록 수정의 원자성, 사용자 정의 속성의 대소문자, 대체 값 순환과 요소 너비 80px 경계도 검사합니다.
+
+`the-stylepropertymap/inline/attribute-changed-callback.html`은 사용자 정의 요소 등록 단계에서 중단돼 포함하지 않았습니다. 모든 속성의 목록 문법과 전용 객체, 중첩 함수 안의 변수 참조 분해, 단축 속성의 계산값 직렬화, 애니메이션 중 모든 캐시 무효화 경로 및 작업자 환경은 아직 원본과의 일치를 검증하지 못했습니다. 깊은 대체 값이나 과도하게 긴 문자열을 제한하는 자체 한도도 있습니다.

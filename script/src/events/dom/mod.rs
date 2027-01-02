@@ -49,6 +49,8 @@ pub(in crate::events) struct Node {
     xml: bool,
     mime: Option<JsString>,
     inline_style: Option<JsObject>,
+    typed_style: Option<JsObject>,
+    computed_map: Option<JsObject>,
     text: JsString,
     attrs: Vec<attributes::Entry>,
     children: Vec<JsObject>,
@@ -220,6 +222,8 @@ fn target(
             xml: false,
             mime: None,
             inline_style: None,
+            typed_style: None,
+            computed_map: None,
             namespace: (kind == 1).then_some(js_string!("http://www.w3.org/1999/xhtml")),
             text,
             attrs: vec![],
@@ -502,6 +506,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             })
         })
         .into(),
+        "attributeStyleMap" => cssom::typed::element_map(o, false, cx)?,
         "style" if cssom::active(cx) => cssom::inline(o, cx)?,
         "style" => inline::style(o, cx)?,
         "defaultView" => {
@@ -831,6 +836,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         "insertAdjacentHTML" | "insertAdjacentText" | "insertAdjacentElement" => {
             parser::adjacent(o, name, args, cx)
         }
+        "computedStyleMap" => cssom::typed::element_map(o, true, cx),
         "animate" if kind(o) == 1 => crate::events::animations::create::animate(o, args, cx),
         "getAnimations" | "getBoundingClientRect" | "getClientRects" => geometry::read(o, name, cx),
         "focus" | "blur" => validity::focus(o, name == "focus", cx),
@@ -1591,6 +1597,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &element,
         &[
+            ("computedStyleMap", 0),
             ("matches", 1),
             ("focus", 0),
             ("blur", 0),
@@ -1613,6 +1620,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         ],
         &[
             "style",
+            "attributeStyleMap",
             "tagName",
             "localName",
             "prefix",

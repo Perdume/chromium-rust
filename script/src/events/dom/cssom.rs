@@ -1,3 +1,4 @@
+pub(in crate::events) mod typed;
 // Blink CSSStyleDeclaration / CSSComputedStyleDeclaration. The JS wrapper
 // retains the element, not a copy of its attributes or computed values.
 use super::*;
@@ -14,11 +15,14 @@ struct Registry {
     properties: HashSet<String>,
     proto: JsObject,
     names: RefCell<Option<(Declaration, Rc<Value>)>>,
+    snapshot: RefCell<Option<(JsObject, Rc<Value>)>>,
+    shorthands: RefCell<std::collections::HashMap<String, bool>>,
 }
 
 pub(crate) fn invalidate(cx: &Context) {
     if let Some(reg) = cx.get_data::<Registry>() {
         reg.names.borrow_mut().take();
+        reg.snapshot.borrow_mut().take();
     }
 }
 
@@ -164,7 +168,9 @@ impl Declaration {
             let slot = cx
                 .get_data::<fonts::Host>()
                 .and_then(|h| h.nodes.try_borrow().ok()?.iter().position(|el| el == o));
-            return request(json!({"op":"computed","slot":slot,"property":key,"pseudo":pseudo}));
+            return request(
+                json!({"op":"computed","typed":op=="typed","slot":slot,"property":key,"pseudo":pseudo}),
+            );
         }
         request(
             json!({"op":op,"keyframe":sheets::rules::is_keyframe(o),"css":css(o),"property":key}),
@@ -381,6 +387,8 @@ pub(crate) fn install(names: &Value, cx: &mut Context) -> JsResult<()> {
         proto,
         properties,
         names: RefCell::default(),
+        snapshot: RefCell::default(),
+        shorthands: RefCell::default(),
     });
     cx.register_global_builtin_callable(
         js_string!("getComputedStyle"),

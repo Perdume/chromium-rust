@@ -781,6 +781,68 @@ log.push(n.value);document.title=log.join('/');
     }
 
     #[test]
+    fn typed_style_maps_are_live_and_reject_partial_updates() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{height:10px;background:green}</style>
+<div style="width:20px"></div><script>
+const el=document.querySelector('div'),map=el.attributeStyleMap,computed=el.computedStyleMap(),log=[];
+const value=map.get('width');
+log.push(map===el.attributeStyleMap,computed===el.computedStyleMap(),map instanceof StylePropertyMap,
+    map instanceof StylePropertyMapReadOnly,computed instanceof StylePropertyMapReadOnly,typeof computed.set);
+value.value=45;
+log.push(el.style.width,computed.get('width'));
+map.set("width",value);
+log.push(el.style.width,computed.get('width'));
+el.style.width="60px";log.push(map.get('width'));
+map.set("transition-duration","1s, 2s");
+try{map.append("transition-duration","3s",CSS.px(1))}catch(e){log.push(e.name)}
+log.push(map.getAll("transition-duration").join(','));map.delete("transition-duration");
+let calls=0;
+map.forEach((items,key,self)=>{if(key==="width"&&self===map&&items[0].value===60)calls++});
+log.push(map.size,calls);
+map.set('width',CSSStyleValue.parse('width','calc(40px + 40px)'));
+log.push(computed.get("width"));document.title=log.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            "true/true/true/true/true/undefined/20px/20px/45px/45px/60px/TypeError/1s,2s/1/1/80px"
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 80) * 4;
+        assert_eq!(image[at - 4..at], [0, 128, 0, 255]);
+        assert_eq!(image[at..at + 4], [255; 4]);
+    }
+
+    #[test]
+    fn typed_style_variables_roundtrip_and_bound_fallback_cycles() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const el=document.querySelector("div"),map=el.attributeStyleMap,out=[];
+const pieces=new CSSUnparsedValue(["1px"]),v=new CSSVariableReferenceValue("--space",pieces);
+const a=new CSSUnparsedValue([v]);
+out.push(String(a));pieces[0]='7px';out.push(String(a));
+pieces[0]=v;out.push(String(a)==='');
+map.set('--X',new CSSUnparsedValue(['20px']));
+map.set('width','var(--X, 5px)');
+const ref=map.get('width')[0];
+out.push(ref.variable,String(ref.fallback).trim(),map.has('--x'),map.has('--X'),el.computedStyleMap().get("width"));
+const kw=new CSSKeywordValue('auto');
+try{kw.value=''}catch(e){out.push(e.name)}
+out.push(kw.value);document.title=out.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            "var(--space,1px)/var(--space,7px)/true/--X/5px/false/true/20px/TypeError/auto"
+        );
+    }
+
+    #[test]
     fn css_math_shared_operands_drive_animation_and_keep_position_on_error() {
         let mut page = shadow_page(
             r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;background:green}</style>

@@ -59,6 +59,31 @@ fn computed(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
                 .as_array_mut()?
                 .extend(vars.into_iter().map(Value::String));
         }
+        if q["typed"] == true {
+            // Typed OM uses computed values before layout resolves auto
+            // and percentages. Snapshot all longhands in one host turn.
+            let stored = n.primary_styles();
+            let undisplayed;
+            let styles: &style::properties::ComputedValues = match &stored {
+                Some(s) => s,
+                None => {
+                    undisplayed = doc.resolve_undisplayed_style(id)?;
+                    &undisplayed
+                }
+            };
+            let mut result = serde_json::Map::new();
+            let mut remaining = 8_000_000usize;
+            for name in names.as_array()?.iter().filter_map(Value::as_str) {
+                let property = PropertyId::parse_enabled_for_all_content(name).ok()?;
+                let text = match property.as_shorthand() {
+                    Err(key) => styles.computed_value_to_string(key),
+                    Ok(_) => doc.resolved_style_value(id, name),
+                };
+                remaining = remaining.checked_sub(text.len() + name.len())?;
+                result.insert(name.to_owned(), Value::String(text));
+            }
+            return Some(Value::Object(result));
+        }
         return Some(names);
     }
     let property = if key.starts_with("--") {
@@ -73,6 +98,11 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
     let op = q["op"].as_str()?;
     if op == "computed" {
         return computed(page, ids, q);
+    }
+    if op == "typedProperty" {
+        let name = q["property"].as_str()?;
+        let id = PropertyId::parse_enabled_for_all_content(name).ok()?;
+        return Some(json!(id.is_shorthand()));
     }
     if op == "frameProperty" {
         let name = q["property"].as_str()?;
@@ -133,6 +163,7 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
     }
     let property = PropertyId::parse_enabled_for_all_content(q["property"].as_str()?).ok()?;
     match op {
+        "unparsed" => Some(json!(block.has_unparsed_value(&property))),
         "priority" => Some(json!(if block.property_priority(&property).important() {
             "important"
         } else {

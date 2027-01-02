@@ -1,4 +1,4 @@
-# Chromium Rust 0.85.0
+# Chromium Rust 0.86.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -359,6 +359,24 @@ console.log(parsed.to("ms").value); // 750
 수식은 피연산자를 참조합니다. `delay.value`를 바꾸면 다음 계산부터 새 값이 쓰입니다. 이미 정지한 애니메이션을 새 위치로 옮기려면 `animation.currentTime = offset`을 다시 실행하세요. 상대 길이와 절대 길이가 섞인 수식은 문맥 없이 픽셀 값으로 변환할 수 없습니다.
 
 이미 재생 중인 애니메이션은 일시정지 요청 직후에도 시작 시각을 유지합니다. `await animation.ready`로 정지 완료를 기다리면 `startTime`이 `null`이 됩니다. `startTime`에 직접 `null`을 지정하면 대기 중인 요청을 마치고 현재 위치를 유지합니다.
+
+0.86.0에서는 `CSSStyleValue.parse()`와 `parseAll()`이 속성 이름에 맞춰 값을 검사합니다. 요소의 `attributeStyleMap`과 CSS 규칙의 `styleMap`에서 선언을 읽고 수정할 수 있습니다. `computedStyleMap()`은 계산된 스타일을 읽기 전용으로 제공합니다.
+
+```js
+const box = document.createElement("div");
+document.body.appendChild(box);
+const map = box.attributeStyleMap;
+map.set("width", CSSStyleValue.parse("width", "40px"));
+const width = map.get("width");
+width.value = 80;
+console.log(box.style.width); // 40px
+map.set("width", width);
+console.log(box.computedStyleMap().get("width").value); // 80
+map.set("transition-duration", "1s", CSS.s(2));
+console.log(map.getAll("transition-duration").join(", ")); // 1s, 2s
+```
+
+`map.get()`으로 읽은 값을 고치면 해당 객체만 바뀝니다. `map.set()`으로 다시 지정하면 요소에 반영됩니다. 너비가 50%인 요소의 경우 `computedStyleMap().get("width")`가 백분율을 유지할 때 `getComputedStyle()`은 레이아웃에서 정한 픽셀 너비를 반환할 수 있습니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

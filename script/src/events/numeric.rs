@@ -6,6 +6,7 @@ mod parser;
 use super::*;
 use boa_engine::JsSymbol;
 use cssparser::{Parser, Token};
+use dom::cssom::typed;
 
 const UNITS: &[&str] = &[
     "number", "percent", "em", "rem", "ex", "rex", "ch", "rch", "ic", "ric", "lh", "rlh", "cap",
@@ -43,7 +44,7 @@ fn canonical(u: &str) -> (&str, f64) {
 }
 
 #[derive(Trace, Finalize, JsData)]
-struct Style;
+pub(super) struct Style(pub String, pub String);
 #[derive(Trace, Finalize, JsData)]
 struct Numeric;
 #[derive(Trace, Finalize, JsData)]
@@ -108,6 +109,15 @@ pub(super) fn milliseconds(v: &JsValue, cx: &mut Context) -> JsResult<f64> {
     v.to_number(cx)
 }
 
+pub(super) fn style_number(text: &str, cx: &mut Context) -> Option<JsObject> {
+    parser::value(text, cx)
+}
+pub(super) fn numeric_text(v: &JsValue, cx: &mut Context) -> JsResult<Option<JsValue>> {
+    math::numeric(v)
+        .map(|o| math::serialize(&o, cx))
+        .transpose()
+}
+
 impl Class for Style {
     const NAME: &'static str = "CSSStyleValue";
     const ATTRIBUTES: Attribute = Attribute::WRITABLE.union(Attribute::CONFIGURABLE);
@@ -123,8 +133,15 @@ impl Class for Style {
         c.method(
             js_string!("toString"),
             0,
-            NativeFunction::from_fn_ptr(|this, _, cx| math::serialize(&math::checked(this)?, cx)),
+            NativeFunction::from_fn_ptr(|this, _, cx| typed::serialize(this, cx)),
         );
+        for (name, all) in [("parse", false), ("parseAll", true)] {
+            c.static_method(
+                JsString::from(name),
+                2,
+                NativeFunction::from_copy_closure(move |_, args, cx| typed::parse(args, all, cx)),
+            );
+        }
         Ok(())
     }
 }
@@ -245,7 +262,7 @@ impl Class for Unit {
     }
 }
 
-fn register<T: Class, B: Class>(cx: &mut Context) -> JsResult<()> {
+pub(super) fn register<T: Class, B: Class>(cx: &mut Context) -> JsResult<()> {
     cx.register_global_class::<T>()?;
     let class = cx.get_global_class::<T>().unwrap();
     let base = cx.get_global_class::<B>().unwrap();
@@ -259,6 +276,7 @@ pub(crate) fn install(css: &JsObject, cx: &mut Context) -> JsResult<()> {
     register::<Numeric, Style>(cx)?;
     register::<Unit, Numeric>(cx)?;
     math::install(cx)?;
+    typed::install(cx)?;
     for &name in UNITS {
         let f = NativeFunction::from_copy_closure(move |_, args, cx| {
             let value = number(required(args, 0)?, cx)?;

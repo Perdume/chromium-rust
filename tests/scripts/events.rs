@@ -185,6 +185,22 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
                 }
                 assert!(!html.contains("/fonts/ahem.css"));
             }
+            // Typed OM tests in several WPT directories share one helper.
+            if suite.starts_with("css-typed-") && helpers.is_empty() {
+                let helper =
+                    include_str!("../../script/tests/upstream/css-typed-units/testhelper.js")
+                        .replace("</script>", r"<\/script>");
+                for path in [
+                    "../resources/testhelper.js",
+                    "../../resources/testhelper.js",
+                    "/css/css-typed-om/resources/testhelper.js",
+                ] {
+                    html = html.replace(
+                        &format!(r#"<script src="{path}"></script>"#),
+                        &format!("<script>{helper}</script>"),
+                    );
+                }
+            }
             for helper in helpers {
                 // Keep upstream bytes intact. When inlining an external
                 // helper, escape closing tags in its example comments.
