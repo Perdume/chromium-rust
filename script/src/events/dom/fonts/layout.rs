@@ -49,7 +49,8 @@ pub(in crate::events::dom) fn measure(
     }
     let doc = registry(cx).doc.clone();
     let nodes = super::super::bridge::snapshot(&doc, &mut slots, cx, true)?;
-    let mut output = json!({"fontLayout":true,"nodes":nodes});
+    let mut output =
+        json!({"fontLayout":true,"nodes":nodes,"virtualUs":crate::timers::virtual_elapsed(cx)});
     if let Some(range) = range {
         #[allow(clippy::mutable_key_type)] // JsObject keys use identity.
         let ids = slots

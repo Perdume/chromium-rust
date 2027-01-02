@@ -257,6 +257,13 @@ fn elapsed(cx: &Context) -> u64 {
     now - cx.get_data::<Coordinator>().unwrap().origin_us
 }
 
+// Internal microseconds on the manual clock. Do not expose these through
+// the web-facing, coarsened performance or animation frame timestamps.
+pub fn virtual_elapsed(cx: &Context) -> Option<u64> {
+    cx.get_data::<Coordinator>()?.clock.as_ref()?;
+    Some(elapsed(cx))
+}
+
 pub fn timestamp(cx: &Context) -> f64 {
     cx.get_data::<Coordinator>()
         .unwrap()

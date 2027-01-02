@@ -561,6 +561,12 @@ impl Worker {
             }
 
             let mut data: Value = serde_json::from_str(&line)?;
+            if page.scripts == Mode::Virtual
+                && let Some(us) = data["virtualUs"].as_u64()
+            {
+                let bounded = us.min(u64::from(u32::MAX) * 1000);
+                page.advance_frame(Duration::from_micros(bounded));
+            }
             if data["fontLayout"] == true {
                 layout_queries += 1;
                 if layout_queries > 128 {

@@ -1432,3 +1432,29 @@ fn sheet_serialization_wpt() {
         17,
     );
 }
+
+#[test]
+fn animation_keyframes_wpt() {
+    run_wpt(
+        "cssom-keyframes",
+        &[
+            ("animation-name-case-sensitive.html", 1),
+            ("animation-name-inline-style.html", 1),
+            ("keyframes-rule-caching.html", 1),
+            ("keyframes-unrelated-custom-property.html", 1),
+            ("revert-rule-keyframes-dynamic.html", 2),
+            ("revert-rule-keyframes.html", 2),
+            ("CSSKeyframeRule-keyText-edge-cases.html", 14),
+            ("CSSKeyframeRule-keyText.html", 11),
+            ("CSSKeyframeRule.html", 2),
+            ("CSSKeyframesRule-appendRule-invalid.html", 4),
+            ("CSSKeyframesRule-appendRule-multiple.html", 2),
+            ("CSSKeyframesRule-deleteRule-detach.html", 2),
+            ("CSSKeyframesRule-indexed-getter.html", 6),
+            ("CSSKeyframesRule.html", 2),
+            ("CSSNamespaceRule.html", 1),
+        ],
+        &[],
+        52,
+    );
+}

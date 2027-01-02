@@ -10,7 +10,10 @@ use parley::{
     FontContext,
     fontique::{Blob, GenericFamily},
 };
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -65,6 +68,7 @@ pub fn fonts() -> FontContext {
 }
 
 pub struct Page {
+    clock_origin: Instant,
     pub doc: BaseDocument,
     pub images: Images,
     pub(crate) fonts: crate::script::fonts::DocumentFonts,
@@ -123,6 +127,7 @@ impl Page {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| url.to_string());
         let mut page = Self {
+            clock_origin: Instant::now(),
             doc,
             images,
             title,
@@ -149,6 +154,31 @@ impl Page {
             page.poll_scripts();
         }
         page
+    }
+    // PageAnimator updates style and paint against one monotonic document
+    // timestamp. A second layout flush at the same time does not tick it.
+    pub fn advance_frame(&mut self, elapsed: Duration) {
+        let next = self.doc.time_origin() + elapsed;
+        if next > self.doc.frame_time() {
+            self.doc.set_frame_time(next);
+        }
+    }
+    pub fn animation_delay(&self) -> Option<Duration> {
+        if !self.doc.needs_css_frame() {
+            return None;
+        }
+        let frame = self.doc.frame_time() - self.doc.time_origin();
+        let interval = Duration::from_micros(1_000_000 / 60);
+        Some((frame + interval).saturating_sub(self.clock_origin.elapsed()))
+    }
+    pub fn poll_animation(&mut self) -> bool {
+        let due = self.animation_delay().is_some_and(|delay| delay.is_zero());
+        // Advance the idle timeline too, so an animation added by a later
+        // event starts at that event's frame, not at navigation time.
+        if due || !self.doc.needs_css_frame() {
+            self.advance_frame(self.clock_origin.elapsed());
+        }
+        due
     }
     pub fn poll_tab(&mut self, visible: bool) -> bool {
         use crate::script::Mode;
@@ -489,6 +519,149 @@ mod tests {
             let at = (10 + width as usize * y) * 4;
             assert_eq!(pixels[at..at + 3], want, "at y={y} with width={width}");
         }
+    }
+
+    #[test]
+    fn animation_virtual_time_matches_script_and_paint() {
+        let html = r#"<!doctype html><style>
+body {margin:0} div {width:40px;height:60px;animation:slide 1s linear both}
+@keyframes slide {from{margin-left:0;background-color:rgb(0,40,200)} to{margin-left:200px;background-color:rgb(200,40,0)}}
+</style><div id="box"></div>
+<script>
+const el=document.getElementById("box"),s=getComputedStyle(el);
+function read(){document.title=[el.getBoundingClientRect().x,s.marginLeft,s.backgroundColor].join('/')}
+read();for(const t of [250,500,750,1000])setTimeout(read,t);
+</script>"#;
+        use crate::script::Mode;
+        for mode in [Mode::Virtual, Mode::Disabled] {
+            let mut page = shadow_page(html, mode);
+            page.resolve();
+            for (ms, x) in [
+                (0, 0u8),
+                (250, 50),
+                (500, 100),
+                (750, 150),
+                (1000, 200),
+                (1250, 200),
+                (500, 200),
+            ] {
+                if mode == Mode::Virtual {
+                    crate::script::pump(&mut page, ms).unwrap();
+                }
+                page.advance_frame(Duration::from_millis(ms.into()));
+                let pixels = page.render(360, 300, 1.);
+                if mode == Mode::Virtual {
+                    assert_eq!(page.title, format!("{x}/{x}px/rgb({x}, 40, {})", 200 - x));
+                }
+                let at = (10 + usize::from(x) + 360 * 30) * 4;
+                assert_eq!(pixels[at..at + 3], [x, 40, 200 - x]);
+                assert_eq!(pixels[at + 40 * 4..at + 40 * 4 + 3], [255; 3]);
+                assert_eq!(page.animation_delay().is_some(), x < 200);
+            }
+        }
+    }
+
+    #[test]
+    fn animation_paused_keyframes_refresh_without_changing_the_name() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+div{animation:shift 1s paused linear -0.5s both,grow 1s paused linear -0.5s both;width:40px;height:40px}
+@keyframes shift{from{margin-left:0}to{margin-left:100px}}
+@keyframes grow{from{width:40px}to{width:80px}}
+</style><div id="box"></div>
+<script>
+const elem=document.getElementById("box"),s=getComputedStyle(elem),rules=document.styleSheets[0].cssRules,kf=rules[1],out=[];
+function read(){out.push([s.marginLeft,s.width].join('/'));document.title=out.join(' ')}
+read();kf.findRule("to").style.marginLeft="200px";read();
+rules[2][1].style.width="160px";read();
+kf.appendRule("50% {margin-left:170px}");read();
+kf.deleteRule("50%");read();kf.name="aside";read();kf.name="shift";read();
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        assert_eq!(
+            page.title,
+            "50px/60px 100px/60px 100px/100px 170px/100px 100px/100px 0px/100px 100px/100px"
+        );
+        page.resolve();
+        assert!(page.animation_delay().is_none());
+    }
+
+    #[test]
+    fn animation_running_and_filled_edits_preserve_progress() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>div{animation:slide 1s linear both;background:red;width:40px;height:20px}@keyframes slide{from{margin-left:0}to{margin-left:100px}}</style><div id="box"></div>
+<script>
+const s=getComputedStyle(document.getElementById("box")), k=document.styleSheets[0].cssRules[1];
+function read(){document.title+=' '+s.marginLeft}
+document.title='go'; read();
+setTimeout(()=>{read();k[1].style.marginLeft='200px';read()},500);
+setTimeout(()=>{read();k[0].keyText='25%';read()},750);
+setTimeout(()=>{read();k[1].style.marginLeft='240px';read()},1000);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 1200).unwrap();
+        assert_eq!(page.title, "go 0px 50px 100px 150px 133.333px 200px 240px");
+    }
+
+    #[test]
+    fn animation_transition_uses_the_same_virtual_clock() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>div{transition:margin-left 1s linear; margin-left:0px}</style><div id="box"></div>
+<script>
+const el=document.getElementById('box'),s=getComputedStyle(el);
+function read(){document.title+=' '+s.marginLeft}
+document.title='go';read();el.style.marginLeft='200px';read();
+for(const t of [250,500,750,1000,1200])setTimeout(read,t)
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 1200).unwrap();
+        assert_eq!(page.title, "go 0px 0px 50px 100px 150px 200px 200px");
+    }
+
+    #[test]
+    fn animation_rename_removes_last_effect_at_once() {
+        let page = shadow_page(
+            r#"<!doctype html><style>
+@keyframes shift{from{margin-left:0}to{margin-left:100px}}
+div{margin-left:5px;animation:shift 1s paused linear -0.5s both}
+</style><div></div>
+<script>
+const css=getComputedStyle(document.querySelector("div")),kf=document.styleSheets[0].cssRules[0];
+document.title=css.marginLeft;
+kf.name="other";
+document.title+="/"+css.marginLeft;
+kf.name="shift";
+document.title+="/"+css.marginLeft;
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        assert_eq!(page.title, "50px/5px/50px");
+    }
+
+    #[test]
+    fn animation_duplicate_selectors_keep_order_and_identity() {
+        let page = shadow_page(
+            r#"<!doctype html><style>
+@keyframes move {from,50% {left:0} 0%,50% {left:20px} 50%,0% {left:30px}}
+</style><script>
+const sheet=document.styleSheets[0],k=sheet.cssRules[0],list=k.cssRules,last=k[1];
+function check(ok,key){if(!ok)throw Error(key)}
+check(k.findRule('from, 50%')===last && k.findRule('50%,from')===k[2],'order');
+check(last.parentRule===k && last.style.parentRule===last && k[0]===list.item(0),'owner');
+k.deleteRule('0%,50%');
+check(last.parentRule===null && k.length===2 && k.findRule('from,50%')===k[0],'remove');
+sheet.deleteRule(0);
+check(k.parentStyleSheet===null && k[0].parentRule===k && k[0].parentStyleSheet===null,'detached');
+k.appendRule('to {left:40px}');
+check(list.length===3 && list[2].style.left==='40px','live');
+document.title='ordered';
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        assert_eq!(page.title, "ordered");
     }
 
     #[test]

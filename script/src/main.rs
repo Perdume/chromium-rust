@@ -362,7 +362,7 @@ impl Realm {
         let global_click =
             events::listens(&self.doc, cx) || events::listens(&cx.global_object(), cx);
         Ok(
-            json!({"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx)}),
+            json!({"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":timers::next_delay(cx),"virtualUs":timers::virtual_elapsed(cx)}),
         )
     }
 }

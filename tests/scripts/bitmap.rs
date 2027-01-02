@@ -2610,3 +2610,50 @@ fn webfont_script_tech_hint() {
     assert_eq!(title, "loaded error SyntaxError", "{requests:?}");
     assert_eq!(requests, ["/page", "/ok"]);
 }
+
+#[test]
+fn css_animation_delay_and_pseudo_reftests() {
+    let render = |file: &str| {
+        let path = std::path::Path::new(ROOT)
+            .join("css-animation-reftests")
+            .join(file);
+        screenshot(&path, "css-animation-ref")
+    };
+    for (test, reference) in [
+        ("animation-delay-008.html", "animation-common-ref.html"),
+        ("animation-delay-011.html", "animation-common-ref.html"),
+        (
+            "animation-delay-012.html",
+            "ref-filled-green-200px-square.html",
+        ),
+        (
+            "animation-pseudo-dynamic-001.html",
+            "animation-pseudo-dynamic-001-ref.html",
+        ),
+    ] {
+        let expected = render(reference);
+        let actual = render(test);
+        assert!(
+            expected.as_chunks::<4>().0.contains(&[0, 128, 0, 255]),
+            "{reference} has no green square"
+        );
+        assert!(expected == actual, "{test} and {reference} differ at 500ms");
+    }
+}
+
+#[test]
+fn css_animation_added_by_timer_starts_at_callback_time() {
+    let path = std::env::temp_dir().join(format!("timed-animation-{}.html", std::process::id()));
+    fs::write(&path,r#"<!doctype html><style>
+body{margin:0}div{width:20px;height:20px;background:green}
+@keyframes slide{from{margin-left:0}to{margin-left:200px}}
+</style><div></div>
+<script>setTimeout(()=>document.querySelector('div').style.animation='slide 1s linear',250)</script>"#).unwrap();
+    let pixels = screenshot(&path, "timed-animation");
+    fs::remove_file(&path).unwrap();
+    let at = |x: usize| &pixels[(6400 + x) * 4..(6400 + x) * 4 + 4];
+    assert_eq!(at(49), [255; 4]);
+    assert_eq!(at(50), [0, 128, 0, 255]);
+    assert_eq!(at(69), [0, 128, 0, 255]);
+    assert_eq!(at(70), [255; 4]);
+}

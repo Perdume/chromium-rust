@@ -221,10 +221,21 @@ impl Browser {
         self.tabs
             .iter()
             .filter_map(|tab| tab.page.as_ref()?.worker.as_ref()?.delay())
+            .chain(
+                self.tabs
+                    .get(self.active)
+                    .and_then(|tab| tab.page.as_ref())
+                    .and_then(|p| p.animation_delay()),
+            )
             .min()
     }
     pub fn poll(&mut self) {
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
+            if idx == self.active
+                && let Some(page) = tab.page.as_mut()
+            {
+                self.dirty |= page.poll_animation();
+            }
             if let Some(page) = tab.page.as_mut()
                 && page.poll_tab(idx == self.active)
             {
@@ -586,6 +597,26 @@ mod tests {
         assert_eq!(url.query_pairs().next().unwrap().1, "한글 & Rust");
         assert!(destination("javascript:alert(1)", 0).is_none());
     }
+    #[test]
+    fn animation_only_wakes_the_visible_tab() {
+        let opts = <Options as clap::Parser>::parse_from(["app", "--temporary", "--no-script"]);
+        let mut app = Browser::new(Engine::new(&opts), opts).unwrap();
+        app.local=Some("<style>@keyframes move{from{width:10px}to{width:110px}}div{animation:move 1s infinite linear}</style><div>move</div>".into());
+        app.new_tab("rust:local".into());
+        app.draw(640, 480);
+        assert!(app.next_script_delay().is_some());
+        app.action("new");
+        app.poll();
+        assert!(app.next_script_delay().is_none());
+        app.action("prev");
+        app.dirty = false;
+        std::thread::sleep(std::time::Duration::from_millis(24));
+        app.poll();
+        assert!(app.dirty);
+        app.action("close");
+        assert!(app.next_script_delay().is_none());
+    }
+
     #[test]
     fn inactive_tab_suspends_frames_until_reactivated() {
         use std::time::{Duration, Instant};

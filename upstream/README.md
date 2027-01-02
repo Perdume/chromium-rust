@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,339개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,394개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -20,7 +20,8 @@
 
 - `Cargo.toml`에서 브라우저와 실행기가 함께 쓰는 `blink-font-support`를 의존성에 추가합니다.
 - `stylesheets/supports_rule.rs`에서 Servo 빌드의 `font-format()`과 `font-tech()` 판정을 연결합니다. `font_face.rs`에서는 `tech()`를 해석하고 지원하지 않는 글꼴 후보를 제외합니다.
-- [crates.io 배포 파일](https://static.crates.io/crates/stylo/stylo-0.26.0.crate)을 따로 받아 `python3 upstream/check-vendor.py /path/to/stylo-0.26.0.crate`로 확인할 수 있습니다. SHA-256을 확인한 뒤 원본 328개 파일 중 변경한 세 파일의 차이와 나머지 325개의 일치 여부를 출력합니다. 원본의 속성 생성기는 빌드 중 Python을 사용합니다.
+- 0.74.0에서 `servo/animation.rs`는 이름에 대응하는 키프레임이 사라지면 해당 효과를 취소하고 스타일을 다시 계산합니다. 여러 애니메이션을 적용한 요소에서는 첫 번째 효과를 갱신한 뒤 나머지도 확인합니다.
+- [crates.io 배포 파일](https://static.crates.io/crates/stylo/stylo-0.26.0.crate)을 따로 받아 `python3 upstream/check-vendor.py /path/to/stylo-0.26.0.crate`로 확인할 수 있습니다. SHA-256을 확인한 뒤 원본 328개 파일 중 변경한 네 파일의 차이와 나머지 324개의 일치 여부를 출력합니다. 원본의 속성 생성기는 빌드 중 Python을 사용합니다.
 
 ## Blitz DOM 수정본
 
@@ -33,7 +34,8 @@
 - 0.70.0에서 `src/node/element.rs`에 호스트와 섀도 루트의 스타일 정보를 저장합니다. `src/stylo/dom.rs`는 선택자가 참조할 부모와 상속에 쓰는 부모를 구분합니다. `src/document.rs`는 분리된 템플릿의 스타일이 문서에 적용되지 않도록 하고, 창 크기가 바뀌면 섀도 루트의 미디어 조건을 다시 평가합니다.
 - 0.72.0에서 `src/resolved_style.rs`는 `display: contents` 요소의 너비와 높이를 계산할 때 자체 상자가 없다는 점을 반영합니다. `src/node/node.rs`는 클릭한 위치가 부모의 overflow 경계 밖이면 그 안에서 잘린 자식을 선택하지 않습니다.
 - 0.73.0에서 `src/document.rs`는 문서에 채택된 스타일시트를 별도 목록에 둡니다. 나중에 추가한 일반 시트도 이 목록 앞에 삽입합니다.
-- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 여덟 개의 차이를 출력합니다.
+- 0.74.0에서 `src/stylo/traversal.rs`는 스타일시트나 속성이 바뀐 경우 애니메이션을 다시 평가하도록 Stylo에 알립니다. `src/document.rs`는 CSS 효과에 다음 프레임이 필요한지 창에 알려 줍니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 아홉 개의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -260,6 +262,7 @@ done
 ./upstream/compare-dom-rect.sh ../reference
 ./upstream/compare-cssom.sh ../reference
 ./upstream/compare-rules.sh ../reference
+./upstream/compare-keyframes.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -432,6 +435,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-keyframes.sh`는 Blink의 `StyleRuleKeyframes::FindKeyframeIndex`, `StyleRuleKeyframe::CssText`, `CSSKeyframesRule::cssText` 본문을 컴파일합니다. 정규화한 선택자 5종을 네 자리씩 배치한 625개 블록의 직렬화와 3,125번의 검색을 대조합니다. 입력 파싱과 이름 이스케이프는 비교 대상에서 제외했습니다. 이름은 `slide`로 고정합니다.
 - `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
 - `compare-dom-rect.sh`는 Blink `geometry/dom_rect_read_only.h`의 네 방향 경계 접근자와 `geometry_util.h`의 최솟값·최댓값 계산을 원문 그대로 컴파일합니다. 좌표와 치수에 각각 10개 값을 넣은 10,000가지 조합을 Rust와 대조합니다. NaN은 두 결과가 모두 NaN인지 확인하고, 다른 수는 부호 있는 0과 무한대를 포함해 64비트 표현이 같은지 확인합니다.
@@ -599,6 +603,21 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 `tests/scripts/dom.rs`에서 원본 WPT `cssom-rules` 43개 파일의 167건과 `cssom-serialization` 2개 파일의 17건이 통과했습니다. `style-cssText-mutations.html`, `cssstyledeclaration-all-shorthand.html`, `cssstyledeclaration-mutability.html`, `cssstyledeclaration-nested.html`은 이전 단계에서 실패했던 파일입니다. `src/engine.rs`는 규칙의 분리, 공유한 시트의 변경과 제거, 미디어 조건이 바뀐 뒤의 계산값과 픽셀을 확인합니다. 포스터 예제는 420px과 840px에서 각각 두 섀도 루트의 색을 확인하고 처음 색을 다시 선택한 뒤 화면 전체를 비교합니다.
 
 이번에 살펴본 87개 WPT 파일 중 63개에서 232건이 모두 통과했습니다. 위 집계 184건은 기존 18개 파일의 48건을 제외한 수입니다. 나머지 24개 파일에는 일부 실패나 시간 초과가 있었습니다. 외부 링크와 `@import`의 규칙 접근 및 출처 제한, 프레임 간 시트 이동, 생성자 `baseURL`, 키프레임과 글꼴 서술자 편집, 일부 선택자 및 배열 속성 정의 동작이 남았습니다. 스크립트의 규칙 파싱 경로에서는 외부 스타일시트 로더를 사용하지 않습니다. 배열당 최대 4,096개 시트를 허용하며 규칙 파싱에도 깊이와 크기 제한이 있습니다.
+
+### CSS 키프레임과 시간
+
+| 고정한 Blink 원본 | Rust 구현과 검사 범위 |
+| --- | --- |
+| `css/css_keyframes_rule.cc`, `css/style_rule_keyframe.cc` | `script/src/events/dom/sheets/rules/keyframes.rs`가 역순으로 마지막 일치 항목을 찾습니다. 선택자 목록의 순서를 보존하고 같은 규칙의 인덱스와 `cssRules`에서 같은 객체를 반환합니다. |
+| `css/css_keyframe_rule.cc`, `css/parser/css_parser_impl.cc`, `css/css_namespace_rule.cc` | `src/script/cssom/rules.rs`에서 Stylo로 키프레임과 선택자를 파싱합니다. 실행기의 `sheets/rules.rs`가 `keyText`, `style`, `prefix`와 `namespaceURI`를 노출합니다. |
+| `animation/animation_clock.cc`, `animation/document_timeline.cc`, `page/page_animator.cc` | `src/browser.rs`와 `src/engine.rs`가 보이는 탭의 단조 시간으로 다음 프레임을 예약합니다. 가상 시간 모드에서는 `script/src/timers/mod.rs`에서 받은 시각으로 레이아웃을 갱신하고 `src/main.rs`가 최종 캡처 시각까지 진행합니다. |
+| `animation/css/css_animations.cc`, `animation/keyframe_effect_model.cc` | 효과 계산과 보간에는 Stylo와 Blitz를 사용합니다. 실행 중인 규칙의 선언 편집, 일시정지, 여러 효과, 마지막 효과 제거, 탭 전환을 검사합니다. Blink의 전체 합성기와 타임라인 구현은 아직 이식하지 않았습니다. |
+
+`tests/scripts/dom.rs`의 `animation_keyframes_wpt`는 원본 HTML 15개에서 52건을 검사합니다. 고정한 Blink 소스는 이름에 `SerializeIdentifier`를 호출합니다. Rust 구현은 `CSSKeyframesRule.html`의 기대값에 맞춰 `initial`, `none` 같은 예약어를 따옴표로 감쌉니다. `revert-rule-keyframes-dynamic.html`에서 일반 속성 및 사용자 지정 속성의 기저값이 바뀔 때 보간 결과가 달라지는지 확인합니다. 추가로 실행한 `CSSCounterStyleRule.html`과 `CSSRule-type.html`은 일부 규칙 인터페이스가 없어 통과하지 못했습니다. 외부 도우미가 필요한 13개 파일은 이 집계에서 제외했습니다.
+
+화면 비교 후보 12쌍 중 지연 시간 변경·상속·큰 음수와 가상 요소 변경 4쌍을 `tests/scripts/bitmap.rs`에 넣었습니다. 원본 테스트와 원본 기준 문서를 각각 이 브라우저에서 렌더링해 RGBA 전체를 비교합니다. 나머지 8쌍은 시작·종료 이벤트, 섀도 트리와 `::part`의 이름 범위, SVG `use` 등에서 차이가 남습니다. Chromium 실행 파일로 그린 결과와의 픽셀 일치는 검증하지 않았습니다.
+
+가상 시간으로 1초짜리 선형 애니메이션을 250ms마다 검사합니다. 같은 시점에 스크립트가 읽은 계산값·좌표와 실제 픽셀을 비교하고, 스크립트를 끈 경우에도 같은 값을 확인합니다. 스크립트 실행기와 브라우저는 레이아웃 요청이나 작업 결과를 주고받을 때 시간을 동기화합니다. 여러 콜백이 중간 측정 없이 한 번에 처리되면 각 콜백 직후의 스타일 변화와 전환 시점까지 재현하지는 못합니다. CSS 애니메이션 이벤트 전달과 Web Animations API는 아직 지원하지 않습니다.
 
 ### 라이선스
 

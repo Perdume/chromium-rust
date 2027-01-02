@@ -81,10 +81,15 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
     } else {
         QuirksMode::NoQuirks
     };
-    if matches!(op, "sheet" | "insert") {
+    if matches!(op, "sheet" | "insert" | "keyframe" | "keyText") {
         return rules::parse(q, url, quirks);
     }
-    let mut block = parse_style_attribute(css, &url, None, quirks, CssRuleType::Style);
+    let kind = if q["keyframe"] == true {
+        CssRuleType::Keyframe
+    } else {
+        CssRuleType::Style
+    };
+    let mut block = parse_style_attribute(css, &url, None, quirks, kind);
     let serialize = |b: &style::properties::PropertyDeclarationBlock| {
         let mut text = CssStringWriter::new();
         b.to_css(&mut text).ok()?;
@@ -137,7 +142,7 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
                 None,
                 ParsingMode::DEFAULT,
                 quirks,
-                CssRuleType::Style,
+                kind,
             )
             .ok()?;
             // CSSOM replacement can lower priority. Appending a second

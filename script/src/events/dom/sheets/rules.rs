@@ -1,13 +1,21 @@
 // Blink CSSStyleSheet, CSSRuleList, CSSGroupingRule and CSSStyleRule.
 // The parent owns the ordered wrappers. A list retains only its parent,
 // so both insertion and wholesale replacement preserve list identity.
+mod keyframes;
 mod media;
 use super::*;
 use boa_engine::object::builtins::JsPromise;
 use serde_json::{Value, json};
 
+#[derive(Trace, Finalize)]
+enum Extra {
+    None,
+    Frames { proxy: JsObject, prefixed: bool },
+    Namespace { prefix: String, uri: String },
+}
 #[derive(Trace, Finalize, JsData)]
 pub(in crate::events::dom) struct Entry {
+    extra: Extra,
     kind: u8, // 0 is a sheet, other values are internal Stylo rule types
     owner: Option<JsObject>,
     constructed: bool,
@@ -31,6 +39,9 @@ struct Classes {
     media_list: JsObject,
     nested: JsObject,
     font: JsObject,
+    frames: JsObject,
+    frame: JsObject,
+    namespace: JsObject,
     supports: JsObject,
 }
 #[derive(Trace, Finalize, JsData)]
@@ -42,10 +53,14 @@ fn view<R>(o: &JsObject, f: impl FnOnce(&Entry) -> R) -> R {
 fn edit<R>(o: &JsObject, f: impl FnOnce(&mut Entry) -> R) -> R {
     f(&mut o.downcast_mut::<Entry>().unwrap())
 }
-fn receiver(this: &JsValue) -> JsResult<JsObject> {
-    this.as_object()
-        .filter(|o| o.is::<Entry>())
-        .ok_or_else(|| invalid("Expected stylesheet or rule"))
+fn receiver(this: &JsValue, cx: &mut Context) -> JsResult<JsObject> {
+    if let Some(o) = this.as_object().filter(|o| o.is::<Entry>()) {
+        return Ok(o);
+    }
+    indexed::target::<Entry>(this, cx)
+}
+pub(in crate::events::dom) fn is_keyframe(o: &JsObject) -> bool {
+    o.downcast_ref::<Entry>().is_some_and(|e| e.kind == 8)
 }
 fn parent_of(o: &JsObject) -> Option<JsObject> {
     view(o, |e| e.parent.clone())
@@ -95,6 +110,7 @@ pub(super) fn create(
         head: String::new(),
         body: String::new(),
         style: None,
+        extra: Extra::None,
         children: vec![],
         list: None,
     };
@@ -124,6 +140,12 @@ fn serialize(o: &JsObject) -> String {
     view(o, |e| {
         if let Some(source) = &e.source {
             return source.clone();
+        }
+        if let Extra::Frames { prefixed, .. } = &e.extra {
+            return keyframes::text(&e.head, *prefixed, e.children.iter().map(serialize));
+        }
+        if e.kind == 8 {
+            return rule_text(&e.head, &e.body, false, &[]);
         }
         if !matches!(e.kind, 0 | 1 | 4 | 12) {
             return e.body.clone();
@@ -161,6 +183,9 @@ fn wrapper(v: &Value, parent: &JsObject, cx: &mut Context) -> JsResult<JsObject>
         12 => &classes.supports,
         24 => &classes.nested,
         5 => &classes.font,
+        7 => &classes.frames,
+        8 => &classes.frame,
+        10 => &classes.namespace,
         _ => &classes.base,
     }
     .clone();
@@ -192,10 +217,24 @@ fn wrapper(v: &Value, parent: &JsObject, cx: &mut Context) -> JsResult<JsObject>
         media_list: None,
         dirty: false,
         style: None,
+        extra: Extra::None,
         children: vec![],
         list: None,
     };
     let obj = ObjectInitializer::with_native_data_and_proto(rule, proto, cx).build();
+    if kind == 7 {
+        let proxy = indexed::wrap::<Entry>(obj.clone(), cx)?;
+        edit(&obj, |e| {
+            e.extra = Extra::Frames {
+                proxy,
+                prefixed: v["prefixed"] == true,
+            }
+        });
+    } else if kind == 10 {
+        let prefix = v["prefix"].as_str().unwrap_or("").to_owned();
+        let uri = v["uri"].as_str().unwrap_or("").to_owned();
+        edit(&obj, |e| e.extra = Extra::Namespace { prefix, uri });
+    }
     if let Some(children) = v["rules"].as_array() {
         let items = children
             .iter()
@@ -246,7 +285,7 @@ fn list(o: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
 impl Indexed for RuleList {
     fn index(t: &JsObject, i: usize, _: &mut Context) -> Option<JsValue> {
         view(&t.downcast_ref::<Self>().unwrap().0, |e| {
-            e.children.get(i).cloned().map(Into::into)
+            e.children.get(i).map(keyframes::public).map(Into::into)
         })
     }
     fn keys(t: &JsObject) -> (usize, Vec<JsString>) {
@@ -258,6 +297,9 @@ impl Indexed for RuleList {
 }
 fn mutate(o: &JsObject, name: &str, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let kind = view(o, |e| e.kind);
+    if kind == 7 {
+        return keyframes::mutate(o, name, args, cx);
+    }
     if !cssom::active(cx)
         || !(kind == 0 || matches!(kind, 1 | 4 | 12) && matches!(name, "insertRule" | "deleteRule"))
     {
@@ -365,6 +407,18 @@ fn mutate(o: &JsObject, name: &str, args: &[JsValue], cx: &mut Context) -> JsRes
 fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
     let kind = view(o, |e| e.kind);
     Ok(match key {
+        "name" if kind == 7 => JsString::from(view(o, |e| e.head.clone())).into(),
+        "length" if kind == 7 => view(o, |e| e.children.len()).into(),
+        "keyText" if kind == 8 => JsString::from(view(o, |e| e.head.clone())).into(),
+        "prefix" | "namespaceURI" if kind == 10 => view(o, |e| match &e.extra {
+            Extra::Namespace { prefix, uri } => JsString::from(if key == "prefix" {
+                prefix.as_str()
+            } else {
+                uri.as_str()
+            })
+            .into(),
+            _ => JsValue::undefined(),
+        }),
         "cssRules" | "rules" => return list(o, cx),
         "ownerNode" => nullable(view(o, |e| e.owner.clone())),
         "href" | "ownerRule" => JsValue::null(),
@@ -381,7 +435,12 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
             e.head.split_once(' ').map_or("", |p| p.1).to_owned()
         }))
         .into(),
-        "parentRule" => nullable(parent_of(o).filter(|p| view(p, |e| e.kind != 0))),
+        "parentRule" => nullable(
+            parent_of(o)
+                .filter(|p| view(p, |e| e.kind != 0))
+                .as_ref()
+                .map(keyframes::public),
+        ),
         "parentStyleSheet" => nullable(
             parent_of(o)
                 .map(|p| root(&p))
@@ -389,7 +448,7 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         ),
         "disabled" => view(o, |e| e.disabled).into(),
         "media" if matches!(kind, 0 | 4) => return media::list(o, cx),
-        "style" if matches!(kind, 1 | 24) => {
+        "style" if matches!(kind, 1 | 8 | 24) => {
             if let Some(s) = view(o, |e| e.style.clone()) {
                 return Ok(s.into());
             }
@@ -402,12 +461,18 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
 }
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
     match key {
+        "name" if view(o, |e| e.kind == 7) => {
+            let name = v.to_string(cx)?.to_std_string_lossy();
+            edit(o, |e| e.head = name);
+            dirty(o, cx);
+        }
+        "keyText" if is_keyframe(o) => keyframes::set_key(o, v, cx)?,
         "disabled" if view(o, |e| e.kind == 0) => {
             edit(o, |e| e.disabled = v.to_boolean());
             dirty(o, cx);
         }
         "media" if view(o, |e| matches!(e.kind, 0 | 4)) => media::set(o, v, cx)?,
-        "style" if view(o, |e| matches!(e.kind, 1 | 24)) => {
+        "style" if view(o, |e| matches!(e.kind, 1 | 8 | 24)) => {
             cssom::set_text(o, &v.to_string(cx)?, cx)?
         }
         "selectorText" if view(o, |e| e.kind == 1) => {
@@ -446,7 +511,9 @@ fn bind(
     for &key in keys {
         let getter = FunctionObjectBuilder::new(
             cx.realm(),
-            NativeFunction::from_copy_closure(move |this, _, cx| read(&receiver(this)?, key, cx)),
+            NativeFunction::from_copy_closure(move |this, _, cx| {
+                read(&receiver(this, cx)?, key, cx)
+            }),
         )
         .build();
         let mut desc = PropertyDescriptor::builder()
@@ -455,12 +522,12 @@ fn bind(
             .get(getter);
         if matches!(
             key,
-            "media" | "style" | "disabled" | "selectorText" | "cssText"
+            "media" | "style" | "disabled" | "selectorText" | "cssText" | "name" | "keyText"
         ) {
             let setter = FunctionObjectBuilder::new(
                 cx.realm(),
                 NativeFunction::from_copy_closure(move |this, args, cx| {
-                    write(&receiver(this)?, key, args.get_or_undefined(0), cx)
+                    write(&receiver(this, cx)?, key, args.get_or_undefined(0), cx)
                 }),
             )
             .length(1)
@@ -473,7 +540,7 @@ fn bind(
         let f = FunctionObjectBuilder::new(
             cx.realm(),
             NativeFunction::from_copy_closure(move |this, args, cx| {
-                let result = receiver(this).and_then(|o| mutate(&o, name, args, cx));
+                let result = receiver(this, cx).and_then(|o| mutate(&o, name, args, cx));
                 if name == "replace" {
                     return Ok(match result {
                         Ok(v) => JsPromise::resolve(v, cx)?,
@@ -577,7 +644,21 @@ pub(super) fn install(
     let nested = prototype("CSSNestedDeclarations", 255, &rule, cx)?;
     bind(&nested, &["style"], &[], cx)?;
     let font = prototype("CSSFontFaceRule", 255, &rule, cx)?;
+    let frames = prototype("CSSKeyframesRule", 255, &rule, cx)?;
+    let frame = prototype("CSSKeyframeRule", 255, &rule, cx)?;
+    let namespace = prototype("CSSNamespaceRule", 255, &rule, cx)?;
+    bind(
+        &frames,
+        &["cssRules", "name", "length"],
+        &["appendRule", "deleteRule", "findRule"],
+        cx,
+    )?;
+    bind(&frame, &["keyText", "style"], &[], cx)?;
+    bind(&namespace, &["namespaceURI", "prefix"], &[], cx)?;
     cx.insert_data(Classes {
+        frames,
+        frame,
+        namespace,
         media_list,
         nested,
         font,

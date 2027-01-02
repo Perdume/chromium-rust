@@ -48,6 +48,13 @@ impl crate::document::BaseDocument {
 
         let root = BlitzNode(self.nodes[self.root_node_id].first_element_child().unwrap());
 
+        // Capture this before flush clears the stylesheet dirty bits. Even
+        // paused animations need new steps after an in-place @keyframes edit.
+        let mut traversal_flags = TraversalFlags::empty();
+        // Attribute edits can also change underlying values used by keyframes.
+        if self.stylist.stylesheets_have_changed() || !self.snapshots.is_empty() {
+            traversal_flags.insert(TraversalFlags::ForCSSRuleChanges);
+        }
         self.stylist
             .flush(&guards)
             .process_style(root, Some(&self.snapshots));
@@ -57,7 +64,7 @@ impl crate::document::BaseDocument {
 
         // Build the style context used by the style traversal
         let context = SharedStyleContext {
-            traversal_flags: TraversalFlags::empty(),
+            traversal_flags,
             stylist: &self.stylist,
             options: GLOBAL_STYLE_DATA.options.clone(),
             guards,

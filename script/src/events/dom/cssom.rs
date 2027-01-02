@@ -109,7 +109,9 @@ fn nullable_string(v: &JsValue, cx: &mut Context) -> JsResult<String> {
 }
 
 pub(super) fn set_text(o: &JsObject, text: &JsString, cx: &mut Context) -> JsResult<()> {
-    let answer = request(json!({"op":"text","css":text.to_std_string_lossy()}))?;
+    let answer = request(
+        json!({"op":"text","keyframe":sheets::rules::is_keyframe(o),"css":text.to_std_string_lossy()}),
+    )?;
     if let Some(s) = answer.as_str() {
         commit(o, s, cx)?
     }
@@ -164,7 +166,9 @@ impl Declaration {
                 .and_then(|h| h.nodes.try_borrow().ok()?.iter().position(|el| el == o));
             return request(json!({"op":"computed","slot":slot,"property":key,"pseudo":pseudo}));
         }
-        request(json!({"op":op,"css":css(o),"property":key}))
+        request(
+            json!({"op":op,"keyframe":sheets::rules::is_keyframe(o),"css":css(o),"property":key}),
+        )
     }
     fn get(&self, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         if key.is_empty() {
@@ -181,7 +185,7 @@ impl Declaration {
             return Ok(JsValue::undefined());
         }
         let reply = request(
-            json!({"op":if removed{"remove"}else{"set"},"css":css(o),"property":key,"value":value,"important":important}),
+            json!({"op":if removed{"remove"}else{"set"},"keyframe":sheets::rules::is_keyframe(o),"css":css(o),"property":key,"value":value,"important":important}),
         )?;
         let updated = if removed { &reply[0] } else { &reply };
         if let Some(text) = updated.as_str() {

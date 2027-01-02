@@ -3,8 +3,16 @@
 use super::*;
 use style::{
     shared_lock::{SharedRwLock, SharedRwLockReadGuard, ToCssWithGuard},
+    stylesheets::keyframes_rule::{Keyframe, KeyframeSelectors},
     stylesheets::{AllowImportRules, CssRule, CssRules, RulesMutateError, StylesheetContents},
 };
+
+fn frame(rule: &Keyframe, guard: &SharedRwLockReadGuard) -> Option<Value> {
+    use style_traits::ToCss;
+    let mut css = CssStringWriter::new();
+    rule.block.read_with(guard).to_css(&mut css).ok()?;
+    Some(json!({"kind":8, "head":rule.selector.to_css_string(), "declarations":css}))
+}
 
 fn encode(rule: &CssRule, guard: &SharedRwLockReadGuard, depth: usize) -> Option<Value> {
     use style_traits::ToCss;
@@ -20,6 +28,32 @@ fn encode(rule: &CssRule, guard: &SharedRwLockReadGuard, depth: usize) -> Option
             entry["declarations"] = json!(css);
             entry["head"] = json!(cssparser::ToCss::to_css_string(&rule.selectors));
             rule.rules.as_ref().map(|r| r.read_with(guard))
+        }
+        CssRule::Keyframes(lock) => {
+            let group = lock.read_with(guard);
+            entry["head"] = json!(group.name.as_atom().to_string());
+            entry["prefixed"] = json!(group.vendor_prefix.is_some());
+            entry["rules"] = Value::Array(
+                group
+                    .keyframes
+                    .iter()
+                    .map(|f| frame(f.read_with(guard), guard))
+                    .collect::<Option<Vec<_>>>()?,
+            );
+            None
+        }
+        CssRule::Namespace(ns) => {
+            let mut css = CssStringWriter::new();
+            rule.to_css(guard, &mut css).ok()?;
+            entry["text"] = json!(css);
+            entry["prefix"] = json!(
+                ns.prefix
+                    .as_ref()
+                    .map(|p| p.0.to_string())
+                    .unwrap_or_default()
+            );
+            entry["uri"] = json!(ns.url.to_string());
+            None
         }
         CssRule::Media(media) => {
             entry["head"] = json!(format!(
@@ -52,6 +86,15 @@ fn encode_list(list: &CssRules, guard: &SharedRwLockReadGuard, depth: usize) -> 
         .map(Value::Array)
 }
 pub(super) fn parse(q: &Value, url: UrlExtraData, quirks: QuirksMode) -> Option<Value> {
+    if q["op"] == "keyText" {
+        use style_traits::ToCss;
+        let mut p = cssparser::Parser::new(q["value"].as_str()?);
+        return Some(Value::String(
+            p.parse_entirely(KeyframeSelectors::parse)
+                .ok()?
+                .to_css_string(),
+        ));
+    }
     let lock = SharedRwLock::new();
     let contents = StylesheetContents::from_str(
         q["css"].as_str()?,
@@ -64,6 +107,11 @@ pub(super) fn parse(q: &Value, url: UrlExtraData, quirks: QuirksMode) -> Option<
         AllowImportRules::No,
         None,
     );
+    if q["op"] == "keyframe" {
+        let parsed = Keyframe::parse(q["value"].as_str()?, &contents, &lock).ok()?;
+        let guard = lock.read();
+        return frame(parsed.read_with(&guard), &guard);
+    }
     let guard = lock.read();
     let rules = contents.rules.read_with(&guard);
     if q["op"] == "sheet" {

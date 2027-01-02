@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>달맞이 해안선 · 저녁 열차</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#f9ead1;background:#102338;font:16px sans-serif}
+main{max-width:744px;width:89%;margin:38px auto}
+header,footer{display:flex;justify-content:space-between;align-items:center}
+header{padding-bottom:16px;border-bottom:1px solid #506073}
+b,code{font:bold 12px monospace;letter-spacing:2px}
+b{color:#ffc87e}h1{font-size:32px;letter-spacing:-1px;margin:0}
+section{margin:22px 0;position:relative;height:360px;overflow:hidden;background:linear-gradient(#335787,#af828b 43%,#ffb781 70%)}
+section *{position:absolute;display:block}
+.moon{background:#ffebbf;right:17%;top:14%;width:94px;height:94px;border-radius:50%}
+.star{width:3px;height:3px;top:15%;left:20%;background:#ffe7bc;box-shadow:93px 33px #ffc999,150px -6px #fff5ca,280px 54px #ffe7bc,-55px 65px #fff2cc,15px 85px #ffc999,365px 10px #ffdab6,496px -9px #ffc999}
+.sea{bottom:0;height:35%;width:100%;background:linear-gradient(#896e84,#284166 80%)}
+.sea i{left:66%;top:6%;height:3px;width:15%;background:#f6bb8a;box-shadow:-28px 8px #daa08e,10px 17px #daa08e,-6px 28px #d09789,20px 39px #c08c88}
+.hill{bottom:32%;width:85%;height:47%;background:#504c70;border-radius:50%}
+.far{left:-40%;bottom:29%;transform:rotate(12deg)}
+.near{left:-35%;bottom:20%;background:#263b59;transform:rotate(12deg)}
+.point{right:-57%;bottom:22%;height:38%;background:#383e5d;transform:rotate(-14deg)}
+.bridge{bottom:0;height:66px;width:100%;background:repeating-linear-gradient(90deg,transparent 0px,transparent 58px,#132941 58px,#132941 76px,transparent 76px,transparent 118px);border-top:12px solid #132941}
+.bridge:before{content:"";display:block;border-top:3px solid #ecaa7f}
+.train{height:54px;width:302px;bottom:66px;left:0;animation:ride 8s linear infinite}
+.car{width:148px;height:45px;top:0;background:#f5ce9f;border-radius:5px;border-top:5px solid #ef895b;border-bottom:9px solid #dd6642}
+.car:first-child{border-top-left-radius:19px}
+.car:last-child{right:0;border-top-right-radius:32px}
+.car span{position:static;display:flex;gap:6px;margin:6px 14px}
+.car em{position:static;width:15px;height:18px;background:#21344b;border-radius:2px}
+.car em:nth-child(3n+2){background:#fffbbe}
+.car:after{content:"";display:block;position:absolute;bottom:-18px;left:20px;width:27px;height:9px;border-radius:0 0 6px 6px;background:#152237;box-shadow:80px 0 #152237}
+@keyframes ride{from{left:0;transform:translateX(-100%)}to{left:100%;transform:translateX(0)}}
+footer{border-top:1px solid #506073;padding-top:20px}
+footer strong{font-size:20px;display:block}time{font:bold 14px monospace;color:#ffc87e}
+.route{height:2px;background:#7b8290;flex:1;margin:0 32px;position:relative}
+.route:after{content:"";display:block;position:absolute;top:-5px;width:12px;height:12px;background:#ffbe74;border-radius:50%;animation:position 8s linear infinite}
+@keyframes position{from{left:0}to{left:100%}}
+@media(max-width:540px){main{margin:24px auto}h1{font-size:23px}b{font-size:10px}code{display:none}section{height:306px}.moon{width:68px;height:68px}footer strong{font-size:17px}.route{margin:0 18px}}
+</style>
+<main>
+<header><h1>달맞이 해안선</h1><b>COASTAL RAIL</b><code>NO. 018</code></header>
+<section aria-label="달이 뜬 바닷가 철교를 지나는 저녁 열차">
+<div class="moon"></div><div class="star"></div><div class="sea"><i></i></div>
+<div class="hill far"></div><div class="hill point"></div><div class="hill near"></div>
+<div class="bridge"></div><div class="train"><i class="car"><span><em></em><em></em><em></em><em></em><em></em><em></em></span></i><i class="car"><span><em></em><em></em><em></em><em></em><em></em><em></em></span></i></div>
+</section>
+<footer><div><strong>송정</strong><time>18:20</time></div><div class="route"></div><div><strong>미포</strong><time>18:45</time></div></footer>
+</main>
+</html>

@@ -2980,6 +2980,12 @@ impl BaseDocument {
         self.frame_time - self.time_origin
     }
 
+    /// Whether CSS animations or transitions need another frame. Unlike
+    /// is_animating, a static canvas does not keep the browser awake.
+    pub fn needs_css_frame(&self) -> bool {
+        self.has_active_animations
+    }
+
     pub fn is_animating(&self) -> bool {
         #[cfg(feature = "custom-widget")]
         let custom_widget_is_animating = self.custom_widget_nodes.iter().any(|&node_id| {

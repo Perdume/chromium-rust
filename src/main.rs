@@ -199,7 +199,11 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
     // Timer callbacks and network responses can start more loads. The
     // virtual budget is an absolute deadline for this document.
     loop {
-        script::pump(&mut page, opts.virtual_time_budget.unwrap_or(0))?;
+        if script::pump(&mut page, opts.virtual_time_budget.unwrap_or(0))? {
+            // Start effects introduced by the last callback at its timestamp,
+            // before moving on to the requested capture time.
+            page.resolve();
+        }
         if !page.module_pending() && !script::fetching(&page) {
             break;
         }
@@ -210,6 +214,11 @@ fn headless(engine: &Engine, opts: Options) -> Result<(), Box<dyn std::error::Er
             page.poll_scripts();
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    // CSS-only documents may have no timers or even no script worker.
+    // Sample at the requested absolute deadline after the initial layout.
+    if let Some(ms) = opts.virtual_time_budget {
+        page.advance_frame(Duration::from_millis(u64::from(ms)));
     }
     let rgba = page.render(opts.width, opts.height, 1.);
     println!("{}\n{}", page.title, page.text());

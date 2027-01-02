@@ -1,4 +1,4 @@
-# Chromium Rust 0.73.0
+# Chromium Rust 0.74.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -226,6 +226,15 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 ```sh
 ./chromium-rust --file examples/sheets.html --width 840 --height 620
+```
+
+0.74.0에서는 CSS 애니메이션이 보이는 탭에서 시간에 따라 움직입니다. 스크립트에서 `CSSKeyframesRule`의 키프레임을 추가하거나 삭제하고 `keyText`와 선언을 수정할 수 있습니다. 가상 시간으로 캡처할 때는 스크립트를 꺼도 지정한 시점의 프레임을 그립니다. 애니메이션 이벤트 전달과 Web Animations API는 아직 지원하지 않습니다.
+
+[달맞이 해안선](examples/animation.html)은 HTML과 CSS로 그린 열차가 8초마다 철교를 건넙니다. 두 번째 명령은 출발 4초 후의 장면을 저장합니다.
+
+```sh
+./chromium-rust --no-script --file examples/animation.html --width 840 --height 600
+./chromium-rust --no-script --file examples/animation.html --width 840 --height 600 --virtual-time-budget=4000 --screenshot coast.png
 ```
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.

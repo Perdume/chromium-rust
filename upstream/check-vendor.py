@@ -10,10 +10,10 @@ import tarfile
 PACKAGES = {
     "202a9a53d71ee689f532dc79e7ebc969a0f33c22718943166c4b552597ba5c78": (
         "stylo", "0.26.0",
-        {"Cargo.toml", "font_face.rs", "stylesheets/supports_rule.rs"},
+        {"Cargo.toml", "font_face.rs", "stylesheets/supports_rule.rs", "servo/animation.rs"},
     ),
     "a719aaa395e5aeaee64bab0203490092c027ae0e9e5f174dfde85743340383d0": (
-        "blitz-dom", "0.3.0-beta.8", {"src/net.rs", "src/stylo/dom.rs", "assets/default.css", "src/node/serialize.rs", "src/node/element.rs", "src/document.rs", "src/resolved_style.rs", "src/node/node.rs"},
+        "blitz-dom", "0.3.0-beta.8", {"src/net.rs", "src/stylo/dom.rs", "src/stylo/traversal.rs", "assets/default.css", "src/node/serialize.rs", "src/node/element.rs", "src/document.rs", "src/resolved_style.rs", "src/node/node.rs"},
     ),
 }
 
