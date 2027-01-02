@@ -1,4 +1,4 @@
-# Chromium Rust 0.77.0
+# Chromium Rust 0.78.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -261,6 +261,18 @@ console.log(getComputedStyle(box).marginLeft);    // 50px
 ```
 
 `new KeyframeEffect(target, frames, options)`와 `new Animation(effect, document.timeline)`으로도 효과를 만들 수 있습니다. 스타일을 바꾸지 않는 빈 효과에서는 재생 속도와 방향, 반복 시작점, 종료 지연도 계산합니다. 실제 속성을 그리는 효과의 속도는 1배로 고정되며, 반복 시작점 변경, 종료 지연, 무한 길이와 활성 시간이 0인 상태로의 전환에는 제한이 있습니다. CSS에서 시작한 효과에 `updateTiming()`을 적용하는 기능, `Animation.effect` 교체, 하위 트리 조회, `reverse()`와 `cancel()`은 지원하지 않습니다. `ready`는 즉시 이행하며 `pending`은 항상 거짓입니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다.
+
+0.78.0에서는 `getKeyframes()`로 각 키프레임의 속성과 계산된 위치를 읽을 수 있습니다. 스크립트로 만든 효과는 `setKeyframes()`로 키프레임을 교체하거나 `target`을 바꿔 다른 요소로 옮길 수 있습니다. 위 예제를 이어 실행하면 일시정지 위치는 500ms로 유지됩니다.
+
+```js
+effect.setKeyframes({ marginLeft: ["0px", "120px", "400px"] });
+console.log(effect.getKeyframes().map(frame => frame.computedOffset)); // [0, 0.5, 1]
+console.log(getComputedStyle(box).marginLeft); // 60px
+effect.target = null; // 화면에서 효과를 분리
+effect.target = box;  // 같은 위치에서 다시 표시
+```
+
+CSS 애니메이션에서는 규칙에 명시된 키프레임을 읽을 수 있습니다. CSS 효과의 대상 변경과 키프레임 교체, 전환의 키프레임 조회, 가상 요소 지정, 덧셈과 누적 방식의 합성 렌더링은 지원하지 않습니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

@@ -1540,3 +1540,26 @@ fn effect_timing_chromium_baseline() {
         ),
     );
 }
+
+#[test]
+fn effect_frames_wpt() {
+    run_wpt(
+        "effect-frames",
+        &[
+            ("composite.html", 4),
+            ("constructor.html", 175),
+            ("copy-constructor.html", 5),
+            ("getKeyframes.html", 1),
+            ("processing-a-keyframes-argument-001.html", 73),
+            ("processing-a-keyframes-argument-002.html", 7),
+            ("setKeyframes.html", 80),
+        ],
+        &[
+            "../../testcommon.js",
+            "../../resources/easing-tests.js",
+            "../../resources/keyframe-tests.js",
+            "../../resources/keyframe-utils.js",
+        ],
+        345,
+    );
+}

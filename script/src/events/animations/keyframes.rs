@@ -9,7 +9,10 @@ pub(super) struct Effect {
     pub animation: Option<JsObject>,
     #[unsafe_ignore_trace]
     pub timing: Timing,
-    pub css: String,
+    #[unsafe_ignore_trace]
+    pub frames: frames::Frames,
+    pub composite: String,
+    pub iteration_composite: String,
 }
 
 #[derive(Trace, Finalize, JsData)]
@@ -103,13 +106,17 @@ impl Class for Effect {
     fn data_constructor(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<Self> {
         let first = required(args, 0)?;
         if let Some(o) = first.as_object()
-            && let Some(e) = o.downcast_ref::<Effect>()
+            && o.is::<Effect>()
         {
+            refresh_rule(&o, cx)?;
+            let e = o.downcast_ref::<Effect>().unwrap();
             return Ok(Self {
                 target: e.target.clone(),
                 animation: None,
                 timing: e.timing.clone(),
-                css: e.css.clone(),
+                frames: e.frames.clone(),
+                composite: e.composite.clone(),
+                iteration_composite: e.iteration_composite.clone(),
             });
         }
         let target = if first.is_null_or_undefined() {
@@ -123,12 +130,15 @@ impl Class for Effect {
         };
         let frames = required(args, 1)?;
         let timing = Timing::default().parse(args.get_or_undefined(2), cx)?;
-        let css = create::frames(frames, cx)?;
+        let (composite, iteration_composite) = options(args.get_or_undefined(2), cx)?;
+        let frames = frames::Frames::parse(frames, cx)?;
         Ok(Self {
             target,
             animation: None,
             timing,
-            css,
+            frames,
+            composite,
+            iteration_composite,
         })
     }
     fn init(class: &mut ClassBuilder<'_>) -> JsResult<()> {
@@ -146,7 +156,93 @@ impl Class for Effect {
             }),
         )
         .build();
-        class.accessor(js_string!("target"), Some(getter), None, ACCESS);
+        let setter = FunctionObjectBuilder::new(
+            class.context().realm(),
+            NativeFunction::from_copy_closure(|this, args, cx| {
+                let obj = receiver(this)?;
+                let v = args.get_or_undefined(0);
+                let target = if v.is_null_or_undefined() {
+                    None
+                } else {
+                    let el = dom::node(v)?;
+                    if dom::kind(&el) != 1 {
+                        return Err(invalid("Expected Element"));
+                    }
+                    Some(el)
+                };
+                let frames = {
+                    let e = obj.downcast_ref::<Effect>().unwrap();
+                    if e.target == target {
+                        return Ok(JsValue::undefined());
+                    }
+                    e.frames.clone()
+                };
+                replace(&obj, frames, target, cx)?;
+                Ok(JsValue::undefined())
+            }),
+        )
+        .length(1)
+        .build();
+        class.accessor(js_string!("target"), Some(getter), Some(setter), ACCESS);
+        class.method(
+            js_string!("getKeyframes"),
+            0,
+            NativeFunction::from_copy_closure(|this, _, cx| {
+                let obj = receiver(this)?;
+                refresh_rule(&obj, cx)?;
+                let e = obj.downcast_ref::<Effect>().unwrap();
+                Ok(e.frames.array(cx))
+            }),
+        );
+        class.method(
+            js_string!("setKeyframes"),
+            1,
+            NativeFunction::from_copy_closure(|this, args, cx| {
+                let obj = receiver(this)?;
+                let frames = frames::Frames::parse(required(args, 0)?, cx)?;
+                let target = obj.downcast_ref::<Effect>().unwrap().target.clone();
+                replace(&obj, frames, target, cx)?;
+                Ok(JsValue::undefined())
+            }),
+        );
+        for (name, iter) in [("composite", false), ("iterationComposite", true)] {
+            let get = FunctionObjectBuilder::new(
+                class.context().realm(),
+                NativeFunction::from_copy_closure(move |this, _, _| {
+                    let obj = receiver(this)?;
+                    let e = obj.downcast_ref::<Effect>().unwrap();
+                    Ok(JsString::from(if iter {
+                        e.iteration_composite.as_str()
+                    } else {
+                        e.composite.as_str()
+                    })
+                    .into())
+                }),
+            )
+            .build();
+            let set = FunctionObjectBuilder::new(
+                class.context().realm(),
+                NativeFunction::from_copy_closure(move |this, args, cx| {
+                    let obj = receiver(this)?;
+                    let word = args
+                        .get_or_undefined(0)
+                        .to_string(cx)?
+                        .to_std_string_lossy();
+                    if matches!(word.as_str(), "replace" | "accumulate") || !iter && word == "add" {
+                        let mut e = obj.downcast_mut::<Effect>().unwrap();
+                        if iter {
+                            e.iteration_composite = word
+                        } else {
+                            e.composite = word
+                        }
+                    }
+                    Ok(JsValue::undefined())
+                }),
+            )
+            .length(1)
+            .build();
+            class.accessor(JsString::from(name), Some(get), Some(set), ACCESS);
+        }
         Ok(())
     }
 }
@@ -179,7 +275,9 @@ pub(super) fn get(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
             target: owner,
             animation: Some(obj.clone()),
             timing,
-            css: String::new(),
+            frames: Default::default(),
+            composite: "replace".into(),
+            iteration_composite: "replace".into(),
         },
         cx,
     )?;
@@ -190,4 +288,161 @@ pub(super) fn get(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
         .unwrap()
         .keyframes = Some(key.clone());
     Ok(key.into())
+}
+
+pub(super) fn options(v: &JsValue, cx: &mut Context) -> JsResult<(String, String)> {
+    let mut composite = "replace".to_owned();
+    let mut iteration = composite.clone();
+    if let Some(o) = v.as_object() {
+        let c = o.get(js_string!("composite"), cx)?;
+        if !c.is_undefined() {
+            composite = frames::composite(&c, false, cx)?
+        }
+        let c = o.get(js_string!("iterationComposite"), cx)?;
+        if !c.is_undefined() {
+            iteration = frames::composite(&c, false, cx)?;
+            if iteration == "add" {
+                return Err(invalid("Invalid iteration composite"));
+            }
+        }
+    }
+    Ok((composite, iteration))
+}
+
+fn refresh_rule(obj: &JsObject, cx: &mut Context) -> JsResult<()> {
+    let animation = obj.downcast_ref::<Effect>().unwrap().animation.clone();
+    let Some(a) = animation else { return Ok(()) };
+    let (target, id) = {
+        let data = a.downcast_ref::<Target>().unwrap();
+        let e = data.effect.as_ref().unwrap();
+        if e.kind != 1 {
+            return Ok(());
+        }
+        (e.owner.clone(), e.id)
+    };
+    if let (Some(node), Some(id)) = (target, id) {
+        let result =
+            dom::fonts::effect_query(&node, Some(serde_json::json!({"readFrames":id})), cx)?;
+        if let Some(list) = result.get("keyframes") {
+            obj.downcast_mut::<Effect>().unwrap().frames = frames::Frames::from_rule(list);
+        }
+    }
+    Ok(())
+}
+
+// Replacement and retargeting share one commit point. Validate the new
+// program before unlinking the old owner. A newly created renderer effect
+// must inherit the previous position and play state, even when paused.
+fn replace(
+    obj: &JsObject,
+    frames: frames::Frames,
+    target: Option<JsObject>,
+    cx: &mut Context,
+) -> JsResult<()> {
+    let animation = obj.downcast_ref::<Effect>().unwrap().animation.clone();
+    let Some(a) = animation else {
+        let mut data = obj.downcast_mut::<Effect>().unwrap();
+        data.frames = frames;
+        data.target = target;
+        return Ok(());
+    };
+    playback::sync(&a, None, cx)?;
+    let css = frames.stylesheet();
+    let painted = !css.is_empty() && target.is_some();
+    let (old, changed, position, playing, running, track) = {
+        let mut data = a.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        if e.kind != 0 {
+            return Err(exception::create("NotSupportedError", cx)?);
+        }
+        let old = e.owner.clone();
+        let changed = old != target || painted != e.program.is_some();
+        let name = if changed {
+            create::next_name()
+        } else {
+            e.name.to_std_string_lossy()
+        };
+        let program = if painted {
+            if e.rate != 1. {
+                return Err(exception::create("NotSupportedError", cx)?);
+            }
+            Some((
+                format!("@keyframes {name} {{{css}}}"),
+                create::declaration_for(&name, &e.timing)?,
+            ))
+        } else {
+            None
+        };
+        if changed {
+            if e.program.is_some()
+                && e.state != "idle"
+                && let Some(owner) = &old
+            {
+                retire(owner, &e.name);
+            }
+            e.name = name.as_str().into();
+        }
+        e.program = program;
+        e.owner = target.clone();
+        e.model_only = !painted || e.timing.active() == 0.;
+        if changed {
+            e.id = None;
+            e.timeline_ms = playback::now(cx);
+        }
+        (
+            old,
+            changed,
+            e.current_ms,
+            e.state != "paused",
+            e.state != "idle",
+            e.model_only && e.callbacks.is_some(),
+        )
+    };
+    if old != target {
+        if let Some(o) = &old {
+            o.downcast_mut::<Target>()
+                .unwrap()
+                .effects
+                .retain(|item| item != &a);
+        }
+        if let Some(o) = &target {
+            o.downcast_mut::<Target>().unwrap().effects.push(a.clone());
+        }
+    }
+    {
+        let mut data = obj.downcast_mut::<Effect>().unwrap();
+        data.frames = frames;
+        data.target = target.clone();
+    }
+    if track {
+        playback::track(&a, cx);
+    }
+    if !running {
+        return Ok(());
+    }
+    if !painted && changed {
+        if let Some(o) = old {
+            dom::fonts::effect_query(&o, None, cx)?;
+        }
+    } else if painted
+        && playback::sync(&a, None, cx)?
+        && changed
+        && let Some(time) = position
+    {
+        let id = a
+            .downcast_ref::<Target>()
+            .unwrap()
+            .effect
+            .as_ref()
+            .unwrap()
+            .id;
+        if let Some(id) = id {
+            playback::sync(
+                &a,
+                Some(serde_json::json!({"id":id,"time":time/1000.,"playing":playing})),
+                cx,
+            )?;
+        }
+    }
+    Ok(())
 }

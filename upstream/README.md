@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,470개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,483개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -40,6 +40,7 @@
 - 0.75.0에서 `src/document.rs`가 요소에 적용된 전환과 애니메이션의 이름 및 재생 상태를 반환합니다. `src/stylo/animations.rs`는 음수 지연 시간의 절댓값을 `transitionrun`의 경과 시간에 반영합니다.
 - 0.76.0에서 `src/document.rs`는 대상 요소와 효과 식별자를 확인한 뒤 재생 위치를 갱신합니다. 스크립트로 끝낸 전환은 재생을 위해 문서당 최대 256개를 보관하며 같은 속성에 새 전환이 있으면 복원하지 않습니다. `src/stylo/animations.rs`는 반복 경계를 넘을 때 Stylo의 일괄 계산을 사용합니다.
 - 0.77.0에서 같은 조회 결과에 지연, 지속 시간, 반복 횟수, 채우기 방식, 재생 방향과 이징을 추가했습니다. CSS 애니메이션은 키프레임 단위로 이징을 적용하므로 효과 전체의 이징은 선형으로 표시합니다.
+- 0.78.0에서는 `document.rs`의 `css_keyframes`가 효과 ID로 현재 적용된 CSS 규칙을 찾아 명시적 위치와 선언을 반환합니다.
 - [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 열 개의 차이를 출력합니다.
 
 ## 원본과의 대응
@@ -271,6 +272,7 @@ done
 ./upstream/compare-effect-events.sh ../reference
 ./upstream/compare-playback.sh ../reference
 ./upstream/compare-iteration.sh ../reference
+./upstream/compare-offsets.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -446,6 +448,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `compare-effect-events.sh`는 `animation/css/css_animations.cc`의 `StartTimeFromDelay`, `IntervalStart`, `IntervalEnd`, `IterationElapsedTime`을 추출해 컴파일합니다. 지연 4종, 재생 시간 3종, 반복 횟수 3종의 조합마다 JavaScript가 받은 이벤트별 경과 시간을 비교합니다. 정확한 이진 소수를 사용하며 정방향, 종료 지연과 반복 시작 오프셋이 0인 경우를 검사합니다.
 - `compare-playback.sh`는 Blink `animation/animation.cc`의 `CalculateStartTime`과 `CalculateCurrentTime`을 추출해 컴파일합니다. 활성 문서 타임라인, 재생 속도 1, 밀리초 단위 실수로 범위를 제한했습니다. 시각 6개와 설정값 6개를 조합한 36건에서 Rust 브라우저가 JavaScript로 값을 설정하고 읽은 결과와 대조합니다.
 - `compare-iteration.sh`는 `animation/timing_calculations.cc`에서 허용 오차 함수와 진행률, 반복 인덱스, 방향 계산 함수를 추출해 컴파일합니다. 밀리초 단위 시간과 세 구간, 지속 시간 4종, 횟수 6종, 시작점 4종과 방향 4종을 조합한 2,688개 입력을 Rust와 대조합니다. 입력으로 주어진 구간과 활성 시간의 계산은 이 비교에 포함되지 않습니다.
+- `compare-offsets.sh`는 `animation/keyframe_effect_model.cc`의 `KeyframeEffectModelBase::GetComputedOffsets`를 추출합니다. 키프레임 0~6개에 위치 생략과 숫자 0, 0.125, 0.5, 0.9, 1을 조합해 순서가 유효한 4,424개 입력을 비교합니다. 스크롤 타임라인의 이름 있는 범위는 제외합니다.
 - `compare-keyframes.sh`는 Blink의 `StyleRuleKeyframes::FindKeyframeIndex`, `StyleRuleKeyframe::CssText`, `CSSKeyframesRule::cssText` 본문을 컴파일합니다. 정규화한 선택자 5종을 네 자리씩 배치한 625개 블록의 직렬화와 3,125번의 검색을 대조합니다. 입력 파싱과 이름 이스케이프는 비교 대상에서 제외했습니다. 이름은 `slide`로 고정합니다.
 - `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
@@ -663,6 +666,18 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 원본 `web-animations/timing-model/animation-effects` 문서 5개의 127건과 `interfaces/AnimationEffect/updateTiming.html`의 68건이 통과했습니다. `tests/scripts/dom.rs`가 원본 파일과 도우미를 읽어 검사합니다. 별도로 `getComputedTiming.html`의 41건 중 26건이 통과하고 15건은 `startTime` 값이 없어 실패합니다. 원본 `getComputedTiming-expected.txt`에 기록된 실패 이름과 오류 메시지가 모두 같은지 대조합니다. `src/engine.rs`는 CSS 애니메이션과 전환의 계산값 및 스타일, 일시정지 뒤 종료 시각, 재생 시간 변경에 따른 실제 픽셀 위치를 확인합니다.
 
 실제 속성이 있는 스크립트 효과는 재생 속도 1, 반복 시작점 0, 종료 지연 0과 유한한 지속 시간으로 제한됩니다. 이 효과의 활성 시간을 0과 양수 사이에서 바꾸는 기능과 CSS에서 시작한 효과의 시간 설정 변경은 지원하지 않습니다. 키프레임 합성 및 편집, 효과 재할당, 임의 타임라인, 비동기 준비 절차와 자연 종료한 전환의 재생에도 한계가 있습니다. 이징과 렌더링의 수치 오차는 모든 곡선에 대해 검증하지 않았습니다.
+
+### Web Animations 키프레임 읽기와 교체
+
+| Chromium 156 Blink 원본 | 0.78.0의 Rust 구현 범위 |
+| --- | --- |
+| `animation/effect_input.cc`, `animation/base_keyframe.idl`, `animation/base_property_indexed_keyframe.idl` | `script/src/events/animations/frames.rs`에서 순회 가능한 입력과 속성별 배열을 구분하고 속성 접근 순서, 위치, 이징과 합성 옵션을 검사합니다. `src/script/cssom.rs`에서 속성값과 숫자형 CSS 계산식을 파싱합니다. |
+| `animation/string_keyframe.cc`, `animation/keyframe_effect_model.cc` | `frames.rs`에서 빠진 위치를 분배하고 입력의 위치와 계산된 위치를 별도로 보존합니다. 조회할 때마다 새 객체를 반환합니다. CSS 애니메이션은 Stylo가 찾은 규칙의 명시적 선언을 다시 읽습니다. |
+| `animation/keyframe_effect.cc` | `keyframes.rs`에서 복사, `getKeyframes()`, `setKeyframes()`와 대상 변경을 처리합니다. `create.rs`와 `animations.rs`는 대상을 옮길 때 렌더러의 규칙 이름을 새로 할당하고 이전 대상의 지연된 내부 이벤트를 걸러 냅니다. |
+
+`web-animations/interfaces/KeyframeEffect`에서 확인한 문서 11개 중 7개 문서의 345건이 통과했습니다. `tests/scripts/dom.rs`에서 생성자 175건, 복사 5건, 합성 옵션 4건, 조회 1건, 키프레임 교체 80건과 입력 처리 80건을 검사합니다. `src/engine.rs`에서는 CSS 규칙 수정 후 재조회, 잘못된 위치 입력 시 기존 효과 보존, 대상 분리와 재연결 후 재생 상태, 이벤트와 화면 픽셀을 확인합니다.
+
+남은 문서는 `copy-constructor-revert-layer.html`, `iterationComposite.html`, `style-change-events.html`, `target.html`입니다. 취소, 누적 합성, 스타일 변경 시점, 가상 요소 및 다른 문서에 대한 동작이 불완전합니다. `composite`와 `iterationComposite`는 설정을 읽고 쓰는 범위까지만 구현했습니다. CSS에서 시작한 효과의 키프레임 교체와 대상 변경, 전환의 키프레임 조회, 생략된 CSS 양 끝점 생성은 지원하지 않습니다. 스크립트 입력의 시퀀스와 속성별 배열을 합친 키프레임 수는 각각 1,024개로 제한합니다.
 
 ### 라이선스
 

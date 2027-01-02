@@ -3088,6 +3088,35 @@ impl BaseDocument {
         true
     }
 
+    /// Read explicit CSS keyframes from the active rule for this element.
+    /// Omit synthetic endpoints whose values come from the underlying style.
+    pub fn css_keyframes(&self, id: NodeId, effect: u64) -> Vec<(f64, Vec<(String, String)>)> {
+        use style::stylesheets::keyframes_rule::KeyframesStepValue;
+        let Some(node) = self.nodes.get(id) else { return Vec::new() };
+        let key = AnimationSetKey::new_for_non_pseudo(node.opaque());
+        let sets = self.animations.sets.read();
+        let Some(animation) = sets.get(&key).and_then(|s|
+            s.animations.iter().find(|a| a.effect_id == effect)) else { return Vec::new() };
+        let Some(rule) = self.stylist.lookup_keyframes(&animation.name, BlitzNode(node)) else {
+            return Vec::new();
+        };
+        let guard = self.guard.read();
+        rule.steps.iter().filter_map(|step| {
+            let KeyframesStepValue::Declarations { block } = &step.value else { return None };
+            let values = block.read_with(&guard).normal_declaration_iter().filter_map(|decl| {
+                let name = decl.id().name().into_owned();
+                if !decl.id().is_animatable() &&
+                    !matches!(name.as_str(), "animation-timing-function" | "animation-composition") {
+                    return None;
+                }
+                let mut value = style_traits::CssStringWriter::new();
+                decl.to_css(&mut value).ok()?;
+                Some((name, value))
+            }).collect();
+            Some((step.start_offset.percentage.0 as f64, values))
+        }).collect()
+    }
+
     /// CSS effects on the element itself after the latest style traversal.
     /// Each entry carries identity and local/end times, followed by timing
     /// parameters (seconds, count, fill, direction, effect-level easing).

@@ -1,127 +1,8 @@
 // Convert JS keyframes to private renderer rules. Only serialize values
 // accepted by the same single-property parser used for CSSKeyframeRule.
 use super::*;
-use boa_engine::builtins::object::OrdinaryObject;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
-
-fn items(obj: &JsObject, cx: &mut Context) -> JsResult<Vec<JsValue>> {
-    let len = JsArray::from_object(obj.clone())?.length(cx)?;
-    if len > 1024 {
-        return Err(invalid("Too many keyframes"));
-    }
-    (0..len as u32).map(|i| obj.get(i, cx)).collect()
-}
-
-fn entries(obj: &JsObject, cx: &mut Context) -> JsResult<Vec<(String, JsValue)>> {
-    let mut fields = vec![];
-    for key in obj.own_property_keys(cx)? {
-        let value = JsValue::from(key.clone());
-        if !value.is_string()
-            || !OrdinaryObject::property_is_enumerable(
-                &obj.clone().into(),
-                std::slice::from_ref(&value),
-                cx,
-            )?
-            .to_boolean()
-        {
-            continue;
-        }
-        let name = value.to_string(cx)?.to_std_string_lossy();
-        if name == "offset" || name == "composite" {
-            continue;
-        }
-        let property = match name.as_str() {
-            "easing" => "animation-timing-function".into(),
-            "cssOffset" => "offset".into(),
-            "cssFloat" => "float".into(),
-            _ => {
-                let Some(name) = dom::cssom::property_name(&name) else {
-                    continue;
-                };
-                name
-            }
-        };
-        fields.push((property, obj.get(key, cx)?));
-    }
-    Ok(fields)
-}
-fn declaration(key: &str, value: &JsValue, cx: &mut Context) -> JsResult<String> {
-    if !dom::cssom::active(cx) {
-        return Err(exception::create("NotSupportedError", cx)?);
-    }
-    let value = value.to_string(cx)?.to_std_string_lossy();
-    let css = dom::cssom::request(
-        json!({"op":"set","keyframe":true,"css":"","property":key,"value":value,"important":false}),
-    )?;
-    Ok(css.as_str().unwrap_or_default().to_owned())
-}
-
-pub(super) fn frames(value: &JsValue, cx: &mut Context) -> JsResult<String> {
-    let Some(source) = value.as_object() else {
-        if value.is_null_or_undefined() {
-            return Ok(String::new());
-        }
-        return Err(invalid("Expected keyframes"));
-    };
-    let mut rows: Vec<(Option<f64>, String)> = vec![];
-    if source.is_array() {
-        for frame in items(&source, cx)? {
-            let obj = frame
-                .as_object()
-                .ok_or_else(|| invalid("Expected keyframe object"))?;
-            let offset = obj.get(js_string!("offset"), cx)?;
-            let offset = if offset.is_null_or_undefined() {
-                None
-            } else {
-                Some(offset.to_number(cx)?)
-            };
-            let mut css = String::new();
-            for (key, value) in entries(&obj, cx)? {
-                css.push_str(&declaration(&key, &value, cx)?)
-            }
-            rows.push((offset, css));
-        }
-    } else {
-        for (key, value) in entries(&source, cx)? {
-            let vals = if let Some(arr) = value.as_object().filter(|o| o.is_array()) {
-                items(&arr, cx)?
-            } else {
-                vec![value]
-            };
-            let n = vals.len();
-            for (i, value) in vals.into_iter().enumerate() {
-                let offset = if n < 2 { 1. } else { i as f64 / (n - 1) as f64 };
-                rows.push((Some(offset), declaration(&key, &value, cx)?));
-            }
-        }
-        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    }
-    if rows.is_empty() {
-        return Ok(String::new());
-    }
-    let n = rows.len();
-    if n > 1 && rows[0].0.is_none() {
-        rows[0].0 = Some(0.);
-    }
-    rows[n - 1].0.get_or_insert(1.);
-    let mut start = 0;
-    for i in 0..n {
-        let Some(end) = rows[i].0 else { continue };
-        let from = rows[start].0.unwrap();
-        if !(0.0..=1.).contains(&end) || end < from {
-            return Err(invalid("Invalid keyframe offset"));
-        }
-        for (j, row) in rows[start..i].iter_mut().enumerate() {
-            row.0 = Some(from + (end - from) * j as f64 / (i - start) as f64);
-        }
-        start = i;
-    }
-    Ok(rows
-        .into_iter()
-        .map(|(t, css)| format!("{}% {{{css}}}", t.unwrap() * 100.))
-        .collect())
-}
 
 pub(in crate::events) fn animate(
     node: &JsObject,
@@ -144,13 +25,16 @@ pub(in crate::events) fn animate(
     } else {
         js_string!()
     };
-    let css = frames(input, cx)?;
+    let (composite, iteration_composite) = keyframes::options(options, cx)?;
+    let frames = frames::Frames::parse(input, cx)?;
     let key = keyframes::Effect::from_data(
         keyframes::Effect {
             target: Some(node.clone()),
             animation: None,
             timing,
-            css,
+            frames,
+            composite,
+            iteration_composite,
         },
         cx,
     )?;
@@ -183,17 +67,25 @@ pub(super) fn declaration_for(name: &str, t: &timing::Timing) -> JsResult<String
     ))
 }
 
+pub(super) fn next_name() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("--cr-motion-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 pub(super) fn attach(key: JsObject, running: bool, cx: &mut Context) -> JsResult<JsObject> {
     let (owner, timing, css) = {
         let data = key.downcast_ref::<keyframes::Effect>().unwrap();
         if data.animation.is_some() {
             return Err(invalid("Effect already associated"));
         }
-        (data.target.clone(), data.timing.clone(), data.css.clone())
+        (
+            data.target.clone(),
+            data.timing.clone(),
+            data.frames.stylesheet(),
+        )
     };
     let model_only = css.is_empty() || owner.is_none();
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    let name = format!("--cr-motion-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let name = next_name();
     let item = make::<0>(&name, "", if running { "running" } else { "idle" }, cx)?;
     {
         let mut data = item.downcast_mut::<Target>().unwrap();

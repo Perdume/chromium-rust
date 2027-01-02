@@ -1,8 +1,8 @@
 Chromium Rust, upstream source notices
 
-Rust translations and modifications for chromium-rust 0.77.0.
+Rust translations and modifications for chromium-rust 0.78.0.
 Blitz DOM 0.3.0-beta.8, modified for font requests, form states, HTML serialization,
-shadow and adopted stylesheets, resolved CSS values, animation updates, CSS effect queries, playback controls, effect timing and
+shadow and adopted stylesheets, resolved CSS values, animation updates, CSS effect queries, playback controls, effect timing, CSS keyframe queries and
 pointer hit testing, is included
 under the MIT terms in paint/LICENSE-MIT. The default stylesheet retains
 its Mozilla Public License 2.0 notice. See STYLO-LICENSE-MPL-2.0 and
@@ -15980,5 +15980,25 @@ third_party/blink/renderer/core/animation/effect_timing.idl
 
 third_party/blink/renderer/core/animation/optional_effect_timing.idl
 // Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/animation/base_keyframe.idl
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/animation/base_property_indexed_keyframe.idl
+// Copyright 2017 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/animation/string_keyframe.cc
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+third_party/blink/renderer/core/animation/string_keyframe.h
+// Copyright 2014 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.

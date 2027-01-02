@@ -752,6 +752,83 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn animation_retarget_preserves_paused_position_and_suppresses_private_events() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+body{margin:0}div{width:10px;height:10px;background:green;margin-left:10px}
+</style><div></div><div></div><script>
+const [x,y]=document.querySelectorAll('div'),values=[];
+let leaked=0;
+for(const type of ['animationstart','animationcancel','animationend'])
+  document.addEventListener(type,()=>leaked++);
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'}),e=a.effect;
+function read(){
+  values.push([getComputedStyle(x).marginLeft,getComputedStyle(y).marginLeft,
+    x.getAnimations().includes(a),y.getAnimations().includes(a)].join('/'));
+}
+a.pause();a.currentTime=500;read();
+e.setKeyframes({marginLeft:['200px','300px']});read();
+e.target=y;read();e.setKeyframes([]);read();
+e.setKeyframes([{marginLeft:'0px'},{marginLeft:'100px'}]);read();
+e.target=null;read();e.target=x;
+setTimeout(()=>{
+ read();document.title=[...values,a.playState,a.currentTime,leaked].join(' ');
+},100);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "100px/10px/true/false 250px/10px/true/false 10px/250px/false/true ",
+                "10px/10px/false/true 10px/50px/false/true 10px/10px/false/false ",
+                "50px/10px/true/false paused 500 0"
+            )
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 50) * 4;
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(image[at - 4..at], [255; 4]);
+    }
+
+    #[test]
+    fn animation_keyframe_snapshots_follow_stylesheet_changes() {
+        let page = shadow_page(
+            r#"<!doctype html><style>
+@keyframes slide{from{margin-left:0;opacity:0}50%{opacity:0.4}to{margin-left:200px;opacity:1}}
+div{animation:slide 1s linear both}</style><div></div><script>
+const a=document.querySelector('div').getAnimations()[0];a.pause();a.currentTime=500;
+const e=a.effect, f=e.getKeyframes();
+document.styleSheets[0].cssRules[0].cssRules[1].style.opacity='0.8';
+const current=e.getKeyframes();
+document.title=[f.length,f[0].marginLeft,f[1].computedOffset,f[1].opacity,
+    current[1].opacity,current[2].marginLeft,current[2].offset].join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        assert_eq!(page.title, "3/0px/0.5/0.4/0.8/200px/1");
+    }
+
+    #[test]
+    fn animation_invalid_keyframes_preserve_current_effect() {
+        let page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),a=x.animate({marginLeft:['0px','200px']},1000);
+a.pause();a.currentTime=500;
+const e=a.effect,f=e.getKeyframes();f[0].marginLeft='60px';
+let error;
+try { e.setKeyframes([{offset:0.8,marginLeft:'80px'},{offset:0.2,marginLeft:'20px'}]); }
+catch(err){ error=err.name; }
+document.title=[error,e.getKeyframes()[0].marginLeft,a.playState,a.currentTime,
+    getComputedStyle(x).marginLeft].join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        assert_eq!(page.title, "TypeError/0px/paused/500/100px");
+    }
+
+    #[test]
     fn animation_control_tracks_pixels_across_pause_seek_and_resume() {
         for transition in [false, true] {
             let effect = if transition {

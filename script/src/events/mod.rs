@@ -61,6 +61,12 @@ struct Target {
     clicking: bool,
     effect: Option<animations::Info>,
     effects: Vec<JsObject>,
+    #[unsafe_ignore_trace]
+    #[allow(
+        clippy::box_collection,
+        reason = "keep the cost to one pointer on nodes that never run effects"
+    )]
+    retired: Option<Box<std::collections::BTreeSet<u64>>>,
 }
 
 #[derive(Trace, Finalize)]
@@ -598,6 +604,9 @@ pub fn effect(
 ) -> JsResult<()> {
     if !EFFECTS.contains(&name) || !elapsed.is_finite() {
         return Err(invalid("Invalid CSS event"));
+    }
+    if name.starts_with("animation") && pseudo.is_empty() && animations::retired(node, key, name) {
+        return Ok(());
     }
     let animation = animations::for_event(node, name, key, pseudo, cx)?;
     // Script-generated effects have no corresponding CSS animation event.

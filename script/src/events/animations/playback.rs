@@ -77,15 +77,19 @@ fn finished(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
     if done {
         settle(obj, cx)?;
     } else if model {
-        if cx.get_data::<Pending>().is_none() {
-            cx.insert_data(Pending::default());
-        }
-        let queue = cx.host_defined_mut().get_mut::<Pending>().unwrap();
-        if !queue.0.contains(obj) {
-            queue.0.push(obj.clone())
-        }
+        track(obj, cx);
     }
     Ok(promise.into())
+}
+
+pub(super) fn track(obj: &JsObject, cx: &mut Context) {
+    if cx.get_data::<Pending>().is_none() {
+        cx.insert_data(Pending::default());
+    }
+    let queue = cx.host_defined_mut().get_mut::<Pending>().unwrap();
+    if !queue.0.contains(obj) {
+        queue.0.push(obj.clone())
+    }
 }
 
 fn receiver(this: &JsValue) -> JsResult<JsObject> {

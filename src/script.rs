@@ -593,7 +593,9 @@ impl Worker {
                 layout_changed |= page.fonts.apply(&mut data, &mut self.reader)?;
                 layout_changed |= self.apply_nodes(page, data["nodes"].take())?;
                 page.resolve();
-                if let Some(cmd) = data.get("effectControl") {
+                if let Some(cmd) = data.get("effectControl")
+                    && cmd.get("readFrames").is_none()
+                {
                     let node = data["measure"]
                         .as_u64()
                         .and_then(|n| usize::try_from(n).ok())
@@ -620,7 +622,13 @@ impl Worker {
                         .and_then(|n| usize::try_from(n).ok())
                         .ok_or("invalid geometry index")?;
                     let id = *self.ids.get(i).ok_or("unknown geometry element")?;
-                    json!({"usage":usage,"box":geometry::measure(page,&self.ids,id)})
+                    let mut result = geometry::measure(page, &self.ids, id);
+                    if let Some(effect) = data["effectControl"]["readFrames"].as_u64()
+                        && result.is_object()
+                    {
+                        result["keyframes"] = json!(page.doc.css_keyframes(id, effect));
+                    }
+                    json!({"usage":usage,"box":result})
                 } else {
                     usage
                 };

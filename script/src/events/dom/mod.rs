@@ -257,6 +257,7 @@ fn target(
         clicking: false,
         effect: None,
         effects: vec![],
+        retired: None,
     }
 }
 fn make(

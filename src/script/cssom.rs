@@ -74,6 +74,11 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
     if op == "computed" {
         return computed(page, ids, q);
     }
+    if op == "frameProperty" {
+        let name = q["property"].as_str()?;
+        let id = PropertyId::parse_enabled_for_all_content(name).ok()?;
+        return Some(json!(id.is_animatable()));
+    }
     let css = q["css"].as_str()?;
     let url = UrlExtraData::from(page.doc.base_url().clone());
     let quirks = if page.queue.quirks {
@@ -81,6 +86,24 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
     } else {
         QuirksMode::NoQuirks
     };
+    if op == "frameOffset" {
+        use style::parser::{Parse, ParserContext};
+        use style::values::specified::Number;
+        let context = ParserContext::new(
+            Origin::Author,
+            &url,
+            Some(CssRuleType::Keyframe),
+            ParsingMode::DEFAULT,
+            quirks,
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        let mut parser = cssparser::Parser::new(q["value"].as_str()?);
+        let number = parser.parse_entirely(|p| Number::parse(&context, p)).ok()?;
+        return Some(json!(number.resolve()?));
+    }
     if matches!(op, "sheet" | "insert" | "keyframe" | "keyText") {
         return rules::parse(q, url, quirks);
     }
@@ -125,7 +148,7 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
             block.remove_property(&property, first);
             Some(json!([serialize(&block)?, value]))
         }
-        "set" => {
+        "set" | "frameValue" => {
             let value = q["value"].as_str()?;
             let priority = if q["important"].as_bool()? {
                 Importance::Important
@@ -135,7 +158,7 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
             let mut decls = SourcePropertyDeclaration::default();
             parse_one_declaration_into(
                 &mut decls,
-                property,
+                property.clone(),
                 value,
                 Origin::Author,
                 &url,
@@ -152,6 +175,11 @@ fn query(page: &Page, ids: &[NodeId], q: &Value) -> Option<Value> {
                 return None;
             }
             block.update(decls.drain(), priority, &mut update);
+            if op == "frameValue" {
+                let mut text = CssStringWriter::new();
+                block.property_value_to_css(&property, &mut text).ok()?;
+                return Some(json!([serialize(&block)?, text]));
+            }
             serialize(&block)
         }
         _ => None,

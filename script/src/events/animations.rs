@@ -3,6 +3,7 @@
 use super::*;
 pub(super) mod create;
 mod easing;
+mod frames;
 mod iteration;
 mod keyframes;
 mod playback;
@@ -202,7 +203,7 @@ fn find(
             && e.pseudo == pseudo
             && (id.is_none() || e.id.is_none() || e.id == id)
         {
-            if id.is_none() || e.id.is_none() {
+            if e.id.is_none() || (id.is_none() && state != "running") {
                 e.state = state.into();
             }
             return Ok(item.clone());
@@ -221,6 +222,40 @@ fn find(
         .owner = Some(node.clone());
     owner.effects.push(item.clone());
     Ok(item)
+}
+
+// A layout flush can queue events for a private rule before script moves
+// the effect. Match the old name and node until its terminal event arrives.
+fn retire(node: &JsObject, name: &JsString) {
+    let Some(id) = private_id(&name.to_std_string_lossy()) else {
+        return;
+    };
+    let mut data = node.downcast_mut::<Target>().unwrap();
+    let names = data.retired.get_or_insert_default();
+    // Detached or finished effects may never send a cancellation.
+    if names.len() >= 4096 {
+        names.pop_first();
+    }
+    names.insert(id);
+}
+
+fn private_id(name: &str) -> Option<u64> {
+    name.strip_prefix("--cr-motion-")?.parse().ok()
+}
+
+pub(super) fn retired(node: &JsObject, name: &str, kind: &str) -> bool {
+    let Some(id) = private_id(name) else {
+        return false;
+    };
+    let mut data = node.downcast_mut::<Target>().unwrap();
+    let Some(names) = data.retired.as_mut() else {
+        return false;
+    };
+    if matches!(kind, "animationend" | "animationcancel") {
+        names.remove(&id)
+    } else {
+        names.contains(&id)
+    }
 }
 
 pub(super) fn for_event(
@@ -337,7 +372,15 @@ pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
         return Ok(());
     };
     for obj in queue.0.clone() {
-        playback::sync(&obj, None, cx)?;
+        if obj
+            .downcast_ref::<Target>()
+            .unwrap()
+            .effect
+            .as_ref()
+            .is_some_and(|e| e.model_only)
+        {
+            playback::sync(&obj, None, cx)?;
+        }
     }
     if let Some(queue) = cx.host_defined_mut().get_mut::<Pending>() {
         queue.0.retain(|obj| {
@@ -345,9 +388,7 @@ pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
                 .unwrap()
                 .effect
                 .as_ref()
-                .unwrap()
-                .callbacks
-                .is_some()
+                .is_some_and(|e| e.model_only && e.callbacks.is_some())
         });
     }
     Ok(())
@@ -362,7 +403,7 @@ pub(crate) fn next_delay(cx: &Context) -> Option<u64> {
         .filter_map(|obj| {
             let data = obj.downcast_ref::<Target>()?;
             let e = data.effect.as_ref()?;
-            if e.state != "running" || e.callbacks.is_none() || e.rate == 0. {
+            if !e.model_only || e.state != "running" || e.callbacks.is_none() || e.rate == 0. {
                 return None;
             }
             let end = if e.rate < 0. { 0. } else { e.end_ms? };
