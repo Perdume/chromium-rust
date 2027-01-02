@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,497개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,498개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -713,7 +713,26 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 `web-animations/interfaces/Animation`의 `finished.html` 22건, `onfinish.html` 7건, `pause.html` 5건, `pending.html` 4건, `ready.html` 4건이 통과했습니다. 원본 5개 문서 42건을 `tests/scripts/dom.rs`에서 검사합니다. `src/engine.rs`에는 일시적인 종료와 강제 종료의 순서, 취소 시 Promise 거부 순서, 이벤트 리스너만 등록한 효과의 반복 재생과 대상 분리, 완료 콜백에서 다시 재생한 요소의 화면 위치 검사가 있습니다.
 
-준비 작업과 이벤트 전달은 DOM 작업 대기열을 사용합니다. Chromium의 컴포지터와 프레임 처리 순서를 온전히 구현하지 않았습니다. `startTime.html`에서 6건 중 5건이 통과했습니다. 가상 시각 0에 재생을 시작하면 준비 완료 뒤에도 시작 시각이 0이라 양수 조건을 충족하지 않습니다. 그 밖에 `effect.html`의 효과 재할당, `play.html`의 실제 속성에 대한 음수 재생 속도, `constructor.html`의 다른 애니메이션에 연결된 효과와 iframe 대상에 관한 검사가 남아 있습니다.
+준비 작업과 이벤트 전달은 DOM 작업 대기열을 사용합니다. Chromium의 컴포지터와 프레임 처리 순서를 온전히 구현하지 않았습니다. `startTime.html`에서 6건 중 5건이 통과했습니다. 가상 시각 0에 재생을 시작하면 준비 완료 뒤에도 시작 시각이 0이라 양수 조건을 충족하지 않습니다. 0.81.0에서는 `effect.html`의 효과 재할당, `play.html`의 실제 속성에 대한 음수 재생 속도, `constructor.html`의 다른 애니메이션에 연결된 효과와 iframe 대상에 관한 검사가 남아 있었습니다.
+
+### 스크립트 애니메이션의 효과 교체와 분리
+
+| Blink 원본 | Rust 구현 |
+| --- | --- |
+| `animation/animation.idl`, `animation/animation.cc`의 생성자와 `Animation::setEffect` | `script/src/events/animations/playback.rs`가 대입 값을 검사합니다. 생성자와 대입 모두 `keyframes.rs`의 `assign`을 거칩니다. 같은 객체를 다시 지정하면 아무 작업도 하지 않습니다. 새 효과가 다른 애니메이션에 연결돼 있으면 해당 연결을 먼저 풉니다. |
+| `animation/keyframe_effect.cc`의 `Attach`, `Detach` | `keyframes.rs`의 `update`가 대상 요소의 목록과 효과의 연결을 갱신하고 재생 시각을 새 렌더링 규칙에 적용합니다. 교체할 수 없는 입력은 기존 연결을 바꾸기 전에 거부합니다. |
+| `animation/timing_calculations.cc`의 단계와 반복 진행률 | `dom/bridge.rs`에서 문서 스냅숏마다 시각을 한 번 읽습니다. 활성 시간이 0이면 `timing.rs`로 채우기 단계와 진행률을 구합니다. `create.rs`가 일시정지한 내부 CSS 규칙으로 해당 위치를 보간하며, `animations.rs`는 이 규칙을 이벤트 및 애니메이션 목록에서 제외합니다. |
+
+원본 `web-animations/interfaces/Animation/effect.html`의 2건을 `tests/scripts/dom.rs`에서 검사합니다. `src/engine.rs`의 회귀 검사 6건은 생성자와 대입을 통한 효과 이전, 일시정지 시각과 화면 위치, 잘못된 입력을 거부한 뒤의 상태, 재생 중 교체한 효과의 완료 시점과 Promise, 지연이 있는 0ms 효과의 방향과 소수 반복 횟수를 다룹니다. 세 검사에서 실제 픽셀 경계도 확인합니다.
+
+별도로 실행한 원본 두 문서는 일부 검사에서 차이가 있어 전체 통과 목록에 포함하지 않았습니다.
+
+- `web-animations/interfaces/Animation/constructor.html`은 9건 중 8건이 통과했습니다. 다른 애니메이션의 효과를 가져오는 검사는 통과했고 iframe 안의 요소를 대상으로 하는 검사는 시간 초과입니다.
+- `web-animations/timing-model/animations/setting-the-target-effect-of-an-animation.html`은 7건 중 6건이 통과했습니다. 효과를 분리할 때 대기 중인 재생 속도를 적용하려면 `updatePlaybackRate()` 구현이 필요합니다.
+
+CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순서와 컴포지터 이벤트는 미완성입니다. `play.html`의 음수 재생 속도와 `startTime.html`의 준비 시각 문제도 남아 있습니다.
+
+효과를 옮길 때마다 `getAnimations()`와 `getComputedStyle()`을 읽는 추가 실험에서 두 애니메이션은 각각 250ms와 750ms에 일시정지했습니다. 한 번에 10회, 또는 20ms 간격으로 8회씩 총 64회 옮기면 매번 화면 위치와 목록이 일치하고 내부 CSS 이벤트가 노출되지 않았습니다. 한 번에 32회 옮기면 `src/script.rs`의 한 번의 스크립트 처리당 레이아웃 조회 한도 128회를 넘습니다. 조회를 줄이는 작업이 남아 있습니다.
 
 ### 라이선스
 

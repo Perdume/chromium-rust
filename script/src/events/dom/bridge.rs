@@ -243,7 +243,7 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
 pub fn snapshot(
     doc: &JsObject,
     nodes: &mut Vec<JsObject>,
-    _cx: &mut Context,
+    cx: &mut Context,
     layout_only: bool,
 ) -> JsResult<Vec<Value>> {
     let mut slots: HashMap<_, _> = nodes
@@ -276,6 +276,7 @@ pub fn snapshot(
         }
     }
     let mut rows = Vec::with_capacity(nodes.len());
+    let now = crate::events::animations::playback::now(cx);
     let mut effects = String::new();
     let mut canvas_bytes = 8 * 1024 * 1024;
     for o in nodes.iter() {
@@ -370,7 +371,7 @@ pub fn snapshot(
                 row["pixels"] = frame;
             }
         }
-        crate::events::animations::create::project(o, &mut row, &mut effects);
+        crate::events::animations::create::project(o, &mut row, &mut effects, now);
         rows.push(row);
     }
     if !effects.is_empty()

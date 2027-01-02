@@ -73,53 +73,23 @@ pub(super) fn next_name() -> String {
 }
 
 pub(super) fn attach(key: JsObject, running: bool, cx: &mut Context) -> JsResult<JsObject> {
-    let (owner, timing, css) = {
-        let data = key.downcast_ref::<keyframes::Effect>().unwrap();
-        if data.animation.is_some() {
-            return Err(invalid("Effect already associated"));
-        }
-        (
-            data.target.clone(),
-            data.timing.clone(),
-            data.frames.stylesheet(),
-        )
-    };
-    let model_only = css.is_empty() || owner.is_none();
-    let name = next_name();
-    let item = make::<0>(&name, "", if running { "running" } else { "idle" }, cx)?;
-    {
-        let mut data = item.downcast_mut::<Target>().unwrap();
-        let e = data.effect.as_mut().unwrap();
-        e.owner = owner.clone();
-        e.keyframes = Some(key.clone());
-        // Zero-length effects may have a delay but no renderer animation.
-        e.model_only = model_only || timing.active() == 0.;
-        e.end_ms = Some(timing.end()).filter(|v| v.is_finite());
-        e.current_ms = running.then_some(0.);
-        e.timeline_ms = playback::now(cx);
-        if !model_only {
-            e.program = Some((
-                format!("@keyframes {name} {{{css}}}"),
-                declaration_for(&name, &timing)?,
-            ));
-        }
-        e.timing = timing;
-    }
-    key.downcast_mut::<keyframes::Effect>().unwrap().animation = Some(item.clone());
-    if let Some(node) = owner {
-        node.downcast_mut::<Target>()
-            .unwrap()
-            .effects
-            .push(item.clone());
-    }
+    let item = make::<0>("", "", "idle", cx)?;
+    keyframes::assign(&item, Some(key), cx)?;
     if running {
+        {
+            let mut data = item.downcast_mut::<Target>().unwrap();
+            let e = data.effect.as_mut().unwrap();
+            e.current_ms = Some(0.);
+            e.timeline_ms = playback::now(cx);
+            e.state = js_string!("running");
+        }
         notifications::begin(&item, cx);
         playback::sync(&item, None, cx)?;
     }
     Ok(item)
 }
 
-pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut String) {
+pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut String, now: f64) {
     let data = node.downcast_ref::<Target>().unwrap();
     let mut list = Vec::new();
     for obj in &data.effects {
@@ -129,8 +99,26 @@ pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut S
             && e.state != "idle"
             && let Some((css, timing)) = &e.program
         {
+            if e.model_only {
+                // Stylo drops zero-duration rules. Sample the Web Animations
+                // fill phase on the script clock, using a paused interval
+                // for interpolation only. Never feed its time back into JS.
+                let mut time = e.current_ms.unwrap_or_default();
+                if e.state == "running" {
+                    time += (now - e.timeline_ms) * e.rate;
+                }
+                let Some((_, progress)) = e.timing.sample(time, e.rate < 0.) else {
+                    continue;
+                };
+                list.push(format!(
+                    "{} 1s linear {}s both paused",
+                    e.name.to_std_string_lossy(),
+                    -progress
+                ));
+            } else {
+                list.push(timing.clone());
+            }
             sheet.push_str(css);
-            list.push(timing.clone());
         }
     }
     if !list.is_empty() {

@@ -81,7 +81,7 @@ pub(super) fn timeline(cx: &mut Context) -> JsResult<JsValue> {
         .get(js_string!("timeline"), cx)
 }
 
-pub(super) fn now(cx: &Context) -> f64 {
+pub(in crate::events) fn now(cx: &Context) -> f64 {
     crate::timers::virtual_elapsed(cx)
         .map_or_else(|| crate::timers::timestamp(cx), |us| us as f64 / 1000.)
 }
@@ -563,11 +563,26 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
             }),
         )
         .build();
-        let setter = (key == "id").then(|| {
+        let setter = matches!(key, "id" | "effect").then(|| {
             FunctionObjectBuilder::new(
                 class.context().realm(),
-                NativeFunction::from_copy_closure(|this, args, cx| {
+                NativeFunction::from_copy_closure(move |this, args, cx| {
                     let obj = receiver(this)?;
+                    if key == "effect" {
+                        let value = args.get_or_undefined(0);
+                        let key = if value.is_null_or_undefined() {
+                            None
+                        } else {
+                            Some(
+                                value
+                                    .as_object()
+                                    .filter(|o| o.is::<keyframes::Effect>())
+                                    .ok_or_else(|| invalid("Expected AnimationEffect"))?,
+                            )
+                        };
+                        keyframes::assign(&obj, key, cx)?;
+                        return Ok(JsValue::undefined());
+                    }
                     let label = args.get_or_undefined(0).to_string(cx)?;
                     obj.downcast_mut::<Target>()
                         .unwrap()

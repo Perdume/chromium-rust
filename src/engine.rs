@@ -752,6 +752,193 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn animation_effect_switches_target_and_restores_paused_pixels() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>div{margin-left:10px;width:10px;height:10px;background:green}body{margin:0}</style>
+<div></div><div></div><script>
+const [x,y]=document.querySelectorAll("div");
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'}),original=a.effect;
+const replacement=new KeyframeEffect(y,{marginLeft:['100px','300px']},{duration:2000,fill:'both'}),log=[];
+function read(){
+ log.push([a.playState,a.currentTime,a.effect===original,a.effect===replacement,
+  getComputedStyle(x).marginLeft,getComputedStyle(y).marginLeft,x.getAnimations().includes(a),y.getAnimations().includes(a)].join('/'));document.title=log.join(' ')
+}
+a.pause();a.currentTime=500;read();
+a.effect=replacement;read();
+a.effect=null;read();
+a.effect=original;read();
+setTimeout(read,100);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "paused/500/true/false/100px/10px/true/false ",
+                "paused/500/false/true/10px/150px/false/true ",
+                "paused/500/false/false/10px/10px/false/false ",
+                "paused/500/true/false/100px/10px/true/false ",
+                "paused/500/true/false/100px/10px/true/false"
+            )
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 100) * 4;
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(image[at - 4..at], [255; 4]);
+    }
+
+    #[test]
+    fn animation_constructor_takes_effect_without_cancelling_previous_animation() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div');
+const a=x.animate({opacity:[0,1]},1000),e=a.effect,log=[];
+a.finished.then(()=>log.push('done'));
+const b=new Animation(e);b.play();
+log.push(a.effect===null,b.effect===e,a.playState,b.playState,x.getAnimations().length,x.getAnimations()[0]===b);
+setTimeout(()=>{log.push(b.currentTime,getComputedStyle(x).opacity);document.title=log.join('/')},500);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 650).unwrap();
+        assert_eq!(page.title, "true/true/finished/running/1/true/done/500/0.5");
+    }
+
+    #[test]
+    fn animation_effect_transfer_preserves_both_positions_and_detaches_old_effect() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;margin-left:10px;background:green}</style>
+<div></div><div></div><script>
+const [x,y]=document.querySelectorAll('div');
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+const b=y.animate({marginLeft:['400px','600px']},{duration:2000,fill:'both'});
+a.pause();a.currentTime=300;
+b.pause();b.currentTime=750;
+const e=a.effect,f=b.effect,log=[];
+b.effect=e;b.effect=e;
+function read(){
+ log.push([a.effect===null,b.effect===e,a.playState,a.currentTime,b.playState,b.currentTime,
+    x.getAnimations().length,x.getAnimations()[0]===b,y.getAnimations().length,
+    getComputedStyle(x).marginLeft,getComputedStyle(y).marginLeft].join('/'));
+ document.title=log.join(' ');
+}
+read();
+f.setKeyframes({marginLeft:['40px','80px']});f.target=x;read();
+setTimeout(read,100);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "true/true/paused/300/paused/750/1/true/0/150px/10px ",
+                "true/true/paused/300/paused/750/1/true/0/150px/10px ",
+                "true/true/paused/300/paused/750/1/true/0/150px/10px"
+            )
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 150) * 4;
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(image[at - 4..at], [255; 4]);
+    }
+
+    #[test]
+    fn animation_effect_failure_preserves_both_associations() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),log=[];
+const a=x.animate({opacity:[0,1]},1000),e=a.effect;
+a.pause();a.currentTime=500;
+const b=x.animate({},1000),f=b.effect;b.pause();b.playbackRate=2;
+for(const v of [e,{},new Animation(),x,7]){try{b.effect=v}catch(err){log.push(err.name)}}
+log.push(a.effect===e,b.effect===f,getComputedStyle(x).opacity,a.currentTime,a.playState,x.getAnimations().length);
+document.title=log.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 100).unwrap();
+        assert_eq!(
+            page.title,
+            "NotSupportedError/TypeError/TypeError/TypeError/TypeError/true/true/0.5/500/paused/2"
+        );
+    }
+
+    #[test]
+    fn animation_running_replacement_keeps_time_and_moves_finish_deadline() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),a=x.animate({marginLeft:['0px','200px']},1000),out=[];
+const k=new KeyframeEffect(x,{marginLeft:['100px','500px']},{duration:2000,fill:'both'});
+const p=a.finished;p.then(()=>out.push('done'));
+function read(){out.push([a.currentTime,a.playState,getComputedStyle(x).marginLeft,p===a.finished].join('/'));document.title=out.join(' ')}
+setTimeout(()=>{read();a.effect=k;read()},250);
+setTimeout(read,500);setTimeout(read,1200);setTimeout(read,2050);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 2100).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "250/running/50px/true ",
+                "250/running/150px/true ",
+                "500/running/200px/true ",
+                "1200/running/340px/true ",
+                "done ",
+                "2000/finished/500px/true"
+            )
+        );
+    }
+
+    #[test]
+    fn animation_zero_duration_fill_follows_script_clock_and_direction() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;margin-left:10px;background:green}</style>
+<div></div><script>
+const x=document.querySelector('div'),log=[];
+for(const type of ['animationstart','animationcancel','animationend'])
+  document.addEventListener(type,()=>log.push(type));
+const a=x.animate({marginLeft:['50px','150px']},{delay:100,fill:'both'}),e=a.effect;
+function read(){
+  const list=x.getAnimations();
+  log.push([a.playState,a.currentTime,e.getComputedTiming().progress,
+            getComputedStyle(x).marginLeft,list.length,list[0]===a].join('/'));
+  document.title=log.join(' ');
+}
+read();
+setTimeout(read,50);
+setTimeout(()=>{
+  read();a.effect=null;read();a.effect=e;read();
+  e.updateTiming({direction:'reverse'});read();
+  e.updateTiming({direction:'normal',iterations:1.5});read();
+},125);
+setTimeout(read,200);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 250).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "running/0/0/50px/1/true ",
+                "running/50/0/50px/1/true ",
+                "finished/100/1/150px/1/true ",
+                "finished/100//10px/0/false ",
+                "finished/100/1/150px/1/true ",
+                "finished/100/0/50px/1/true ",
+                "finished/100/0.5/100px/1/true ",
+                "finished/100/0.5/100px/1/true"
+            )
+        );
+        let image = page.render(360, 300, 1.);
+        let at = (5 * 360 + 100) * 4;
+        assert_eq!(image[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(image[at - 4..at], [255; 4]);
+    }
+
+    #[test]
     fn animation_promise_checkpoints_and_explicit_finish() {
         let mut page = shadow_page(
             r#"<!doctype html><div></div><script>

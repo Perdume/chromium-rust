@@ -132,7 +132,7 @@ impl Timing {
             &self.fill
         }
     }
-    fn sample(&self, mut time: f64, backward: bool) -> Option<(f64, f64)> {
+    pub(super) fn sample(&self, mut time: f64, backward: bool) -> Option<(f64, f64)> {
         let start = self.delay.min(self.end()).max(0.);
         let end = (self.delay + self.active()).min(self.end()).max(0.);
         if (time - start).abs() <= 0.001 {

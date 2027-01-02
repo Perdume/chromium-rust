@@ -1,4 +1,4 @@
-# Chromium Rust 0.81.0
+# Chromium Rust 0.82.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -260,7 +260,7 @@ console.log(effect.getComputedTiming().progress); // 0.25
 console.log(getComputedStyle(box).marginLeft);    // 50px
 ```
 
-`new KeyframeEffect(target, frames, options)`와 `new Animation(effect, document.timeline)`으로도 효과를 만들 수 있습니다. 스타일을 바꾸지 않는 빈 효과에서는 재생 속도와 방향, 반복 시작점, 종료 지연도 계산합니다. 실제 속성을 그리는 효과의 속도는 1배로 고정되며, 반복 시작점 변경, 종료 지연, 무한 길이와 활성 시간이 0인 상태로의 전환에는 제한이 있습니다. CSS에서 시작한 효과에 `updateTiming()`을 적용하는 기능, `Animation.effect` 교체, 하위 트리 조회, `reverse()`는 지원하지 않습니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다.
+`new KeyframeEffect(target, frames, options)`와 `new Animation(effect, document.timeline)`으로도 효과를 만들 수 있습니다. 스타일을 바꾸지 않는 빈 효과에서는 재생 속도와 방향, 반복 시작점, 종료 지연도 계산합니다. 실제 속성을 그리는 효과의 속도는 1배로 고정되며, 반복 시작점 변경, 종료 지연, 무한 길이와 활성 시간이 0인 상태로의 전환에는 제한이 있습니다. CSS 애니메이션과 전환의 `updateTiming()` 및 효과 교체, 하위 트리 조회, `reverse()`는 지원하지 않습니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다.
 
 0.78.0에서는 `getKeyframes()`로 각 키프레임의 속성과 계산된 위치를 읽을 수 있습니다. 스크립트로 만든 효과는 `setKeyframes()`로 키프레임을 교체하거나 `target`을 바꿔 다른 요소로 옮길 수 있습니다. 위 예제를 이어 실행하면 일시정지 위치는 500ms로 유지됩니다.
 
@@ -299,6 +299,23 @@ slide.onfinish = event => console.log(event.currentTime); // 1000
 ```
 
 재생 준비 중에 `cancel()`을 호출하면 대기 중이던 `ready`와 `finished`가 차례로 `AbortError`로 거부됩니다. 준비 작업은 현재 DOM 작업 대기열에서 처리하며, 실제 화면의 첫 프레임에 맞춰 시작 시각을 정하는 동작은 아직 차이가 있습니다.
+
+0.82.0에서는 스크립트로 만든 애니메이션의 `effect`를 바꾸거나 `null`로 분리할 수 있습니다. 다음 예제에서는 일시정지한 위치가 500ms로 유지됩니다. 새 효과는 2초 동안 100px에서 300px까지 이동하므로 500ms에서 왼쪽 여백은 150px입니다.
+
+```js
+const tile = document.body.appendChild(document.createElement("div"));
+const move = tile.animate({ marginLeft: ["0px", "200px"] }, 1000);
+move.pause();
+move.currentTime = 500;
+const original = move.effect;
+move.effect = new KeyframeEffect(tile, { marginLeft: ["100px", "300px"] }, 2000);
+console.log(getComputedStyle(tile).marginLeft); // 150px
+move.effect = null;
+move.effect = original;
+console.log(getComputedStyle(tile).marginLeft); // 100px
+```
+
+다른 애니메이션에 연결된 효과를 가져오면 이전 애니메이션의 `effect`가 `null`로 바뀝니다. 지속 시간이 0인 효과도 `fill`에 따라 시작 전이나 종료 후에 스타일을 적용합니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

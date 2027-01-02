@@ -1595,3 +1595,13 @@ fn animation_notifications_wpt() {
         42,
     );
 }
+
+#[test]
+fn animation_association_wpt() {
+    run_wpt(
+        "animation-association",
+        &[("effect.html", 2)],
+        &["../../testcommon.js"],
+        2,
+    );
+}

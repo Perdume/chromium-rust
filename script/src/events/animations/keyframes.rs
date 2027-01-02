@@ -346,17 +346,56 @@ fn replace(
         data.target = target;
         return Ok(());
     };
+    update(a, Some(obj.clone()), Some(frames), target, cx)
+}
+
+// Blink Animation::setEffect. Each effect has at most one associated
+// animation. Detaching it does not cancel the old animation or reset time.
+pub(super) fn assign(a: &JsObject, key: Option<JsObject>, cx: &mut Context) -> JsResult<()> {
+    {
+        let data = a.downcast_ref::<Target>().unwrap();
+        let e = data.effect.as_ref().unwrap();
+        if e.kind != 0 {
+            return Err(exception::create("NotSupportedError", cx)?);
+        }
+        if e.keyframes == key {
+            return Ok(());
+        }
+    }
+    let target = key
+        .as_ref()
+        .and_then(|obj| obj.downcast_ref::<Effect>().unwrap().target.clone());
+    update(a.clone(), key, None, target, cx)
+}
+
+fn update(
+    a: JsObject,
+    key: Option<JsObject>,
+    frames: Option<frames::Frames>,
+    target: Option<JsObject>,
+    cx: &mut Context,
+) -> JsResult<()> {
     playback::sync(&a, None, cx)?;
-    let css = frames.stylesheet();
+    let (timing, previous, css) = match &key {
+        Some(obj) => {
+            let data = obj.downcast_ref::<Effect>().unwrap();
+            (
+                data.timing.clone(),
+                data.animation.clone(),
+                frames.as_ref().unwrap_or(&data.frames).stylesheet(),
+            )
+        }
+        None => (Timing::default(), None, String::new()),
+    };
     let painted = !css.is_empty() && target.is_some();
-    let (old, changed, position, playing, running) = {
-        let mut data = a.downcast_mut::<Target>().unwrap();
-        let e = data.effect.as_mut().unwrap();
+    let (old, changed, name, program) = {
+        let data = a.downcast_ref::<Target>().unwrap();
+        let e = data.effect.as_ref().unwrap();
         if e.kind != 0 {
             return Err(exception::create("NotSupportedError", cx)?);
         }
         let old = e.owner.clone();
-        let changed = old != target || painted != e.program.is_some();
+        let changed = old != target || painted != e.program.is_some() || e.keyframes != key;
         let name = if changed {
             create::next_name()
         } else {
@@ -368,11 +407,33 @@ fn replace(
             }
             Some((
                 format!("@keyframes {name} {{{css}}}"),
-                create::declaration_for(&name, &e.timing)?,
+                create::declaration_for(&name, &timing)?,
             ))
         } else {
             None
         };
+        (old, changed, name, program)
+    };
+    // Validate both sides before touching either association.
+    if let Some(previous) = previous
+        && previous != a
+    {
+        assign(&previous, None, cx)?;
+    }
+    let (position, playing, running) = {
+        let mut data = a.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        if e.keyframes != key {
+            if let Some(old_key) = e.keyframes.take() {
+                old_key.downcast_mut::<Effect>().unwrap().animation = None;
+            }
+            e.keyframes = key.clone();
+            e.end_ms = Some(timing.end()).filter(|v| v.is_finite());
+            e.timing = timing;
+            if e.state == "finished" {
+                e.state = js_string!("running");
+            }
+        }
         if changed {
             if e.program.is_some()
                 && e.state != "idle"
@@ -389,13 +450,7 @@ fn replace(
             e.id = None;
             e.timeline_ms = playback::now(cx);
         }
-        (
-            old,
-            changed,
-            e.current_ms,
-            e.state != "paused",
-            e.state != "idle",
-        )
+        (e.current_ms, e.state != "paused", e.state != "idle")
     };
     if old != target {
         if let Some(o) = &old {
@@ -408,9 +463,12 @@ fn replace(
             o.downcast_mut::<Target>().unwrap().effects.push(a.clone());
         }
     }
-    {
+    if let Some(obj) = key {
         let mut data = obj.downcast_mut::<Effect>().unwrap();
-        data.frames = frames;
+        data.animation = Some(a.clone());
+        if let Some(frames) = frames {
+            data.frames = frames;
+        }
         data.target = target.clone();
     }
     // Removing the painted rule also removes its renderer deadline.
@@ -423,6 +481,7 @@ fn replace(
         if let Some(o) = old {
             dom::fonts::effect_query(&o, None, cx)?;
         }
+        playback::sync(&a, None, cx)?;
     } else if painted
         && playback::sync(&a, None, cx)?
         && changed

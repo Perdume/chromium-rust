@@ -8,7 +8,7 @@ mod iteration;
 mod keyframes;
 mod notifications;
 mod overall;
-mod playback;
+pub(super) mod playback;
 mod timing;
 use boa_engine::{JsSymbol, object::builtins::JsArray};
 
@@ -259,10 +259,28 @@ fn private_id(name: &str) -> Option<u64> {
     name.strip_prefix("--cr-motion-")?.parse().ok()
 }
 
+// A paused sample for a zero-length effect has no public CSS identity.
+fn is_sample(node: &JsObject, name: &str) -> bool {
+    private_id(name).is_some()
+        && node
+            .downcast_ref::<Target>()
+            .unwrap()
+            .effects
+            .iter()
+            .any(|item| {
+                let data = item.downcast_ref::<Target>().unwrap();
+                let e = data.effect.as_ref().unwrap();
+                e.model_only && e.program.is_some() && e.name == name
+            })
+}
+
 pub(super) fn retired(node: &JsObject, name: &str, kind: &str) -> bool {
     let Some(id) = private_id(name) else {
         return false;
     };
+    if is_sample(node, name) {
+        return true;
+    }
     let mut data = node.downcast_mut::<Target>().unwrap();
     let Some(names) = data.retired.as_mut() else {
         return false;
@@ -329,6 +347,9 @@ pub(super) fn list(
         if let (Some(t), Some(name), Some(state)) =
             (row[0].as_bool(), row[1].as_str(), row[2].as_str())
         {
+            if !t && is_sample(node, name) {
+                continue;
+            }
             let item = find(node, t, name, "", state, row[3].as_u64(), cx)?;
             playback::refresh(&item, row, result);
             playback::settle(&item, cx)?;
@@ -379,7 +400,7 @@ impl Info {
 }
 
 // Effects with no active renderer record do not generate CSS end events.
-// Keep a wakeup only while script is waiting for their completion.
+// Wake for completion listeners or a change of the painted fill phase.
 #[derive(Default)]
 struct Pending(Vec<JsObject>);
 
@@ -388,7 +409,9 @@ fn needs_tick(data: &Target) -> bool {
         e.model_only
             && !e.null_timeline
             && e.state == "running"
-            && (e.callbacks.is_some() || data.listeners.iter().any(|l| l.name == "finish"))
+            && (e.program.is_some()
+                || e.callbacks.is_some()
+                || data.listeners.iter().any(|l| l.name == "finish"))
     })
 }
 
