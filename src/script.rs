@@ -34,6 +34,7 @@ pub struct Worker {
     image_sources: std::collections::HashMap<NodeId, String>,
     global_click: bool,
     effects: bool,
+    sampled_at: Option<u64>,
     next_task: Option<u64>,
     click_allowed: bool,
     form_get: Option<String>,
@@ -478,6 +479,7 @@ impl Worker {
                 image_sources: Default::default(),
                 global_click: false,
                 effects: false,
+                sampled_at: None,
                 next_task: None,
                 click_allowed: true,
                 form_get: None,
@@ -687,6 +689,9 @@ impl Worker {
         changed |= fonts_changed || layout_changed;
         self.global_click = data["globalClick"] == true;
         self.effects = data["effects"] == true;
+        self.sampled_at = data["virtualUs"]
+            .as_u64()
+            .filter(|_| data["sampled"] == true);
         self.next_task = data["virtualUs"]
             .as_u64()
             .zip(data["nextWakeUs"].as_u64())

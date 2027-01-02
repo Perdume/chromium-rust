@@ -95,19 +95,19 @@ pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut S
     for obj in &data.effects {
         let item = obj.downcast_ref::<Target>().unwrap();
         let e = item.effect.as_ref().unwrap();
-        if !e.null_timeline
+        if e.current_ms.is_some()
             && e.state != "idle"
             && let Some((css, timing)) = &e.program
         {
-            if e.model_only {
-                // Stylo drops zero-duration rules. Sample the Web Animations
-                // fill phase on the script clock, using a paused interval
+            if e.script_clock {
+                // For variable rates and zero durations, sample the
+                // effect on the script clock, using a paused interval
                 // for interpolation only. Never feed its time back into JS.
                 let mut time = e.current_ms.unwrap_or_default();
-                if e.state == "running" {
-                    time += (now - e.timeline_ms) * e.rate;
+                if e.state == "running" && !e.null_timeline {
+                    time += (now - e.timeline_ms) * e.effective_rate();
                 }
-                let Some((_, progress)) = e.timing.sample(time, e.rate < 0.) else {
+                let Some((_, progress)) = e.timing.sample(time, e.effective_rate() < 0.) else {
                     continue;
                 };
                 list.push(format!(

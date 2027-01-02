@@ -752,6 +752,152 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn animation_rate_changes_preserve_position_and_reverse_finish_once() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;margin-left:10px;background:green}</style>
+<div></div><script>
+const x=document.querySelector('div'),log=[];
+for(const type of ['animationstart','animationcancel','animationend'])
+  document.addEventListener(type,()=>log.push(type));
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+function read(){
+  log.push([a.currentTime,a.playState,a.pending,a.playbackRate,
+            getComputedStyle(x).marginLeft,x.getAnimations()[0]===a].join('/'));
+  document.title=log.join(' ');
+}
+a.onfinish=e=>{log.push(e.currentTime);read()};
+a.finished.then(()=>log.push('done'));
+setTimeout(()=>{
+  read();a.updatePlaybackRate(2);read();a.ready.then(read);
+},250);
+setTimeout(()=>{read();a.reverse();read();a.ready.then(read)},500);
+setTimeout(()=>{read();a.playbackRate=0},625);
+setTimeout(()=>{read();a.playbackRate=-1},750);
+setTimeout(read,1000);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 1400).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "250/running/false/1/50px/true ",
+                "250/running/true/1/50px/true ",
+                "250/running/false/2/50px/true ",
+                "750/running/false/2/150px/true ",
+                "750/running/true/2/150px/true ",
+                "750/running/false/-2/150px/true ",
+                "500/running/false/-2/100px/true ",
+                "500/running/false/0/100px/true ",
+                "250/running/false/-1/50px/true ",
+                "done ",
+                "0 ",
+                "0/finished/false/-1/0px/true"
+            )
+        );
+    }
+
+    #[test]
+    fn animation_transfer_to_double_rate_preserves_hold_time() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),log=[];
+const a=x.animate({opacity:[0,1]},1000),b=x.animate({},1000);
+b.pause();b.currentTime=500;b.playbackRate=2;
+b.effect=a.effect;b.play();
+function read(){log.push([a.effect===null,b.currentTime,b.playbackRate,getComputedStyle(x).opacity,x.getAnimations().length].join('/'));document.title=log.join(' ')}
+read();setTimeout(read,125);setTimeout(read,260);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 350).unwrap();
+        assert_eq!(
+            page.title,
+            concat!("true/500/2/0.5/1 ", "true/750/2/0.75/1 ", "true/1000/2/1/0")
+        );
+    }
+
+    #[test]
+    fn animation_timeline_reconnection_tracks_running_and_paused_effects() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>div{margin-left:10px}</style><div></div><script>
+const x=document.querySelector('div'),log=[];
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+function read(){
+  log.push([a.currentTime,a.startTime,a.playState,a.timeline===document.timeline,
+            getComputedStyle(x).marginLeft].join('/'));
+  document.title=log.join(' ');
+}
+setTimeout(()=>{read();a.timeline=null;read()},250);
+setTimeout(()=>{a.timeline=document.timeline;read();a.pause();a.ready.then(()=>{a.timeline=null;read()})},500);
+setTimeout(()=>{a.timeline=document.timeline;read()},750);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 800).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "250/0/running/true/50px ",
+                "/0/running/false/10px ",
+                "500/0/running/true/100px ",
+                "500//paused/false/100px ",
+                "500//paused/true/100px"
+            )
+        );
+    }
+
+    #[test]
+    fn animation_failed_reverse_keeps_pending_rate_and_ready_promise() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),log=[];
+const a=x.animate({opacity:[0,1]},{duration:1000,iterations:Infinity});
+a.currentTime=-250;
+a.updatePlaybackRate(2);
+const ready=a.ready;
+for(const change of [()=>a.reverse(),()=>a.updatePlaybackRate(NaN),
+    ()=>a.playbackRate=Infinity,()=>a.timeline=x]) {
+  try{change()}catch(e){log.push(e.name)}
+}
+log.push(a.pending,a.ready===ready,a.playbackRate,a.currentTime);
+ready.then(()=>{
+  log.push(a.pending,a.playbackRate,a.timeline===document.timeline);
+  document.title=log.join('/');
+});
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 50).unwrap();
+        assert_eq!(
+            page.title,
+            "InvalidStateError/TypeError/TypeError/TypeError/true/true/1/-250/false/2/true"
+        );
+    }
+
+    #[test]
+    fn animation_rate_reversal_paints_at_requested_time_without_timers() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>body{margin:0}div{width:10px;height:10px;margin-left:10px;background:green}</style>
+<div></div><script>
+const x=document.querySelector('div');
+const a=x.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both'});
+a.currentTime=800;a.updatePlaybackRate(2);a.reverse();
+a.ready.then(()=>document.title=[a.playbackRate,a.currentTime,a.playState].join('/'));
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        for (ms, x) in [(0, 160), (100, 120), (200, 80), (300, 40), (400, 0)] {
+            crate::script::pump(&mut page, ms).unwrap();
+            assert_eq!(page.title, "-2/800/running");
+            let image = page.render(360, 300, 1.);
+            let at = (5 * 360 + x) * 4;
+            assert_eq!(image[at..at + 4], [0, 128, 0, 255], "at {ms} ms");
+            assert_eq!(image[at + 40..at + 44], [255; 4], "at {ms} ms");
+        }
+    }
+
+    #[test]
     fn animation_effect_switches_target_and_restores_paused_pixels() {
         let mut page = shadow_page(
             r#"<!doctype html><style>div{margin-left:10px;width:10px;height:10px;background:green}body{margin:0}</style>
@@ -852,7 +998,8 @@ const x=document.querySelector('div'),log=[];
 const a=x.animate({opacity:[0,1]},1000),e=a.effect;
 a.pause();a.currentTime=500;
 const b=x.animate({},1000),f=b.effect;b.pause();b.playbackRate=2;
-for(const v of [e,{},new Animation(),x,7]){try{b.effect=v}catch(err){log.push(err.name)}}
+const invalid=new KeyframeEffect(x,{opacity:[1,0]},{duration:1000,endDelay:1});
+for(const v of [invalid,{},new Animation(),x,7]){try{b.effect=v}catch(err){log.push(err.name)}}
 log.push(a.effect===e,b.effect===f,getComputedStyle(x).opacity,a.currentTime,a.playState,x.getAnimations().length);
 document.title=log.join('/');
 </script>"#,
@@ -861,7 +1008,7 @@ document.title=log.join('/');
         crate::script::pump(&mut page, 100).unwrap();
         assert_eq!(
             page.title,
-            "NotSupportedError/TypeError/TypeError/TypeError/TypeError/true/true/0.5/500/paused/2"
+            "TypeError/TypeError/TypeError/TypeError/TypeError/true/true/0.5/500/paused/2"
         );
     }
 

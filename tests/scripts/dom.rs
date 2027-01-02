@@ -1605,3 +1605,25 @@ fn animation_association_wpt() {
         2,
     );
 }
+
+#[test]
+fn animation_playback_rates_wpt() {
+    run_wpt(
+        "animation-rates",
+        &[
+            ("play.html", 1),
+            ("playing-an-animation.html", 13),
+            ("reversing-an-animation.html", 18),
+            ("finish-promise-after-reverse-delay.html", 1),
+            ("setting-the-playback-rate-of-an-animation.html", 8),
+            (
+                "seamlessly-updating-the-playback-rate-of-an-animation.html",
+                10,
+            ),
+            ("setting-the-target-effect-of-an-animation.html", 7),
+            ("setting-the-timeline-of-an-animation.html", 16),
+        ],
+        &["../../testcommon.js"],
+        74,
+    );
+}

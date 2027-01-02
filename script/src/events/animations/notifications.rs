@@ -25,7 +25,23 @@ pub(super) fn begin(obj: &JsObject, cx: &mut Context) {
     }
     n.pending = true;
     n.ready = None;
-    if !e.null_timeline {
+    drop(data);
+    schedule_ready(obj, cx);
+}
+
+// A detached timeline suspends pending tasks without replacing ready.
+pub(super) fn schedule_ready(obj: &JsObject, cx: &mut Context) {
+    let mut data = obj.downcast_mut::<Target>().unwrap();
+    let e = data.effect.as_mut().unwrap();
+    let n = &mut e.notifications;
+    if !n.pending {
+        return;
+    }
+    if e.null_timeline {
+        if let Some(key) = n.task.take() {
+            crate::timers::cancel_dom_task(cx, key);
+        }
+    } else if n.task.is_none() {
         let animation = obj.clone();
         n.task = Some(crate::timers::queue_dom_task(cx, move |cx| {
             complete_ready(&animation, false, cx)?;
@@ -61,9 +77,13 @@ pub(super) fn ready(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
 pub(super) fn complete_ready(obj: &JsObject, cancel: bool, cx: &mut Context) -> JsResult<()> {
     let callbacks = {
         let mut data = obj.downcast_mut::<Target>().unwrap();
-        let n = &mut data.effect.as_mut().unwrap().notifications;
+        let e = data.effect.as_mut().unwrap();
+        let n = &mut e.notifications;
         if !n.pending {
             return Ok(());
+        }
+        if let Some(rate) = e.pending_rate.take() {
+            e.rate = rate;
         }
         n.pending = false;
         if let Some(key) = n.task.take() {

@@ -112,6 +112,10 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
                     "<script src = '/resources/testharness",
                     "<script src='/resources/testharness",
                 )
+                .replace(
+                    r#"src="/web-animations/testcommon.js">"#,
+                    r#"src="../../testcommon.js">"#,
+                )
                 .replace("src='../html/resources/common.js'>", r#"src="common.js">"#)
                 .replace(r#"src="/html/resources/common.js">"#, r#"src="common.js">"#)
                 .replace(
@@ -173,6 +177,10 @@ pub(super) fn run_wpt(suite: &str, cases: &[(&str, usize)], helpers: &[&str], ex
                     .replace("</script>", r"<\/script>");
                 html = html.replace(
                     &format!("<script src={helper}></script>"),
+                    &format!("<script>{js}</script>"),
+                );
+                html = html.replace(
+                    &format!("<script src='{helper}'></script>"),
                     &format!("<script>{js}</script>"),
                 );
                 html = html.replace(

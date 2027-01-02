@@ -1,4 +1,4 @@
-// CSS effects on a document timeline, at a playback rate of one.
+// Document-timeline playback for script effects and unit-rate CSS effects.
 // Blink animation.cc: SetCurrentTimeInternal, CalculateCurrentTime,
 // CalculateStartTime, pause, PlayInternal and finish.
 use super::*;
@@ -44,7 +44,7 @@ fn finished(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
         p.mark_handled();
         e.finished = Some(p.clone());
         e.callbacks = Some(cb);
-        (p, e.state == "finished", e.model_only)
+        (p, e.state == "finished", e.script_clock)
     };
     if done {
         settle(obj, cx)?;
@@ -82,22 +82,23 @@ pub(super) fn timeline(cx: &mut Context) -> JsResult<JsValue> {
 }
 
 pub(in crate::events) fn now(cx: &Context) -> f64 {
-    crate::timers::virtual_elapsed(cx)
-        .map_or_else(|| crate::timers::timestamp(cx), |us| us as f64 / 1000.)
+    // Match the timestamp precision exposed by the document and frame callbacks.
+    crate::timers::timestamp(cx)
 }
 
-// Effects without a painted property have no Stylo record. They still
-// advance on the document clock and retain explicit seeks outside the interval.
+// Effects with no properties or a script-controlled rate use the document
+// clock. Retain explicit seeks outside the interval until play rewinds.
 fn sample_model(e: &mut Info, cx: &Context) {
     if e.state != "running" {
         return;
     }
     let now = now(cx);
-    let mut time = e.current_ms.unwrap_or_default() + (now - e.timeline_ms) * e.rate;
-    if e.rate > 0. && e.end_ms.is_some_and(|end| time >= end) {
+    let rate = e.effective_rate();
+    let mut time = e.current_ms.unwrap_or_default() + (now - e.timeline_ms) * rate;
+    if rate > 0. && e.end_ms.is_some_and(|end| time >= end) {
         time = e.end_ms.unwrap().max(e.current_ms.unwrap_or_default());
         e.state = js_string!("finished");
-    } else if e.rate < 0. && time <= 0. {
+    } else if rate < 0. && time <= 0. {
         time = 0f64.min(e.current_ms.unwrap_or_default());
         e.state = js_string!("finished");
     }
@@ -112,7 +113,7 @@ pub(super) fn sync(obj: &JsObject, cmd: Option<Value>, cx: &mut Context) -> JsRe
         if e.null_timeline {
             return Ok(false);
         }
-        if e.model_only {
+        if e.script_clock {
             if e.state == "idle" {
                 return Ok(false);
             }
@@ -152,6 +153,9 @@ fn read(this: &JsValue, start: bool, cx: &mut Context) -> JsResult<JsValue> {
     sync(&obj, None, cx)?;
     let data = obj.downcast_ref::<Target>().unwrap();
     let e = data.effect.as_ref().unwrap();
+    if e.null_timeline && start {
+        return Ok(e.detached_start.map_or_else(JsValue::null, JsValue::from));
+    }
     let Some(time) = e.current_ms else {
         return Ok(JsValue::null());
     };
@@ -187,6 +191,144 @@ fn renew_program(e: &mut Info) -> Option<JsObject> {
     owner
 }
 
+// Once the script clock owns playback, the renderer only interpolates
+// the selected frame. A fresh name isolates queued CSS events.
+fn take_clock(e: &mut Info, cx: &Context) {
+    if !e.script_clock {
+        renew_program(e);
+        e.script_clock = true;
+        e.timeline_ms = now(cx);
+    }
+}
+
+// Blink Animation::setPlaybackRate and updatePlaybackRate. A pending
+// change is observable through playbackRate only after NotifyReady.
+fn change_rate(
+    this: &JsValue,
+    args: &[JsValue],
+    seamless: bool,
+    cx: &mut Context,
+) -> JsResult<JsValue> {
+    let obj = receiver(this)?;
+    let rate = args.get_or_undefined(0).to_number(cx)?;
+    if !rate.is_finite() {
+        return Err(invalid("Invalid playback rate"));
+    }
+    sync(&obj, None, cx)?;
+    let mut data = obj.downcast_mut::<Target>().unwrap();
+    let e = data.effect.as_mut().unwrap();
+    if e.kind != 0 {
+        if rate == 1. && !seamless {
+            return Ok(JsValue::undefined());
+        }
+        return Err(exception::create("NotSupportedError", cx)?);
+    }
+    if rate != 1. || e.pending_rate.is_some() {
+        take_clock(e, cx);
+    }
+    let defer =
+        seamless && (e.notifications.pending || (e.state == "running" && e.current_ms.is_some()));
+    if defer {
+        e.pending_rate = Some(rate);
+    } else {
+        e.pending_rate = None;
+        e.rate = rate;
+        if e.script_clock && e.state == "finished" {
+            e.state = js_string!("running");
+            e.timeline_ms = now(cx);
+        }
+    }
+    drop(data);
+    if defer {
+        notifications::begin(&obj, cx);
+    }
+    sync(&obj, None, cx)?;
+    Ok(JsValue::undefined())
+}
+
+fn play_position(time: f64, end: Option<f64>, rate: f64, cx: &mut Context) -> JsResult<f64> {
+    if rate < 0. && (time <= 0. || end.is_some_and(|end| time > end)) {
+        return end.ok_or(exception::create("InvalidStateError", cx)?);
+    }
+    if rate > 0. && (time < 0. || end.is_some_and(|end| time >= end)) {
+        return Ok(0.);
+    }
+    Ok(time)
+}
+
+// Blink Animation::ReverseInternal. Validate auto-rewind before changing
+// the pending rate so a failed reverse preserves the prior play task.
+fn reverse(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
+    sync(obj, None, cx)?;
+    let mut data = obj.downcast_mut::<Target>().unwrap();
+    let e = data.effect.as_mut().unwrap();
+    if e.null_timeline {
+        return Err(exception::create("InvalidStateError", cx)?);
+    }
+    if e.kind != 0 {
+        return Err(exception::create("NotSupportedError", cx)?);
+    }
+    let rate = -e.effective_rate();
+    let time = play_position(e.current_ms.unwrap_or_default(), e.end_ms, rate, cx)?;
+    take_clock(e, cx);
+    e.pending_rate = Some(if rate == 0. { 0. } else { rate });
+    e.state = js_string!("running");
+    e.current_ms = Some(time);
+    e.timeline_ms = now(cx);
+    drop(data);
+    notifications::begin(obj, cx);
+    sync(obj, None, cx)?;
+    Ok(JsValue::undefined())
+}
+
+// Blink Animation::setTimeline. A paused effect retains its hold time.
+// An active start time can exist without a timeline, but currentTime
+// remains unresolved until the document timeline is attached again.
+fn set_timeline(obj: &JsObject, value: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
+    let detached = value.is_null_or_undefined();
+    if !detached && *value != timeline(cx)? {
+        return Err(invalid("Expected document timeline"));
+    }
+    {
+        let data = obj.downcast_ref::<Target>().unwrap();
+        let e = data.effect.as_ref().unwrap();
+        if e.null_timeline == detached {
+            return Ok(JsValue::undefined());
+        }
+        if e.kind != 0 {
+            return Err(exception::create("NotSupportedError", cx)?);
+        }
+    }
+    sync(obj, None, cx)?;
+    let mut data = obj.downcast_mut::<Target>().unwrap();
+    let e = data.effect.as_mut().unwrap();
+    if detached
+        && (e.state == "running" || e.state == "finished")
+        && !e.notifications.pending
+        && e.rate != 0.
+    {
+        e.detached_start = e
+            .current_ms
+            .take()
+            .map(|time| e.timeline_ms - time / e.rate);
+        e.state = js_string!("running");
+    }
+    take_clock(e, cx);
+    e.null_timeline = detached;
+    e.timeline_ms = now(cx);
+    if !detached && let Some(start) = e.detached_start.take() {
+        e.current_ms = Some((e.timeline_ms - start) * e.rate);
+    }
+    drop(data);
+    notifications::schedule_ready(obj, cx);
+    if detached {
+        settle(obj, cx)?;
+    } else {
+        sync(obj, None, cx)?;
+    }
+    Ok(JsValue::undefined())
+}
+
 // Blink Animation::cancel resets time but retains the effect for a new play
 // or seek. Drop the old renderer identity before re-entering the host.
 fn cancel(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
@@ -201,6 +343,7 @@ fn cancel(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
         }
         let owner = renew_program(e);
         e.current_ms = None;
+        e.detached_start = None;
         e.state = js_string!("idle");
         e.finished = None;
         (
@@ -233,6 +376,9 @@ fn update(
     cx: &mut Context,
 ) -> JsResult<JsValue> {
     let obj = receiver(this)?;
+    if cmd == "reverse" {
+        return reverse(&obj, cx);
+    }
     if cmd == "cancel" {
         return cancel(&obj, cx);
     }
@@ -259,24 +405,39 @@ fn update(
         let idle = e.state == "idle" && e.kind == 0;
         let prepare = e.kind == 0
             && ((cmd == "play" && e.state != "running") || (cmd == "pause" && e.state != "paused"));
-        let initial = if idle && matches!(cmd, "pause" | "play") && e.rate < 0. {
+        let initial = if idle && matches!(cmd, "pause" | "play") && e.effective_rate() < 0. {
             e.end_ms
                 .ok_or(exception::create("InvalidStateError", cx)?)?
         } else {
             0.
         };
         if e.null_timeline {
-            if !matches!(cmd, "pause" | "play") {
-                return Err(exception::create("NotSupportedError", cx)?);
+            match cmd {
+                "startTime" | "currentTime" => {
+                    let start = cmd == "startTime";
+                    e.detached_start = if start { position } else { None };
+                    e.current_ms = if start { None } else { position };
+                    e.state = if start {
+                        js_string!("running")
+                    } else {
+                        js_string!("paused")
+                    };
+                    drop(data);
+                    notifications::complete_ready(&obj, false, cx)?;
+                }
+                "pause" | "play" => {
+                    e.detached_start = None;
+                    e.state = if cmd == "play" {
+                        js_string!("running")
+                    } else {
+                        js_string!("paused")
+                    };
+                    e.current_ms.get_or_insert(initial);
+                    drop(data);
+                    notifications::begin(&obj, cx);
+                }
+                _ => return Err(exception::create("NotSupportedError", cx)?),
             }
-            e.state = if cmd == "play" {
-                js_string!("running")
-            } else {
-                js_string!("paused")
-            };
-            e.current_ms.get_or_insert(initial);
-            drop(data);
-            notifications::begin(&obj, cx);
             return Ok(JsValue::undefined());
         }
         if idle {
@@ -324,18 +485,14 @@ fn update(
             e.current_ms.unwrap(),
             e.end_ms,
             e.state != "paused" && !seek_from_idle,
-            e.model_only,
-            e.rate,
+            e.script_clock,
+            e.effective_rate(),
         )
     };
     match cmd {
         "pause" => playing = false,
         "play" => {
-            if rate < 0. && (time <= 0. || end.is_some_and(|end| time > end)) {
-                time = end.ok_or(exception::create("InvalidStateError", cx)?)?;
-            } else if rate > 0. && (time < 0. || end.is_some_and(|end| time >= end)) {
-                time = 0.;
-            }
+            time = play_position(time, end, rate, cx)?;
             playing = true;
         }
         "finish" => {
@@ -434,7 +591,7 @@ fn after_update(obj: &JsObject, cmd: &str, cx: &mut Context) -> JsResult<JsValue
 }
 
 pub(super) fn install(class: &mut ClassBuilder<'_>) {
-    for method in ["pause", "play", "finish", "cancel"] {
+    for method in ["pause", "play", "finish", "cancel", "reverse"] {
         class.method(
             JsString::from(method),
             0,
@@ -474,32 +631,14 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
         }),
     )
     .build();
+    class.method(
+        js_string!("updatePlaybackRate"),
+        1,
+        NativeFunction::from_copy_closure(|this, args, cx| change_rate(this, args, true, cx)),
+    );
     let rate_set = FunctionObjectBuilder::new(
         class.context().realm(),
-        NativeFunction::from_copy_closure(|this, args, cx| {
-            let obj = receiver(this)?;
-            let rate = args.get_or_undefined(0).to_number(cx)?;
-            if !rate.is_finite() {
-                return Err(invalid("Invalid playback rate"));
-            }
-            sync(&obj, None, cx)?;
-            let mut data = obj.downcast_mut::<Target>().unwrap();
-            let e = data.effect.as_mut().unwrap();
-            if (!e.model_only || e.program.is_some()) && rate != 1. {
-                return Err(exception::create("NotSupportedError", cx)?);
-            }
-            e.rate = rate;
-            if e.model_only && e.state == "finished" {
-                e.state = js_string!("running");
-                e.timeline_ms = now(cx)
-            }
-            if e.model_only && e.state == "running" && !e.null_timeline {
-                sample_model(e, cx);
-                drop(data);
-                settle(&obj, cx)?;
-            }
-            Ok(JsValue::undefined())
-        }),
+        NativeFunction::from_copy_closure(|this, args, cx| change_rate(this, args, false, cx)),
     )
     .length(1)
     .build();
@@ -563,11 +702,14 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
             }),
         )
         .build();
-        let setter = matches!(key, "id" | "effect").then(|| {
+        let setter = matches!(key, "id" | "effect" | "timeline").then(|| {
             FunctionObjectBuilder::new(
                 class.context().realm(),
                 NativeFunction::from_copy_closure(move |this, args, cx| {
                     let obj = receiver(this)?;
+                    if key == "timeline" {
+                        return set_timeline(&obj, args.get_or_undefined(0), cx);
+                    }
                     if key == "effect" {
                         let value = args.get_or_undefined(0);
                         let key = if value.is_null_or_undefined() {

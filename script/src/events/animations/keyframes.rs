@@ -47,7 +47,10 @@ impl Class for Base {
                         playback::sync(&a, None, cx)?;
                         let data = a.downcast_ref::<Target>().unwrap();
                         let e = data.effect.as_ref().unwrap();
-                        (e.current_ms.filter(|_| e.state != "idle"), e.rate < 0.)
+                        (
+                            e.current_ms.filter(|_| e.state != "idle"),
+                            e.effective_rate() < 0.,
+                        )
                     } else {
                         (None, false)
                     };
@@ -76,7 +79,7 @@ impl Class for Base {
                         return Err(exception::create("NotSupportedError", cx)?);
                     }
                     if let Some((_, declaration)) = &mut e.program {
-                        if (timing.active() == 0.) != e.model_only {
+                        if !e.script_clock && timing.active() == 0. {
                             return Err(exception::create("NotSupportedError", cx)?);
                         }
                         *declaration =
@@ -84,7 +87,7 @@ impl Class for Base {
                     }
                     e.timing = timing.clone();
                     e.end_ms = Some(timing.end()).filter(|n| n.is_finite());
-                    if e.model_only && e.state == "finished" {
+                    if e.script_clock && e.state == "finished" {
                         e.state = js_string!("running")
                     }
                 }
@@ -402,9 +405,6 @@ fn update(
             e.name.to_std_string_lossy()
         };
         let program = if painted {
-            if e.rate != 1. {
-                return Err(exception::create("NotSupportedError", cx)?);
-            }
             Some((
                 format!("@keyframes {name} {{{css}}}"),
                 create::declaration_for(&name, &timing)?,
@@ -445,7 +445,12 @@ fn update(
         }
         e.program = program;
         e.owner = target.clone();
-        e.model_only = !painted || e.timing.active() == 0.;
+        e.script_clock = !painted
+            || e.timing.active() == 0.
+            || e.null_timeline
+            || e.script_clock && !changed
+            || e.rate != 1.
+            || e.pending_rate.is_some();
         if changed {
             e.id = None;
             e.timeline_ms = playback::now(cx);

@@ -26,9 +26,11 @@ pub(super) struct Info {
     keyframes: Option<JsObject>,
     #[unsafe_ignore_trace]
     timing: timing::Timing,
-    model_only: bool,
+    script_clock: bool,
     null_timeline: bool,
+    detached_start: Option<f64>,
     rate: f64,
+    pending_rate: Option<f64>,
     label: JsString,
     program: Option<(String, String)>,
     notifications: notifications::State,
@@ -74,8 +76,9 @@ impl<const K: u8> Class for Interface<K> {
             let mut value = obj.downcast_mut::<Target>().unwrap();
             let e = value.effect.as_mut().unwrap();
             e.null_timeline = timeline.is_null();
+            e.script_clock |= e.null_timeline;
             if e.keyframes.is_none() {
-                e.model_only = true;
+                e.script_clock = true;
                 e.end_ms = Some(0.);
             }
         }
@@ -170,9 +173,11 @@ fn make<const K: u8>(
         timeline_ms: 0.,
         keyframes: None,
         timing: Default::default(),
-        model_only: false,
+        script_clock: false,
         null_timeline: false,
+        detached_start: None,
         rate: 1.,
+        pending_rate: None,
         label: js_string!(),
         program: None,
         notifications: Default::default(),
@@ -259,7 +264,7 @@ fn private_id(name: &str) -> Option<u64> {
     name.strip_prefix("--cr-motion-")?.parse().ok()
 }
 
-// A paused sample for a zero-length effect has no public CSS identity.
+// A paused sample for a script-timed effect has no public CSS identity.
 fn is_sample(node: &JsObject, name: &str) -> bool {
     private_id(name).is_some()
         && node
@@ -270,7 +275,7 @@ fn is_sample(node: &JsObject, name: &str) -> bool {
             .any(|item| {
                 let data = item.downcast_ref::<Target>().unwrap();
                 let e = data.effect.as_ref().unwrap();
-                e.model_only && e.program.is_some() && e.name == name
+                e.script_clock && e.program.is_some() && e.name == name
             })
 }
 
@@ -363,7 +368,7 @@ pub(super) fn list(
             let value = obj.downcast_ref::<Target>().unwrap();
             let effect = value.effect.as_ref().unwrap();
             effect.program.is_some()
-                || effect.model_only
+                || effect.script_clock
                 || !effect.pseudo.is_empty()
                 || current.contains(obj)
         });
@@ -375,7 +380,7 @@ pub(super) fn list(
             .effect
             .as_ref()
             .unwrap()
-            .model_only;
+            .script_clock;
         if model && !current.contains(&item) {
             playback::sync(&item, None, cx)?;
             let include = {
@@ -394,6 +399,10 @@ pub(super) fn list(
 }
 
 impl Info {
+    fn effective_rate(&self) -> f64 {
+        self.pending_rate.unwrap_or(self.rate)
+    }
+
     pub(super) fn scripted(&self) -> bool {
         self.program.is_some()
     }
@@ -406,7 +415,7 @@ struct Pending(Vec<JsObject>);
 
 fn needs_tick(data: &Target) -> bool {
     data.effect.as_ref().is_some_and(|e| {
-        e.model_only
+        e.script_clock
             && !e.null_timeline
             && e.state == "running"
             && (e.program.is_some()
@@ -434,7 +443,7 @@ pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
             .unwrap()
             .effect
             .as_ref()
-            .is_some_and(|e| e.model_only)
+            .is_some_and(|e| e.script_clock)
         {
             playback::sync(&obj, None, cx)?;
         }
@@ -447,21 +456,32 @@ pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
     Ok(())
 }
 
-pub(crate) fn next_delay(cx: &Context) -> Option<u64> {
-    let queue = cx.get_data::<Pending>()?;
+// Live pages need a wakeup for painting. A virtual-time pump instead
+// samples once at its requested deadline, even with no intervening JS task.
+pub(crate) fn schedule(cx: &Context) -> (Option<u64>, bool) {
+    let Some(queue) = cx.get_data::<Pending>() else {
+        return (None, false);
+    };
     let now = playback::now(cx);
-    queue
+    let mut paint = false;
+    let mut delay = queue
         .0
         .iter()
         .filter_map(|obj| {
             let data = obj.downcast_ref::<Target>()?;
             let e = data.effect.as_ref()?;
-            if !needs_tick(&data) || e.rate == 0. {
+            let rate = e.effective_rate();
+            if !needs_tick(&data) || rate == 0. {
                 return None;
             }
-            let end = if e.rate < 0. { 0. } else { e.end_ms? };
-            let left = (end - e.current_ms?) / e.rate - (now - e.timeline_ms);
+            paint |= e.program.is_some() && e.timing.active() > 0.;
+            let end = if rate < 0. { 0. } else { e.end_ms? };
+            let left = (end - e.current_ms?) / rate - (now - e.timeline_ms);
             Some(((left * 1000.).ceil() as u64).max(1))
         })
-        .min()
+        .min();
+    if paint && crate::timers::virtual_elapsed(cx).is_none() {
+        delay = Some(delay.unwrap_or(u64::MAX).min(1_000_000 / 60));
+    }
+    (delay, paint)
 }

@@ -86,7 +86,8 @@ impl Worker {
             page.resolve();
             let batch = self.take_effects(page);
             let ready = self.next_task.is_some_and(|due| due <= now);
-            if ready || !batch.is_empty() {
+            let sample = now == end && self.sampled_at.is_some_and(|last| last < now);
+            if ready || sample || !batch.is_empty() {
                 let mut request = json!({"frameUs":now,"effects":batch});
                 if ready {
                     request["pumpMs"] = json!(0);
@@ -107,6 +108,7 @@ impl Worker {
                 .next_task
                 .into_iter()
                 .chain(frame)
+                .chain(self.sampled_at.map(|_| end))
                 .min()
                 .filter(|&n| n <= end)
             else {

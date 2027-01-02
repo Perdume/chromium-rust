@@ -884,13 +884,17 @@ fn image_redirect_cannot_expose_pixels() {
 }
 
 fn screenshot(path: &std::path::Path, name: &str) -> Vec<u8> {
+    screenshot_at(path, name, 500)
+}
+
+fn screenshot_at(path: &std::path::Path, name: &str, ms: u32) -> Vec<u8> {
     use std::{io::BufReader, process::Command};
     let png = std::env::temp_dir().join(format!("{name}-{}.png", std::process::id()));
     let result = Command::new(super::binary())
         .args([
             "--width=640",
             "--height=500",
-            "--virtual-time-budget=500",
+            &format!("--virtual-time-budget={ms}"),
             "--file",
         ])
         .arg(path)
@@ -2670,4 +2674,39 @@ body{margin:0}div{width:20px;height:20px;background:green}
     assert_eq!(at(50), [0, 128, 0, 255]);
     assert_eq!(at(69), [0, 128, 0, 255]);
     assert_eq!(at(70), [255; 4]);
+}
+
+#[test]
+fn animation_reverse_running_reftest() {
+    let dir = std::path::Path::new(ROOT).join("animation-rate-reftest");
+    let mut html = fs::read_to_string(dir.join("reverse-running-animation.html")).unwrap();
+    for src in ["/common/reftest-wait.js", "../../testcommon.js"] {
+        let js = fs::read_to_string(dir.join(src.rsplit('/').next().unwrap())).unwrap();
+        html = html.replace(
+            &format!(r#"<script src="{src}"></script>"#),
+            &format!(
+                "<script>{}</script>",
+                js.replace("</script>", r"<\/script>")
+            ),
+        );
+    }
+    assert!(!html.contains("<script src="));
+    let path = std::env::temp_dir().join(format!("reverse-running-{}.html", std::process::id()));
+    fs::write(&path, html).unwrap();
+    // Guard against a vacuous match if script never starts.
+    let before = screenshot_at(&path, "before-reverse", 20);
+    let after = screenshot_at(&path, "after-reverse", 200);
+    fs::remove_file(path).unwrap();
+    let expected = screenshot_at(
+        &dir.join("reverse-running-animation-ref.html"),
+        "reverse-ref",
+        200,
+    );
+    let at = (12 * 640 + 12) * 4;
+    assert_eq!(before[at..at + 4], [255, 0, 0, 255]);
+    assert_eq!(after[at..at + 4], [0, 128, 0, 255]);
+    assert!(
+        after == expected,
+        "reverse-running-animation differs from its reference"
+    );
 }

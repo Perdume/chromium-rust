@@ -1,4 +1,4 @@
-# Chromium Rust 0.82.0
+# Chromium Rust 0.83.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -260,7 +260,7 @@ console.log(effect.getComputedTiming().progress); // 0.25
 console.log(getComputedStyle(box).marginLeft);    // 50px
 ```
 
-`new KeyframeEffect(target, frames, options)`와 `new Animation(effect, document.timeline)`으로도 효과를 만들 수 있습니다. 스타일을 바꾸지 않는 빈 효과에서는 재생 속도와 방향, 반복 시작점, 종료 지연도 계산합니다. 실제 속성을 그리는 효과의 속도는 1배로 고정되며, 반복 시작점 변경, 종료 지연, 무한 길이와 활성 시간이 0인 상태로의 전환에는 제한이 있습니다. CSS 애니메이션과 전환의 `updateTiming()` 및 효과 교체, 하위 트리 조회, `reverse()`는 지원하지 않습니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다.
+`new KeyframeEffect(target, frames, options)`와 `new Animation(effect, document.timeline)`으로도 효과를 만들 수 있습니다. 스타일을 바꾸지 않는 빈 효과에서는 재생 속도와 방향, 반복 시작점, 종료 지연도 계산합니다. 실제 속성을 그리는 효과는 반복 시작점 변경, 종료 지연, 무한 길이와 활성 시간이 0인 상태로의 전환에 제한이 있습니다. CSS 애니메이션과 전환에는 `updateTiming()`, 효과 교체, 재생 속도 변경과 `reverse()`를 지원하지 않습니다. 하위 트리 조회에도 제한이 있습니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다.
 
 0.78.0에서는 `getKeyframes()`로 각 키프레임의 속성과 계산된 위치를 읽을 수 있습니다. 스크립트로 만든 효과는 `setKeyframes()`로 키프레임을 교체하거나 `target`을 바꿔 다른 요소로 옮길 수 있습니다. 위 예제를 이어 실행하면 일시정지 위치는 500ms로 유지됩니다.
 
@@ -316,6 +316,21 @@ console.log(getComputedStyle(tile).marginLeft); // 100px
 ```
 
 다른 애니메이션에 연결된 효과를 가져오면 이전 애니메이션의 `effect`가 `null`로 바뀝니다. 지속 시간이 0인 효과도 `fill`에 따라 시작 전이나 종료 후에 스타일을 적용합니다.
+
+0.83.0에서는 스크립트로 만든 애니메이션의 재생 속도와 방향을 바꿀 수 있습니다. `playbackRate`에 값을 대입하면 즉시 반영됩니다. 재생 중에 `updatePlaybackRate()`를 호출하면 `ready`가 이행될 때 새 속도를 읽을 수 있습니다. 그 전에 `reverse()`를 호출하면 마지막으로 요청한 속도의 방향을 뒤집습니다.
+
+```js
+const marker = document.body.appendChild(document.createElement("div"));
+const run = marker.animate({ marginLeft: ["0px", "200px"] },
+                           { duration: 1000, fill: "both" });
+run.currentTime = 800;
+run.updatePlaybackRate(2);
+run.reverse();
+run.ready.then(() => console.log(run.playbackRate)); // -2
+run.finished.then(() => console.log(run.currentTime)); // 0
+```
+
+가상 시간으로 이 예제를 실행하면 왼쪽 여백은 160px에서 출발해 100ms마다 40px씩 줄어듭니다. 배속을 0으로 설정하면 재생 위치가 유지됩니다. `timeline`에 `null`을 대입해 문서 시계를 분리하고 `document.timeline`으로 다시 연결할 수도 있습니다. 일시정지 상태에서는 분리 중에도 설정한 위치를 유지합니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

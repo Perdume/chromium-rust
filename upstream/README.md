@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,498개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,509개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -725,14 +725,31 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 원본 `web-animations/interfaces/Animation/effect.html`의 2건을 `tests/scripts/dom.rs`에서 검사합니다. `src/engine.rs`의 회귀 검사 6건은 생성자와 대입을 통한 효과 이전, 일시정지 시각과 화면 위치, 잘못된 입력을 거부한 뒤의 상태, 재생 중 교체한 효과의 완료 시점과 Promise, 지연이 있는 0ms 효과의 방향과 소수 반복 횟수를 다룹니다. 세 검사에서 실제 픽셀 경계도 확인합니다.
 
-별도로 실행한 원본 두 문서는 일부 검사에서 차이가 있어 전체 통과 목록에 포함하지 않았습니다.
+0.82.0에서 별도로 실행한 원본 두 문서는 일부 검사에서 차이가 있어 당시 전체 통과 목록에 포함하지 않았습니다.
 
 - `web-animations/interfaces/Animation/constructor.html`은 9건 중 8건이 통과했습니다. 다른 애니메이션의 효과를 가져오는 검사는 통과했고 iframe 안의 요소를 대상으로 하는 검사는 시간 초과입니다.
-- `web-animations/timing-model/animations/setting-the-target-effect-of-an-animation.html`은 7건 중 6건이 통과했습니다. 효과를 분리할 때 대기 중인 재생 속도를 적용하려면 `updatePlaybackRate()` 구현이 필요합니다.
+- `web-animations/timing-model/animations/setting-the-target-effect-of-an-animation.html`은 7건 중 6건이 통과했습니다. 남은 1건은 0.83.0에서 대기 중인 재생 속도를 적용하면서 통과했습니다.
 
-CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순서와 컴포지터 이벤트는 미완성입니다. `play.html`의 음수 재생 속도와 `startTime.html`의 준비 시각 문제도 남아 있습니다.
+CSS 애니메이션과 전환의 효과 교체, 문서 간 동기화, 합성 순서와 컴포지터 이벤트는 미완성입니다. 0.82.0에서 `play.html`의 음수 재생 속도와 `startTime.html`의 준비 시각 문제도 발견했습니다.
 
 효과를 옮길 때마다 `getAnimations()`와 `getComputedStyle()`을 읽는 추가 실험에서 두 애니메이션은 각각 250ms와 750ms에 일시정지했습니다. 한 번에 10회, 또는 20ms 간격으로 8회씩 총 64회 옮기면 매번 화면 위치와 목록이 일치하고 내부 CSS 이벤트가 노출되지 않았습니다. 한 번에 32회 옮기면 `src/script.rs`의 한 번의 스크립트 처리당 레이아웃 조회 한도 128회를 넘습니다. 조회를 줄이는 작업이 남아 있습니다.
+
+### 재생 속도, 역재생과 문서 타임라인 연결
+
+| Blink의 `animation/animation.idl`, `animation/animation.cc` | Rust 구현 |
+| --- | --- |
+| `setPlaybackRate`, `updatePlaybackRate`, `ApplyPendingPlaybackRate`, `NotifyReady` | `script/src/events/animations/playback.rs`에서 기존 시각을 구하고 즉시 적용할 속도와 대기 중인 속도를 구분합니다. `notifications.rs`가 준비를 완료할 때 대기 중인 속도를 적용합니다. 대입은 대기 중인 변경을 지우고, 연속된 갱신 요청은 마지막 값을 사용합니다. |
+| `PlayInternal`, `ReverseInternal` | `playback.rs`의 `play_position`과 `reverse`가 재생 방향과 현재 시각에 따라 처음 또는 끝에서 다시 시작합니다. 끝이 무한한데 끝으로 이동해야 하거나 타임라인이 없을 때는 기존 요청을 유지하고 `InvalidStateError`를 반환합니다. |
+| `setTimeline`, `setStartTime`, `setCurrentTime` | 문서 시계에서 분리한 동안 시작 시각과 일시정지한 위치를 구분합니다. `notifications.rs`에서 대기 중인 준비 작업의 예약을 취소하고 재연결할 때 같은 Promise로 예약을 재개합니다. |
+| `CalculateCurrentTime`, `UpdateFinishedState` | `animations.rs`와 `playback.rs`가 속도에 맞춰 다음 종료 시각을 구합니다. `create.rs`는 스크립트 시계에서 구한 진행률을 일시정지한 CSS 규칙에 반영합니다. `script/src/main.rs`와 `src/script/effects.rs`가 가상 시간의 요청 시점에 맞춰 프레임을 갱신합니다. 실제 시간에서는 초당 60회까지 화면 갱신을 예약합니다. |
+
+`tests/scripts/dom.rs`에서 원본 문서 8개의 검사 74건을 실행합니다. `web-animations/interfaces/Animation/play.html` 1건과 `web-animations/timing-model/animations` 아래의 재생 13건, 역재생 18건, 지연 중 역재생 완료 1건, 속도 대입 8건, 속도 갱신 10건, 효과 교체 7건, 타임라인 교체 16건입니다. `tests/scripts/events.rs`가 원본의 인용 부호와 절대 경로를 처리해 같은 `testcommon.js`를 삽입합니다.
+
+`tests/scripts/bitmap.rs`의 `reverse-running-animation.html` 검사는 20ms에 상자가 빨갛게 그려졌는지 검사한 뒤 200ms에 초록색이 된 640×500 화면을 `reverse-running-animation-ref.html`과 비교합니다. 두 문서 모두 Rust 브라우저로 그립니다. `src/engine.rs`의 다섯 검사는 배속과 방향 변경, 0배속, 효과 이전, 문서 시계 분리와 복원, 잘못된 입력과 실패한 역재생, 타이머가 없는 상태의 픽셀 위치를 다룹니다.
+
+스크립트로 만든 애니메이션과 해당 문서의 타임라인에 한정됩니다. CSS 애니메이션과 전환의 배속 변경, 스크롤 타임라인, 다른 문서의 시계, 컴포지터와의 프레임 동기화는 지원하지 않습니다. 보간에 사용하는 CSS 규칙의 합성 순서와 세부 이징, 실제 모니터 주사율에 따른 시각 일치도 추가 검증이 필요합니다. `startTime.html`의 가상 시각 0과 `constructor.html`의 iframe 문제는 남아 있습니다.
+
+0.83.0에서 별도로 조사한 `pausing-an-animation.html`은 6건 중 4건이 통과했습니다. 일시정지 요청이 대기 중일 때와 그 요청을 중단할 때 기존 시작 시각을 유지해야 하는 2건이 남았습니다. `setting-the-current-time-of-an-animation.html`은 10건 중 9건이 통과했고 CSS Typed OM 입력에서 차이가 있습니다. `navigator.userAgent`가 없어 `resources/timing-override.js`가 중단되는 문서는 통과 건수에 포함하지 않았습니다.
 
 ### 라이선스
 

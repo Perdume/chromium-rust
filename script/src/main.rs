@@ -354,8 +354,9 @@ impl Realm {
         let nodes = events::dom::snapshot(&self.doc, &mut self.nodes.borrow_mut(), cx, false)?;
         // A detached effect can still have a completion deadline. Without
         // the animation pump the manual clock only advances for JS timers.
-        let animation_delay = events::animations::next_delay(cx);
-        let mut effects = animation_delay.is_some()
+        let (animation_delay, sampled) = events::animations::schedule(cx);
+        let mut effects = sampled
+            || animation_delay.is_some()
             || events::listens_for_effects(&self.doc, cx)
             || events::listens_for_effects(&cx.global_object(), cx);
         let mut clicks = Vec::new();
@@ -375,7 +376,7 @@ impl Realm {
             .chain(animation_delay)
             .min();
         Ok(
-            json!({"effects":effects,"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":next_wake,"virtualUs":timers::virtual_elapsed(cx)}),
+            json!({"effects":effects,"sampled":sampled,"activeFetches":fetch::active(cx),"fetches":fetch::outgoing(cx),"title":title,"nodes":nodes,"clicks":clicks,"globalClick":global_click,"nextWakeUs":next_wake,"virtualUs":timers::virtual_elapsed(cx)}),
         )
     }
 }
