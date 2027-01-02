@@ -12,6 +12,7 @@ fn handlers(proto: &JsObject, cx: &mut Context) -> JsResult<()> {
         "change",
         "input",
         "submit",
+        "formdata",
         "invalid",
         "reset",
         "focus",
@@ -171,6 +172,7 @@ pub fn install(cx: &mut Context) -> JsResult<()> {
         trusted: event::getter("isTrusted", cx),
         active: None,
         reporting: false,
+        form_get: None,
     });
     Ok(())
 }

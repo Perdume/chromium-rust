@@ -95,7 +95,7 @@ fn initialize(
         queue_toggle(o, false, cx);
     }
     for name in [
-        "click", "load", "error", "toggle", "invalid", "submit", "reset",
+        "click", "load", "error", "toggle", "invalid", "submit", "reset", "formdata",
     ] {
         let source = if name == "click" {
             data["onclick"][i].as_str()
@@ -103,7 +103,7 @@ fn initialize(
             || (matches!(name, "load" | "error")
                 && get(o, |n| n.name == "SCRIPT" || n.name == "IMG"))
             || (name == "invalid" && validity::listed(o))
-            || (matches!(name, "submit" | "reset") && select::tag(o, "FORM"))
+            || (matches!(name, "submit" | "reset" | "formdata") && select::tag(o, "FORM"))
         {
             data["nodes"][i]["attrs"][format!("on{name}")].as_str()
         } else {

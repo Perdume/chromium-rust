@@ -47,6 +47,7 @@ struct State {
     prototypes: dom::Prototypes,
     active: Option<JsObject>,
     reporting: bool,
+    form_get: Option<(String, String)>,
 }
 
 #[derive(Trace, Finalize, JsData, Default)]
@@ -395,6 +396,13 @@ fn dispatch(
         e.target = Some(target.clone());
         e.path = path.clone();
     }
+    let activation = if node && payload::is_click(&object.downcast_ref::<Event>().unwrap()) {
+        path.iter()
+            .take(if bubbles { path.len() } else { 1 })
+            .find_map(|o| dom::before_click(o).map(|state| (o.clone(), state)))
+    } else {
+        None
+    };
     if node {
         for item in path.iter().skip(1).rev() {
             invoke(item, object, 1, Some(true), cx);
@@ -415,7 +423,12 @@ fn dispatch(
     e.path.clear();
     e.stopped = false;
     e.immediate = false;
-    Ok(!e.canceled)
+    let allowed = !e.canceled;
+    drop(e);
+    if let Some((control, a)) = activation {
+        a.finish(&control, allowed, trusted, cx)?
+    }
+    Ok(allowed)
 }
 
 pub fn emit(target: &JsObject, receiver: &JsObject, name: &str, cx: &mut Context) -> JsResult<()> {
@@ -446,11 +459,10 @@ pub fn source_line(source: &str, first: u32) -> u32 {
 }
 
 pub fn click(node: &JsObject, trusted: bool, cx: &mut Context) -> JsResult<bool> {
-    let mut e = Event::new(js_string!("click"), cx);
-    e.bubbles = true;
-    e.cancelable = true;
-    e.composed = true;
-    let object = Event::from_data(e, cx)?;
+    if dom::disabled_click(node) {
+        return Ok(false);
+    }
+    let object = payload::mouse_click(cx)?;
     dispatch(node, node, &object, trusted, cx)
 }
 
@@ -461,4 +473,12 @@ pub fn listens(obj: &JsObject, cx: &Context) -> bool {
         .listeners
         .iter()
         .any(|l| l.name == js_string!("click"))
+}
+
+pub(crate) fn take_form_get(cx: &mut Context) -> Option<(String, String)> {
+    cx.host_defined_mut()
+        .get_mut::<State>()
+        .unwrap()
+        .form_get
+        .take()
 }

@@ -178,6 +178,7 @@ pub(super) fn splice(
     }
     update(p, |n| n.children = next);
     select::changed(p, &moving, removed);
+    validity::checkable::moved(&moving);
     scripts::inserted(p, &moving, cx);
     Ok(())
 }

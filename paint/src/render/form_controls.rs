@@ -5,10 +5,14 @@ use blitz_dom::CopyStyleGetters;
 use blitz_dom::local_name;
 use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, RoundedRect, Stroke, Vec2};
 use peniko::Fill;
+use style::values::specified::box_::Appearance;
+use style_dom::ElementState;
 
 impl ElementCx<'_, '_> {
     pub(super) fn draw_input(&self, scene: &mut impl PaintScene) {
-        if self.element.name.local != local_name!("input") {
+        if self.element.name.local != local_name!("input")
+            || self.style.slow_clone_appearance() == Appearance::None
+        {
             return;
         }
         let Some(checked) = self.element.checkbox_input_checked() else {
@@ -16,7 +20,8 @@ impl ElementCx<'_, '_> {
         };
 
         let type_attr = self.node.attr(local_name!("type"));
-        let disabled = self.node.attr(local_name!("disabled")).is_some();
+        let disabled = self.node.attr(local_name!("disabled")).is_some()
+            || self.element.element_state.contains(ElementState::DISABLED);
 
         // TODO this should be coming from css accent-color, but I couldn't find how to retrieve it
         let accent_color = if disabled {
@@ -34,7 +39,19 @@ impl ElementCx<'_, '_> {
 
         match type_attr {
             Some("checkbox") => {
-                draw_checkbox(scene, checked, frame, self.transform, accent_color, scale);
+                let mixed = self
+                    .element
+                    .element_state
+                    .contains(ElementState::INDETERMINATE);
+                draw_checkbox(
+                    scene,
+                    checked,
+                    mixed,
+                    frame,
+                    self.transform,
+                    accent_color,
+                    scale,
+                );
             }
             Some("radio") => {
                 let center = frame.center();
@@ -48,12 +65,13 @@ impl ElementCx<'_, '_> {
 fn draw_checkbox(
     scene: &mut impl PaintScene,
     checked: bool,
+    mixed: bool,
     frame: RoundedRect,
     transform: Affine,
     accent_color: Color,
     scale: f64,
 ) {
-    if checked {
+    if checked || mixed {
         scene.fill(
             Fill::NonZero,
             transform,
@@ -64,9 +82,14 @@ fn draw_checkbox(
         );
         //Tick code derived from masonry
         let mut path = BezPath::new();
-        path.move_to((2.0, 9.0));
-        path.line_to((6.0, 13.0));
-        path.line_to((14.0, 2.0));
+        if mixed {
+            path.move_to((2., 7.));
+            path.line_to((14., 7.));
+        } else {
+            path.move_to((2.0, 9.0));
+            path.line_to((6.0, 13.0));
+            path.line_to((14.0, 2.0));
+        }
 
         path.apply_affine(Affine::translate(Vec2 { x: 2.0, y: 1.0 }).then_scale(scale));
 

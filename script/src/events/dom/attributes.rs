@@ -224,7 +224,13 @@ fn change(
     let resize = plain && matches!(key, "width" | "height") && canvas::is_canvas(o);
     let load = plain && key == "src" && get(o, |n| n.html() && n.image.is_some());
     let restyle = plain && key == "style";
+    let checkable =
+        (plain && matches!(key, "type" | "checked" | "name" | "form") && select::tag(o, "INPUT"))
+            .then(|| key.to_owned());
     store(o, i, name, value, replacement);
+    if let Some(key) = checkable {
+        validity::checkable::changed(o, &key);
+    }
     if let Some((key, changed)) = selection {
         select::attribute(o, &key, changed);
     }

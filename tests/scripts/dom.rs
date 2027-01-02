@@ -935,3 +935,189 @@ fn validity_wpt() {
         933,
     );
 }
+
+#[test]
+fn submission_entry_snapshots() {
+    let result=super::file_api::run(vec![r#"
+    test(()=>{
+        const f=document.createElement("form");
+        f.innerHTML='<input name="k" value="one"><input name="k" value="two"><input type=file name="empty">';
+        let calls=0, seen;
+        f.onformdata=e=>{
+            ++calls;
+            assert_true(e instanceof FormDataEvent);
+            assert_true(e.isTrusted && e.bubbles && !e.cancelable);
+            const data=seen=e.formData;
+            assert_array_equals(data.getAll("k"),["one","two"]);
+            assert_throws_dom("InvalidStateError",()=>new FormData(f));
+            f.elements[0].value="later";
+            data.delete("k");
+            data.append("k","a\rb\nc");
+        };
+        const copy=new FormData(f);
+        assert_equals(calls,1);
+        assert_not_equals(copy,seen);
+        assert_equals(copy.get("empty"),seen.get("empty"));
+        assert_equals(copy.get("k"),"a\rb\nc");
+        seen.set("k","after");
+        assert_equals(copy.get("k"),"a\rb\nc");
+        f.onformdata=null;
+        assert_equals(new FormData(f).get("k"),"later");
+        assert_throws_js(TypeError,()=>new FormData(null));
+        assert_throws_js(TypeError,()=>new FormData(undefined,{}));
+        assert_throws_js(TypeError,()=>new SubmitEvent("submit",{submitter:document.createElementNS("http://www.w3.org/2000/svg","svg")}));
+    },"Separate lists retain File identity and reject recursive construction");
+    test(()=>{
+        const f=document.createElement("form");
+        document.body.append(f);
+        f.innerHTML='<input required name=title><button name=action value=save>Go</button><input type=reset>';
+        const [a,b,r]=f.elements;
+        const log=[];
+        a.oninvalid=()=>log.push("invalid");
+        f.onsubmit=e=>{
+            assert_true(e instanceof SubmitEvent);
+            assert_true(e.cancelable && e.bubbles && e.isTrusted);
+            assert_equals(e.submitter,b);
+            log.push("submit");
+            f.requestSubmit();
+            a.value="changed";
+        };
+        f.onformdata=e=>{
+            log.push([...e.formData.values()].join("/"));
+            f.submit();
+        };
+        b.click();
+        assert_array_equals(log,["invalid"]);
+        f.submit();
+        a.value="filled";b.click();
+        assert_array_equals(log,["invalid","","submit","changed/save"]);
+        r.click();
+        assert_equals(a.value,"");
+        b.formNoValidate=true;
+        f.addEventListener("submit",e=>e.preventDefault(),{once:true});
+        b.click();
+        assert_array_equals(log,["invalid","","submit","changed/save","submit"]);
+        f.remove();
+        b.click();
+        assert_equals(log.length,5);
+    },"Validation, submission, cancellation and reset share the native click path");
+    test(()=>{
+        const f=document.createElement("form");
+        f.innerHTML='<fieldset disabled><legend><input name=k value=first></legend><input name=k value=skip></fieldset>'+
+          '<datalist><input name=k value=skip></datalist><input type=hidden name=_ChArSeT_ value=bad>'+
+          '<textarea name=msg dir=auto dirname=lang>123 שלום</textarea>'+
+          '<select name=k multiple><optgroup disabled><option selected>skip</optgroup><option selected>last</select>';
+        const d=new FormData(f);
+        assert_array_equals(d.getAll("k"),["first","last"]);
+        assert_array_equals([...d.keys()],["k","_ChArSeT_","msg","lang","k"]);
+        assert_equals(d.get("lang"),"rtl");
+        assert_equals(d.get("_ChArSeT_"),"UTF-8");
+    },"Skipped descendants, direction and charset entries respect order");
+    test(()=>{
+        const f=document.createElement("form");
+        f.innerHTML='<input type=checkbox name=x checked><input type=radio name=r checked value=a><input type=radio name=r value=b>';
+        document.body.append(f);
+        const [x,a,b]=f.elements;
+        x.indeterminate=true;
+        x.onclick=e=>{
+            assert_false(new FormData(f).has("x"));
+            assert_false(x.indeterminate);
+            e.preventDefault();
+        };
+        x.click();
+        assert_true(x.checked && x.indeterminate);
+        assert_equals(new FormData(f).get("x"),"on");
+        b.addEventListener("click",e=>{assert_equals(new FormData(f).get("r"),"b");e.preventDefault()},{once:true});
+        b.click();
+        assert_true(a.checked && !b.checked);
+        b.click();
+        assert_equals(new FormData(f).get("r"),"b");
+        assert_true(b.cloneNode().checked);
+        f.reset();
+        assert_equals(new FormData(f).get("r"),"a");
+        f.remove();
+    },"Checked state during canceled activation is visible to FormData");
+    "#.to_owned()]);
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":4,"failures":[]})
+    );
+}
+
+#[test]
+fn submission_wpt() {
+    super::events::run_wpt(
+        "dom-form-data",
+        &[
+            ("FormDataEvent.window.js", 2),
+            ("append-formelement.html", 8),
+            ("checkbox-click-events.html", 4),
+            ("checkbox.html", 6),
+            ("constructor-formelement.html", 1),
+            ("constructor-submitter.html", 9),
+            ("delete-formelement.html", 4),
+            ("form-submitters.html", 5),
+            ("get-formelement.html", 6),
+            ("has-formelement.html", 3),
+            ("input-type-checkbox.html", 7),
+            ("radio-click-events.html", 4),
+            ("radio-groupname-case.html", 7),
+            ("radio-input-cancel.html", 2),
+            ("radio-morphed.html", 1),
+            ("radio-multiple-selected.html", 1),
+            ("radio.html", 12),
+            ("set-formelement.html", 8),
+        ],
+        &[],
+        90,
+    );
+}
+
+#[test]
+fn submission_shadow_regressions() {
+    use super::events::{HARNESS, REPORT};
+    let (radio, _) = super::modules::serve_raw("/radio.html", |path, _, _, _| {
+        let (mime, data) = match path {
+            "/resources/testharness.js" => ("text/javascript", HARNESS),
+            "/resources/testharnessreport.js" => ("text/javascript", REPORT),
+            "/radio.html" => (
+                "text/html",
+                include_str!(
+                    "../../script/tests/upstream/dom-form-data-partial/radio-disconnected-group-owner.html"
+                ),
+            ),
+            _ => panic!("unexpected request {path}"),
+        };
+        ("200 OK".into(), mime.into(), data.as_bytes().to_vec())
+    });
+    let radio: serde_json::Value = serde_json::from_str(&radio).unwrap();
+    let submit = super::file_api::run(vec![
+        include_str!("../../script/tests/upstream/dom-form-data-partial/SubmitEvent.window.js")
+            .to_owned(),
+    ]);
+    // Run the whole files and account for the two cases requiring attachShadow.
+    for (result, count, missing) in [
+        (
+            radio,
+            8,
+            "Shadow roots in disconnected trees can serve as radio group containers.",
+        ),
+        (
+            submit,
+            7,
+            "SubmitEvent.submitter remains set after dispatch in a shadow tree",
+        ),
+    ] {
+        assert_eq!(result["status"], 0, "{result}");
+        assert_eq!(result["count"], count, "{result}");
+        assert_eq!(result["failures"].as_array().unwrap().len(), 1, "{result}");
+        assert_eq!(result["failures"][0][0], missing, "{result}");
+        assert!(
+            result["failures"][0][1]
+                .as_str()
+                .unwrap()
+                .contains("not a callable function"),
+            "{result}"
+        );
+    }
+}

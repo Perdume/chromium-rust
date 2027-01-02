@@ -80,6 +80,10 @@ default-features = false
 [dependencies.smallvec]
 version = "1"
 
+[dependencies.style_dom]
+version = "=0.26.0"
+package = "stylo_dom"
+
 [dependencies.style]
 version = "0.26.0"
 package = "stylo"

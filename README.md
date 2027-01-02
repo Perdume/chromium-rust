@@ -1,4 +1,4 @@
-# Chromium Rust 0.67.0
+# Chromium Rust 0.68.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -188,7 +188,9 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.66.0에서는 `select`와 `option`의 현재 선택과 기본값을 구분합니다. 옵션을 옮기거나 추가·삭제하면 `options`와 `selectedOptions`가 갱신됩니다. [두 가지 잉크](examples/palette.html)에서 잉크를 고르면 판화와 선택 표시가 함께 바뀝니다. 초기화를 누르면 폼의 기본 색으로 돌아갑니다. 이 예제는 직접 클릭을 스크립트로 처리합니다. 브라우저 기본 드롭다운과 키보드 조작은 아직 구현하지 않았습니다.
 
-0.67.0에서는 필수 입력란이 비어 있거나 지정한 형식과 범위를 벗어나면 `checkValidity()`가 `false`를 반환합니다. `setCustomValidity()`로 오류를 지정하거나 지울 수 있고, 폼과 입력란의 `:valid`, `:invalid` 스타일도 바뀝니다. `requestSubmit()`은 검사를 통과하면 `submit` 이벤트를 보냅니다. 서버 전송과 브라우저 기본 오류 말풍선은 아직 지원하지 않습니다. [폼 검사 범위와 한계](upstream/README.md#폼-유효성-검사)를 참고하세요.
+0.67.0에서는 필수 입력란이 비어 있거나 지정한 형식과 범위를 벗어나면 `checkValidity()`가 `false`를 반환합니다. `setCustomValidity()`로 오류를 지정하거나 지울 수 있고, 폼과 입력란의 `:valid`, `:invalid` 스타일도 바뀝니다. `requestSubmit()`은 검사를 통과하면 `submit` 이벤트를 보냅니다. 스크립트에서 직접 호출한 `requestSubmit()`의 서버 전송과 브라우저 기본 오류 말풍선은 아직 지원하지 않습니다. [폼 검사 범위와 한계](upstream/README.md#폼-유효성-검사)를 참고하세요.
+
+0.68.0에서는 브라우저 창에서 제출 버튼을 누르거나 입력란에서 Enter를 누르면 폼을 검사하고 HTTP(S) GET 주소로 이동합니다. 제출을 취소하거나 검사에 실패하면 현재 페이지에 머뭅니다. `new FormData(form, submitter)`로 제출할 값을 읽고 `formdata` 이벤트에서 항목을 추가하거나 수정할 수 있습니다. 체크박스와 라디오 버튼은 클릭을 취소하면 이전 선택 상태로 돌아갑니다. [폼 데이터와 제출](upstream/README.md#폼-데이터와-제출)에서 실행 조건과 남은 작업을 확인할 수 있습니다.
 
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 

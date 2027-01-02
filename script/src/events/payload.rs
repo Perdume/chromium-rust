@@ -11,6 +11,9 @@ const ERROR: u8 = 2;
 const REJECTION: u8 = 3;
 const TOGGLE: u8 = 4;
 const FONT: u8 = 5;
+const FORM_DATA: u8 = 6;
+const SUBMIT: u8 = 7;
+const MOUSE: u8 = 8;
 use boa_engine::object::builtins::JsPromise;
 
 #[derive(Trace, Finalize)]
@@ -38,9 +41,16 @@ impl<const P: u8> Class for Subclass<P> {
         REJECTION => "PromiseRejectionEvent",
         TOGGLE => "ToggleEvent",
         FONT => "FontFaceSetLoadEvent",
+        FORM_DATA => "FormDataEvent",
+        SUBMIT => "SubmitEvent",
+        MOUSE => "MouseEvent",
         _ => "MessageEvent",
     };
-    const LENGTH: usize = if P == REJECTION { 2 } else { 1 };
+    const LENGTH: usize = if P == REJECTION || P == FORM_DATA {
+        2
+    } else {
+        1
+    };
     const ATTRIBUTES: Attribute = Attribute::WRITABLE.union(Attribute::CONFIGURABLE);
     fn construct(target: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<JsObject> {
         let event = Event::construct(target, args, cx)?;
@@ -49,7 +59,27 @@ impl<const P: u8> Class for Subclass<P> {
             Some(o) => o.get(JsString::from(key), cx),
             None => Ok(JsValue::undefined()),
         };
-        let values = if P == FONT {
+        let values = if P == MOUSE {
+            vec![
+                get("button", cx)?.to_i32(cx)?.into(),
+                get("buttons", cx)?.to_u32(cx)?.into(),
+                get("clientX", cx)?.to_i32(cx)?.into(),
+                get("clientY", cx)?.to_i32(cx)?.into(),
+            ]
+        } else if P == FORM_DATA {
+            let data = get("formData", cx)?
+                .as_object()
+                .filter(crate::web_url::is_form_data)
+                .ok_or_else(|| invalid("Expected FormData"))?;
+            vec![data.into()]
+        } else if P == SUBMIT {
+            let v = get("submitter", cx)?;
+            vec![if v.is_null_or_undefined() {
+                JsValue::null()
+            } else {
+                dom::html_element(&v)?.into()
+            }]
+        } else if P == FONT {
             let input = get("fontfaces", cx)?;
             let items = if input.is_undefined() {
                 vec![]
@@ -178,7 +208,13 @@ impl<const P: u8> Class for Subclass<P> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
-        let keys: &[&str] = if P == FONT {
+        let keys: &[&str] = if P == MOUSE {
+            &["button", "buttons", "clientX", "clientY"]
+        } else if P == FORM_DATA {
+            &["formData"]
+        } else if P == SUBMIT {
+            &["submitter"]
+        } else if P == FONT {
             &["fontfaces"]
         } else if P == REJECTION {
             &["promise", "reason"]
@@ -225,7 +261,8 @@ impl<const P: u8> Class for Subclass<P> {
 
 fn create<const P: u8>(name: &str, values: Vec<JsValue>, cx: &mut Context) -> JsResult<JsObject> {
     let mut e = Event::new(JsString::from(name), cx);
-    e.cancelable = P == ERROR || (P == REJECTION && name == "unhandledrejection");
+    e.bubbles = matches!(P, FORM_DATA | SUBMIT);
+    e.cancelable = P == SUBMIT || P == ERROR || (P == REJECTION && name == "unhandledrejection");
     e.fields = Some(Fields { kind: P, values });
     let obj = Event::from_data(e, cx)?;
     obj.set_prototype(Some(
@@ -304,6 +341,30 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     register::<REJECTION>(cx)?;
     register::<TOGGLE>(cx)?;
     register::<FONT>(cx)?;
+    register::<FORM_DATA>(cx)?;
+    register::<SUBMIT>(cx)?;
+    register::<MOUSE>(cx)?;
     register::<PROGRESS>(cx)?;
     register::<MESSAGE>(cx)
+}
+
+pub(super) fn form_data(data: &JsObject, cx: &mut Context) -> JsResult<JsObject> {
+    create::<FORM_DATA>("formdata", vec![data.clone().into()], cx)
+}
+pub(super) fn submit(submitter: Option<JsObject>, cx: &mut Context) -> JsResult<JsObject> {
+    create::<SUBMIT>("submit", vec![nullable(submitter)], cx)
+}
+
+pub(super) fn mouse_click(cx: &mut Context) -> JsResult<JsObject> {
+    let event = create::<MOUSE>("click", vec![0.into(); 4], cx)?;
+    {
+        let mut e = event.downcast_mut::<Event>().unwrap();
+        e.bubbles = true;
+        e.cancelable = true;
+        e.composed = true;
+    }
+    Ok(event)
+}
+pub(super) fn is_click(e: &Event) -> bool {
+    e.name == "click" && e.fields.as_ref().is_some_and(|f| f.kind == MOUSE)
 }

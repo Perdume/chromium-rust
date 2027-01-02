@@ -302,6 +302,7 @@ dependencies = [
  "skrifa",
  "smallvec",
  "stylo",
+ "stylo_dom",
  "taffy",
  "tracing",
 ]
@@ -429,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.67.0"
+version = "0.68.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",

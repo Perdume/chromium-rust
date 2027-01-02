@@ -349,7 +349,7 @@ impl Realm {
         let nodes = events::dom::snapshot(&self.doc, &mut self.nodes.borrow_mut(), cx, false)?;
         let mut clicks = Vec::new();
         for (idx, node) in self.nodes.borrow().iter().enumerate() {
-            if events::listens(node, cx) {
+            if events::listens(node, cx) || events::dom::activates_form(node) {
                 clicks.push(idx);
             }
         }
@@ -395,6 +395,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .request(&data, &mut page.cx)
             .map_err(|e| e.to_string())?;
         page.execute(&data).map_err(|e| e.to_string())?;
+        if let Some(index) = data["control"].as_u64() {
+            let node = page
+                .nodes
+                .borrow()
+                .get(index as usize)
+                .cloned()
+                .ok_or("unknown control")?;
+            if let Some(text) = data["edited"].as_str() {
+                events::dom::edit_value(&node, text, &mut page.cx).map_err(|e| e.to_string())?;
+            }
+            if data["enter"] == true {
+                events::dom::implicit_submit(&node, &mut page.cx).map_err(|e| e.to_string())?;
+            }
+        }
         let allowed = match data["click"].as_u64() {
             Some(index) => page.click(index as usize).map_err(|e| e.to_string())?,
             None => true,
@@ -409,6 +423,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .snapshot(&mut output, &mut page.cx)
             .map_err(|e| e.to_string())?;
         output["clickAllowed"] = json!(allowed);
+        if let Some(get) = events::take_form_get(&mut page.cx) {
+            output["formGet"] = json!(get);
+        }
         let serialized = serde_json::to_vec(&output)?;
         if serialized.len() > 8_000_000 {
             return Err("output too large".into());

@@ -69,6 +69,10 @@ input[type="hidden" i] {
     display: none !important;
 }
 
+input[type="checkbox"], input[type="radio"] {
+    appearance: auto;
+}
+
 input[type="checkbox"] {
     width: 14px;
     height: 14px;

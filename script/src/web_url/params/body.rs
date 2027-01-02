@@ -164,3 +164,23 @@ pub(crate) fn decode_form(mime: &str, bytes: &[u8], cx: &mut Context) -> JsResul
     )?
     .into())
 }
+
+// GET submissions normalize both names and values. A file contributes its
+// filename, never its contents or a local path.
+pub(crate) fn form_query(data: &JsObject) -> JsResult<String> {
+    let list = data.downcast_ref::<List<true>>().ok_or_else(bad_form)?;
+    let pairs = list
+        .entries
+        .iter()
+        .map(|(k, v)| {
+            let text = match v {
+                Entry::Text(s) => crlf(s),
+                Entry::File(f) => crlf(&crate::blob::file_parts(f).0),
+            };
+            (crlf(k), text)
+        })
+        .collect::<Vec<_>>();
+    Ok(form::serialize_fields(
+        pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+    ))
+}

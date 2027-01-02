@@ -28,6 +28,8 @@ pub struct Worker {
     image_sources: std::collections::HashMap<NodeId, String>,
     global_click: bool,
     click_allowed: bool,
+    form_get: Option<String>,
+    control: Option<(NodeId, Option<String>)>,
     previous: Value,
     pending: Option<std::sync::mpsc::Receiver<Option<crate::network::LoadedScript>>>,
     refresh: bool,
@@ -41,6 +43,16 @@ impl Drop for Worker {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+pub fn control_input(page: &mut Page, id: NodeId, text: Option<String>) -> Option<String> {
+    let worker = page.worker.as_mut()?;
+    if worker.waiting() {
+        return None;
+    }
+    worker.control = Some((id, text));
+    evaluate(page, vec![], None);
+    page.worker.as_mut()?.take_form_get()
 }
 
 pub fn evaluate(page: &mut Page, scripts: Vec<Value>, click: Option<NodeId>) -> bool {
@@ -86,6 +98,14 @@ fn try_eval(
         }
         None => Worker::start(page, scripts)?,
     };
+    worker.form_get = None;
+    if let Some((id, text)) = worker.control.take()
+        && let Some(index) = worker.ids.iter().position(|v| *v == id)
+    {
+        request["control"] = json!(index);
+        request["enter"] = json!(text.is_none());
+        request["edited"] = json!(text);
+    }
     if let Some(id) = click {
         let Some(idx) = worker.ids.iter().position(|&v| v == id) else {
             page.worker = Some(worker);
@@ -384,6 +404,9 @@ impl Worker {
             .map(|time| time.saturating_duration_since(Instant::now()))
     }
 
+    pub fn take_form_get(&mut self) -> Option<String> {
+        self.form_get.take()
+    }
     pub fn listens(&self, id: NodeId) -> bool {
         self.global_click || self.clicks.contains(&id)
     }
@@ -424,6 +447,8 @@ impl Worker {
                 image_sources: Default::default(),
                 global_click: false,
                 click_allowed: true,
+                form_get: None,
+                control: None,
                 previous,
                 pending: None,
                 refresh: false,
@@ -434,6 +459,7 @@ impl Worker {
     }
 
     fn run(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
+        self.form_get = None;
         for entry in request["scripts"].as_array_mut().into_iter().flatten() {
             if let Some(raw) = entry["at"].as_u64() {
                 if let Some(line) = page.queue.script_line(NodeId::from_u64(raw)) {
@@ -488,6 +514,7 @@ impl Worker {
     // A module lookup suspends just this document's JS turn. The GUI can
     // paint other tabs and the Rust network pool owns the actual request.
     fn exchange(&mut self, page: &mut Page, mut request: Value) -> Result<bool> {
+        let trusted_input = request["click"].is_u64() || request["enter"] == true;
         let mut rejected = 0;
         let mut layout_changed = false;
         let mut layout_queries = 0;
@@ -571,6 +598,24 @@ impl Worker {
         changed |= fonts_changed || layout_changed;
         self.global_click = data["globalClick"] == true;
         self.click_allowed = data["clickAllowed"] == true;
+        // Only a host click or Return key can hand a GET target back to
+        // Page. Never use a script-provided scheme or a raw query delimiter.
+        if trusted_input
+            && self.click_allowed
+            && let Some(action) = data["formGet"][0].as_str()
+            && let Some(query) = data["formGet"][1].as_str()
+            && query.len() <= 2_000_000
+            && query
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"%&=+*-._".contains(&b))
+            && let Ok(mut url) = page.doc.base_url().join(action)
+            && matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+        {
+            url.set_query(Some(query));
+            self.form_get = Some(url.into());
+        }
         self.clicks = data["clicks"]
             .as_array()
             .into_iter()

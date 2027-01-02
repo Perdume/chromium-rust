@@ -1,5 +1,5 @@
 mod body;
-pub(crate) use body::{decode_form, encode_body};
+pub(crate) use body::{decode_form, encode_body, form_query};
 // Blink URLSearchParams and HTML FormData. Both
 // interfaces have a live ordered pair iterator but distinct receiver brands.
 use super::{form::Pairs, *};
@@ -7,7 +7,7 @@ use crate::pair_iterable::PairIterable;
 use boa_engine::JsSymbol;
 use boa_engine::object::{JsObject, builtins::JsArray};
 
-#[derive(Trace, Finalize, PartialEq)]
+#[derive(Clone, Trace, Finalize, PartialEq)]
 enum Entry {
     Text(String),
     File(JsObject),
@@ -44,6 +44,48 @@ fn query(entries: &Entries) -> String {
 struct List<const FORM: bool> {
     entries: Entries,
     owner: Option<JsObject>,
+}
+
+// Fill the native entry list without invoking script-overridable append().
+// The event receives a distinct FormData. The constructor snapshots its
+// post-dispatch list, keeping File identities intact.
+#[derive(Default)]
+pub(crate) struct FormEntries(Entries);
+impl FormEntries {
+    #[cfg(test)]
+    pub(crate) fn text_pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(key, value)| {
+            let Entry::Text(s) = value else {
+                panic!("unexpected file in text list")
+            };
+            (key.as_str(), s.as_str())
+        })
+    }
+    pub(crate) fn text(&mut self, key: &str, value: impl Into<String>) {
+        self.0.push((key.to_owned(), Entry::Text(value.into())));
+    }
+    pub(crate) fn empty_file(&mut self, key: &str, cx: &mut Context) -> JsResult<()> {
+        let file = crate::blob::file_from_bytes(
+            String::new(),
+            "application/octet-stream".into(),
+            vec![],
+            cx,
+        )?;
+        self.0.push((key.to_owned(), Entry::File(file)));
+        Ok(())
+    }
+    pub(crate) fn into_object(self, cx: &mut Context) -> JsResult<JsObject> {
+        List::<true>::from_data(
+            List {
+                entries: self.0,
+                owner: None,
+            },
+            cx,
+        )
+    }
+}
+pub(crate) fn is_form_data(o: &JsObject) -> bool {
+    o.is::<List<true>>()
 }
 
 type Params = List<false>;
@@ -204,12 +246,16 @@ impl<const FORM: bool> Class for List<FORM> {
     fn data_constructor(_: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<Self> {
         let arg = args.get_or_undefined(0);
         let entries = if FORM {
-            if !arg.is_undefined() {
-                return Err(JsNativeError::typ()
-                    .with_message("Expected HTMLFormElement")
-                    .into());
+            if arg.is_undefined() {
+                let second = args.get_or_undefined(1);
+                if !second.is_null_or_undefined() {
+                    crate::events::dom::html_element(second)?;
+                }
+                Entries::new()
+            } else {
+                let data = crate::events::dom::form_data(arg, args.get_or_undefined(1), cx)?;
+                data.downcast_ref::<List<true>>().unwrap().entries.clone()
             }
-            Entries::new()
         } else {
             text_entries(init::pairs(arg, cx)?)
         };

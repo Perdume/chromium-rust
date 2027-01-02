@@ -344,8 +344,13 @@ impl Page {
         use xkeysym::Keysym as K;
         let id = self.doc.get_focussed_node_id()?;
         if k == K::Return || k == K::KP_Enter {
+            if self.worker.is_some() {
+                return crate::script::control_input(self, id, None);
+            }
             return self.form_url(id);
         }
+        let editing = matches!(k, K::BackSpace | K::Delete)
+            || (!(ctrl && k == K::a) && k.key_char().is_some_and(|c| !c.is_control()));
         self.doc.with_text_input(id, |mut driver| match k {
             K::a if ctrl => driver.select_all(),
             K::Left => driver.move_left(),
@@ -360,6 +365,17 @@ impl Page {
                 }
             }
         });
+        if editing
+            && self.worker.is_some()
+            && let Some(text) = self
+                .doc
+                .get_node(id)
+                .and_then(|node| node.element_data())
+                .and_then(|el| el.text_input_data())
+                .map(|data| data.editor.raw_text().to_string())
+        {
+            crate::script::control_input(self, id, Some(text));
+        }
         None
     }
     pub fn click(&mut self, x: f32, y: f32) -> Option<String> {
@@ -393,6 +409,9 @@ impl Page {
         {
             return None;
         }
+        if listens && let Some(url) = self.worker.as_mut().and_then(|w| w.take_form_get()) {
+            return Some(url);
+        }
         for id in path {
             if let Some(el) = self.doc.get_node(id).and_then(|n| n.element_data()) {
                 if self.internal
@@ -414,7 +433,13 @@ impl Page {
                         .unwrap_or("submit")
                         == "submit"
                 {
-                    return self.form_url(id);
+                    // A live worker has already checked validity, cancellation
+                    // and the formdata handler. Do not submit the stale DOM.
+                    return if self.worker.is_some() {
+                        None
+                    } else {
+                        self.form_url(id)
+                    };
                 }
                 if &*el.name.local == "a"
                     && let Some(href) = el.attr(web_atoms::LocalName::from("href"))
@@ -433,6 +458,93 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_click_validates_and_uses_the_final_entry_list() {
+        let mut page = Page::parse(
+            r#"<!doctype html>
+        <style>
+        body{margin:0} input,button,span{display:block;box-sizing:border-box;width:200px;height:55px;margin:0;border:0;padding:0;appearance:none}
+        input:indeterminate{background:#667788}input:checked{background:#123456}
+        </style>
+        <form action="/unused">
+        <input type=checkbox required name=ok value="yes">
+        <button name=act value=go formaction="/send?old=1#done"><span>Send</span></button>
+        <input type=hidden name=k value="one">
+        <input type=hidden name=k value="two">
+        </form>
+        <script>
+        const f=document.querySelector("form"),box=f.elements[0],b=f.elements[1];
+        box.indeterminate=true;
+        box.oninvalid=()=>document.title="invalid";
+        let calls=0;
+        f.onsubmit=e=>{
+            document.title=e.submitter===b ? "submit" : "bad button";
+            if(++calls===1)e.preventDefault();
+        };
+        f.onformdata=e=>{
+            e.formData.append("a b","한\n글");
+            document.title="ready";
+        };
+        </script>"#,
+            "https://example.test/form",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(400, 240, 1., Default::default()),
+            Default::default(),
+        );
+        let sample = |page: &mut Page| {
+            let frame = page.render(400, 240, 1.);
+            let at = (20 * 400 + 160) * 4;
+            frame[at..at + 3].to_vec()
+        };
+        assert_eq!(sample(&mut page), [102, 119, 136]);
+        assert_eq!(page.click(50., 75.), None);
+        assert_eq!(page.title, "invalid");
+        page.click(25., 25.);
+        assert_eq!(sample(&mut page), [18, 52, 86]);
+        assert_eq!(page.click(50., 75.), None);
+        assert_eq!(page.title, "submit");
+        assert_eq!(
+            page.click(50., 75.).as_deref(),
+            Some(
+                "https://example.test/send?ok=yes&act=go&k=one&k=two&a+b=%ED%95%9C%0D%0A%EA%B8%80#done"
+            )
+        );
+        assert_eq!(page.title, "ready");
+    }
+
+    #[test]
+    fn form_enter_uses_edited_value_and_default_submitter() {
+        let mut page = Page::parse(
+            r#"<!doctype html>
+        <style>body{margin:0} input{width:220px;height:50px}</style>
+        <form action="/search"><input required name=q><button name=source value=local>Search</button></form>
+        <script>
+        const f=document.querySelector("form");
+        f.elements[0].oninput=e=>document.title=e.target.value;
+        </script>"#,
+            "https://example.test/form",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(400, 240, 1., Default::default()),
+            Default::default(),
+        );
+        page.render(400, 240, 1.);
+        page.click(25., 25.);
+        use xkeysym::Keysym as K;
+        assert_eq!(page.input_key(K::Return, false), None);
+        page.input_key(K::a, false);
+        page.input_key(K::space, false);
+        page.input_key(K::b, false);
+        assert_eq!(page.title, "a b");
+        assert_eq!(
+            page.input_key(K::Return, false).as_deref(),
+            Some("https://example.test/search?q=a+b&source=local")
+        );
+    }
 
     #[test]
     fn palette_selects_live_options_and_resets_the_preview() {

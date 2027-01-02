@@ -2,7 +2,9 @@
 // See upstream/NOTICES. Compute flags from the current tree so moves,
 // changes of form owner and legend insertion cannot leave stale flags.
 use super::*;
+pub(super) mod checkable;
 mod limits;
+pub(super) mod submission;
 use limits::{limits, pattern_mismatch};
 use select::{form_of, has, tag};
 
@@ -12,7 +14,10 @@ pub(super) struct Control {
     state: Option<JsObject>,
     value: Option<JsString>,
     checked: Option<bool>,
+    checked_dirty: bool,
+    indeterminate: bool,
     submitting: bool,
+    constructing: bool,
 }
 
 fn modify(o: &JsObject, f: impl FnOnce(&mut Control)) {
@@ -121,14 +126,17 @@ fn candidate(o: &JsObject) -> bool {
     if !eligible || disabled(o) || read_only(o) {
         return false;
     }
+    !in_datalist(o)
+}
+fn in_datalist(o: &JsObject) -> bool {
     let mut current = parent(o);
     while let Some(p) = current {
         if tag(&p, "DATALIST") {
-            return false;
+            return true;
         }
         current = parent(&p);
     }
-    true
+    false
 }
 
 pub(super) fn listed(o: &JsObject) -> bool {
@@ -138,28 +146,33 @@ pub(super) fn listed(o: &JsObject) -> bool {
     .iter()
     .any(|t| tag(o, t))
 }
+fn associated(o: &JsObject) -> Vec<JsObject> {
+    descendants(&root(o))
+        .filter(|v| listed(v) && form_of(v).as_ref() == Some(o))
+        .collect()
+}
 pub(super) fn controls(o: &JsObject) -> Vec<JsObject> {
     if tag(o, "FORM") {
-        descendants(&root(o))
-            .filter(|v| {
-                listed(v)
-                    && form_of(v).as_ref() == Some(o)
-                    && !(tag(v, "INPUT") && control_type(v) == "image")
-            })
+        associated(o)
+            .into_iter()
+            .filter(|v| !(tag(v, "INPUT") && control_type(v) == "image"))
             .collect()
     } else {
         descendants(o).filter(listed).collect()
     }
 }
 pub(super) fn reset(form: &JsObject) {
-    for v in controls(form) {
-        update(&v, |n| {
+    let members = controls(form);
+    for v in &members {
+        update(v, |n| {
             if let Some(c) = &mut n.control {
                 c.value = None;
                 c.checked = None;
+                c.checked_dirty = false;
             }
         });
     }
+    checkable::inserted(&members);
 }
 fn checked(o: &JsObject) -> bool {
     get(o, |n| n.control.as_ref().and_then(|c| c.checked)).unwrap_or_else(|| has(o, "checked"))
@@ -345,7 +358,15 @@ fn message(o: &JsObject) -> JsString {
 
 fn validity(o: &JsObject) -> Option<bool> {
     if tag(o, "FORM") || tag(o, "FIELDSET") {
-        Some(controls(o).iter().all(|v| !candidate(v) || valid(v)))
+        Some(
+            (if tag(o, "FORM") {
+                associated(o)
+            } else {
+                controls(o)
+            })
+            .iter()
+            .all(|v| !candidate(v) || valid(v)),
+        )
     } else {
         candidate(o).then(|| valid(o))
     }
@@ -363,7 +384,8 @@ pub(super) fn style_state(o: &JsObject) -> serde_json::Value {
         disableable && !inactive,
         required,
         accepts_required && !required,
-        matches(o, "checked")
+        matches(o, "checked"),
+        matches(o, "indeterminate")
     ])
 }
 
@@ -379,6 +401,11 @@ pub(super) fn matches(o: &JsObject, key: &str) -> bool {
         "required" | "optional" => {
             supports_required(o) && has(o, "required") == (key == "required")
         }
+        "indeterminate" if tag(o, "INPUT") => match control_type(o).as_str() {
+            "checkbox" => checkable::indeterminate(o),
+            "radio" => !radio_group(o).iter().any(checked),
+            _ => false,
+        },
         "checked" => {
             (tag(o, "OPTION") && get(o, |n| n.selected))
                 || (tag(o, "INPUT")
@@ -460,56 +487,21 @@ fn check_form(o: &JsObject, cx: &mut Context) -> JsResult<bool> {
     // Handlers may change ownership or remove later controls. Blink snapshots
     // the list, tests ownership on both sides of each event and visits all.
     let mut ok = true;
-    for v in controls(o) {
+    for v in associated(o) {
         if form_of(&v).as_ref() == Some(o) && !check(&v, cx)? && form_of(&v).as_ref() == Some(o) {
             ok = false;
         }
     }
     Ok(ok)
 }
-fn request_submit(form: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<()> {
-    let submitter = if args.get_or_undefined(0).is_null_or_undefined() {
-        None
-    } else {
-        let o = node(&args[0])?;
-        if !(tag(&o, "BUTTON") && control_type(&o) == "submit"
-            || tag(&o, "INPUT") && matches!(control_type(&o).as_str(), "submit" | "image"))
-        {
-            return Err(invalid("Expected submit button"));
-        }
-        if form_of(&o).as_ref() != Some(form) {
-            return Err(event::exception("NotFoundError", cx)?);
-        }
-        Some(o)
-    };
-    if get(form, |n| n.control.as_ref().is_some_and(|c| c.submitting)) {
-        return Ok(());
-    }
-    modify(form, |c| c.submitting = true);
-    let result = (|| {
-        if has(form, "novalidate")
-            || submitter.as_ref().is_some_and(|s| has(s, "formnovalidate"))
-            || check_form(form, cx)?
-        {
-            let mut event = Event::new(js_string!("submit"), cx);
-            event.bubbles = true;
-            event.cancelable = true;
-            let e = Event::from_data(event, cx)?;
-            e.create_data_property_or_throw(js_string!("submitter"), nullable(submitter), cx)?;
-            dispatch(form, form, &e, true, cx)?;
-        }
-        Ok(())
-    })();
-    modify(form, |c| c.submitting = false);
-    result
-}
-
 fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
     Ok(match key {
         "form" => nullable(form_of(o)),
         "type" => JsString::from(control_type(o)).into(),
         "name" | "pattern" | "min" | "max" | "step" => attr(o, key).unwrap_or_default().into(),
         "checked" => checked(o).into(),
+        "indeterminate" => checkable::indeterminate(o).into(),
+        "dirName" => attr(o, "dirname").unwrap_or_default().into(),
         "defaultChecked" => has(o, "checked").into(),
         "value" => value(o).into(),
         "defaultValue" => default_value(o).into(),
@@ -531,14 +523,11 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
 fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsValue> {
     match key {
         "checked" => {
-            let checked = v.to_boolean();
-            if checked && control_type(o) == "radio" {
-                for radio in radio_group(o) {
-                    modify(&radio, |c| c.checked = Some(false))
-                }
-            }
-            modify(o, |c| c.checked = Some(checked));
+            modify(o, |c| c.checked_dirty = true);
+            checkable::set(o, v.to_boolean());
         }
+        "indeterminate" => modify(o, |c| c.indeterminate = v.to_boolean()),
+        "dirName" => change_attr(o, "dirname".into(), Some(v.to_string(cx)?), cx)?,
         "defaultValue" if tag(o, "TEXTAREA") => {
             return super::write(o, "textContent", &v.to_string(cx)?.into(), cx);
         }
@@ -603,7 +592,7 @@ pub(super) fn install(
         let mut methods = vec![("checkValidity", 0), ("reportValidity", 0)];
         if which == "FORM" {
             fields.extend(["elements", "length", "noValidate", "name"]);
-            methods.push(("requestSubmit", 0));
+            methods.extend([("requestSubmit", 0), ("submit", 0)]);
         } else {
             fields.extend(["willValidate", "validity", "validationMessage"]);
             methods.push(("setCustomValidity", 1));
@@ -617,7 +606,7 @@ pub(super) fn install(
                 }
             }
             if matches!(which, "INPUT" | "TEXTAREA") {
-                fields.extend(["required", "readOnly", "defaultValue", "value"])
+                fields.extend(["required", "readOnly", "defaultValue", "value", "dirName"])
             }
             if matches!(which, "INPUT" | "BUTTON") {
                 fields.push("formNoValidate")
@@ -627,6 +616,7 @@ pub(super) fn install(
                 "INPUT" => fields.extend([
                     "checked",
                     "defaultChecked",
+                    "indeterminate",
                     "multiple",
                     "pattern",
                     "min",
@@ -683,7 +673,10 @@ pub(super) fn install(
                             let error = normalize(required(args, 0)?.to_string(cx)?, false);
                             modify(&o, |c| c.custom = error);
                         }
-                        "requestSubmit" => request_submit(&o, args, cx)?,
+                        "requestSubmit" => {
+                            submission::request_submit(&o, args.get_or_undefined(0), cx)?
+                        }
+                        "submit" => submission::submit(&o, cx)?,
                         _ if which == "FORM" => return Ok(check_form(&o, cx)?.into()),
                         _ => return Ok(check(&o, cx)?.into()),
                     }
@@ -782,4 +775,24 @@ fn blink_validity() {
         let got = flags.iter().rev().fold(0u8, |a, b| a * 2 + u8::from(*b));
         assert_eq!(got, want, "mask {m}");
     }
+}
+
+pub(super) fn clone_values(o: &JsObject) -> Option<Box<Control>> {
+    if !(tag(o, "INPUT") || tag(o, "TEXTAREA")) {
+        return None;
+    }
+    get(o, |n| {
+        n.control.as_ref().map(|c| {
+            Box::new(Control {
+                checked: c.checked,
+                checked_dirty: c.checked_dirty,
+                indeterminate: c.indeterminate,
+                value: c.value.clone(),
+                custom: JsString::default(),
+                state: None,
+                submitting: false,
+                constructing: false,
+            })
+        })
+    })
 }

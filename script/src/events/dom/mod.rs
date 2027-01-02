@@ -17,6 +17,17 @@ mod range;
 mod scripts;
 mod select;
 mod validity;
+pub(super) use validity::checkable::before_click;
+pub(crate) use validity::submission::{activates_form, disabled_click};
+pub(crate) use validity::submission::{edit_value, form_data, implicit_submit};
+
+pub(crate) fn html_element(v: &JsValue) -> JsResult<JsObject> {
+    let o = node(v)?;
+    if !get(&o, |n| n.kind == 1 && n.html()) {
+        return Err(invalid("Expected HTMLElement"));
+    }
+    Ok(o)
+}
 use super::*;
 use boa_engine::object::ConstructorBuilder;
 pub use bridge::{connect, elements, resume, snapshot};
@@ -343,6 +354,7 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
         n.image = get(o, |old| old.image.is_some()).then(Box::default);
         n.selected = get(o, |old| old.selected);
         n.selection_dirty = get(o, |old| old.selection_dirty);
+        n.control = validity::clone_values(o);
         n.attrs = attrs;
         for entry in &mut n.attrs {
             entry.node = None;

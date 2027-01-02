@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,010개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,051개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -28,7 +28,8 @@
 
 - 원본의 `fetch_font_face_rules`는 스타일시트에서 찾은 모든 글꼴을 미리 요청합니다. `src/net.rs`에서 이 요청에 `Sec-Fetch-Dest: font`를 표시합니다. 브라우저의 `src/network.rs`는 글꼴 선택기가 있는 문서에서 이 표시를 읽고 중복 요청을 전송하지 않습니다. 페이지의 직접적인 Fetch API 호출과 이미지 요청은 이 경로를 거치지 않습니다.
 - 0.67.0에서 `src/stylo/dom.rs`의 `:valid`, `:invalid` 판정을 DOM 요소의 유효성 상태와 연결했습니다.
-- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 두 개의 차이를 출력합니다.
+- 0.68.0에서 `src/stylo/dom.rs`의 체크박스 상태를 `:indeterminate`와 연결했습니다. `assets/default.css`는 체크박스와 라디오 버튼에 기본 모양을 지정합니다. `paint/src/render/form_controls.rs`는 체크박스의 중간 상태를 가로선으로 표시하고 `appearance: none`이면 기본 모양을 그리지 않습니다.
+- [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 세 개의 차이를 출력합니다.
 
 ## 원본과의 대응
 
@@ -91,6 +92,7 @@
 | Blink core/fileapi/file_reader.cc, file_reader_data.cc, core/events/progress_event.cc | script/src/events/{reader,payload}.rs, script/src/timers/mod.rs | 읽기 상태 전환, 중단과 재진입, 진행 이벤트, 바이트 버퍼 및 바이너리 문자열, 텍스트와 데이터 URL 변환 |
 | Blink modules/encoding/text_encoder.cc, text_decoder.cc | script/src/blob/{encoder,decoder}.rs | UTF-16 단위 수와 UTF-8 바이트 수, 분할 입력과 오류 처리, BOM 옵션. 라벨 표와 코덱은 encoding_rs 사용 |
 | Blink core/messaging/message_channel.cc, message_port.cc, core/events/message_event.cc, bindings/core/v8/serialization/post_message_helper.cc, v8_script_value_serializer.cc, v8_script_value_deserializer.cc, serialized_script_value.cc, V8 src/objects/value-serializer.cc | script/src/events/messaging/{mod,clone}.rs, script/src/events/payload.rs | 두 포트 연결, 전송 목록 확인, 큐 이전, 객체 그래프, 가변 버퍼와 뷰 복사. V8의 WriteJSMap, WriteJSSet, WriteJSError에 따른 순서와 순환 참조 처리. 문서 안에서 Rust 객체로 전달 |
+| Blink core/html/forms/{form_data,form_data_event,submit_event,html_form_element,html_select_element,html_button_element,input_type,base_checkable_input_type,hidden_input_type,submit_input_type,image_input_type}, core/loader/form_submission | script/src/events/dom/validity/{submission,checkable}.rs, script/src/web_url/params/body.rs, script/src/main.rs, src/{engine,script}.rs | 폼의 항목 순서, 제출 버튼, 체크 상태, 이벤트 취소와 GET 탐색 |
 | Blink core/html/forms/{listed_element,validity_state,html_form_element,html_form_control_element,html_field_set_element,html_button_element,html_output_element}, core/html/html_object_element | script/src/events/dom/{validity,select,lists,bridge}.rs, src/script/tree.rs | 검사 대상, 첫 legend 예외, 폼 소유자와 목록, 사용자 지정 오류, invalid 및 submit 이벤트, CSS 상태 |
 | Blink core/html/forms/{html_input_element,html_text_area_element,text_control_element,input_type,step_range}, 각 입력 유형의 ValueMissing, TypeMismatch, PatternMismatch, ParseToNumber | script/src/events/dom/validity.rs, script/src/events/dom/validity/limits.rs | 필수 값과 라디오 그룹, 이메일과 URL, 패턴, 날짜·시간·숫자 범위와 간격 |
 | Blink core/html/forms/{html_select_element,html_option_element,html_opt_group_element,html_options_collection,option_list} | script/src/events/dom/{select,lists,indexed,edit,attributes,bridge,parser}.rs, src/script/tree.rs | 옵션 순회, 선택과 기본값, HTML 파싱과 DOM 변경, 폼 초기화와 :checked 갱신 |
@@ -245,6 +247,7 @@ done
 ./upstream/compare-attributes.sh ../reference
 ./upstream/compare-select.sh ../reference
 ./upstream/compare-validity.sh ../reference
+./upstream/compare-entry-list.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -417,6 +420,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/classic.rs`는 두 루프백 주소에서 WPT의 crossOrigin과 referrerPolicy 속성, 404와 503 응답 처리 4건을 실행합니다. `muted-errors.sub.html`은 iframe으로 공유 캐시를 채워야 하는 3번만 제외하고 6건을 실행합니다. 테스트 서버가 WPT 변수와 리디렉션을 처리하며 Python 리소스의 응답 본문을 읽습니다. 별도 검사에서 동적 삽입, 쿠키 격리, CORP, 자격 증명, 무결성, 오류 주소, 타이머 안의 import 및 실제 Referer 헤더를 확인합니다.
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
+- `compare-entry-list.sh`는 선택 목록, 버튼, 일반 입력, 체크박스, 숨겨진 입력, 제출 및 이미지 입력을 처리하는 Blink 함수 본문 9개를 추출합니다. 제출 버튼, 이름 유무, 체크 상태, 텍스트 방향, 옵션별 선택 및 비활성 상태 등을 조합한 4,096가지 경우에 Rust가 만든 이름과 값의 순서를 대조합니다. C++ 어댑터에서 컨트롤의 순서와 이미지 좌표 (0, 0)를 고정합니다. 이 비교에서는 레이아웃, 이벤트, 파일 내용과 네트워크 전송을 검사하지 않습니다.
 - `compare-validity.sh`는 Blink의 `HTMLSelectElement`, `ListedElement`, `ValidityState`에서 함수 본문 10개를 추출합니다. 옵션 두 개에 대해 multiple, required, disabled, 사용자 지정 오류, size 0~3, 선두 hr, 첫 값의 유무, 각 옵션의 선택 여부를 조합한 1,024가지 상태를 비교합니다. 비교 항목은 안내 옵션 여부, 필수 값 누락, 사용자 지정 오류, 유효성, 메시지의 종류입니다. C++ 어댑터는 첫 목록 항목과 검사 대상 여부를 제공하고 지역별 문구 대신 메시지의 종류만 구분합니다. 실제 선택 변경은 별도의 `compare-select.sh`에서 비교합니다.
 - `tests/scripts/dom.rs`는 `dom-validity`의 WPT HTML 원본 46개와 `support/validator.js`로 933건을 검사합니다. 별도 테스트는 검사 도중 다른 입력란을 제거하고 새로 추가하는 경우, 폼 외부의 입력란, submitter 검사, 중첩 호출, 사용자 지정 메시지의 줄바꿈과 UTF-16 처리를 확인합니다. 렌더링 테스트에서는 옵션 선택과 사용자 지정 오류 변경 전후에 form과 fieldset의 배경색을 픽셀로 비교합니다.
 - `compare-select.sh`는 Blink의 `HTMLSelectElement`와 `HTMLOptionElement`에서 초기화, 인덱스 조회와 설정, 선택 상태 변경을 담당하는 함수 본문 9개를 추출합니다. 세 옵션의 기본값과 비활성 여부, multiple과 size를 조합한 256가지 목록에서 인덱스 5개와 선택 조작 8가지를 적용합니다. 각 순서에서 초기화 직후, 인덱스 설정 후, 옵션별 대입 후와 다시 초기화한 뒤 총 61,440개 상태를 대조합니다. 각 상태에는 첫 선택 인덱스와 각 옵션의 선택 여부 및 스크립트 대입으로 기본값과 분리됐는지가 포함됩니다. C++ 어댑터는 평면 목록을 사용하며 팝업, 스타일, 접근성, 자동 완성과 이벤트 전달을 생략합니다.
@@ -507,7 +511,15 @@ HTML 토큰화는 html5ever에 의존합니다. 다운로드와 디코딩이 끝
 
 숫자와 날짜 검사는 Rust `time`과 부동소수점 연산을 사용합니다. 큰 연도, 소수 정밀도와 입력값의 표준화는 Blink와 차이가 날 수 있습니다. 정규식은 Boa와 같은 `regress`를 사용합니다. 모든 유니코드 패턴, 국제화된 이메일, 현지화된 오류 문구는 검증하지 않았습니다. `tooLong`, `tooShort`, `badInput`은 현재 스크립트로 설정한 값만 다루며 사용자가 편집하는 동안의 상태는 구현하지 않았습니다. 실제 파일 선택, range 슬라이더, 입력 유형 변경 시의 값 전환, 라디오 그룹의 모든 속성 변경 경로, 사용자 지정 폼 요소, HTMLFormControlsCollection의 이름 기반 조회도 남아 있습니다.
 
-`reportValidity()`는 검사 결과와 invalid 이벤트까지 처리합니다. 오류 팝업, 포커스 이동, 키보드 탐색은 미완성입니다. `requestSubmit()`은 검사 또는 검사 생략 후 취소 가능한 이벤트에 submitter를 전달하지만 전용 SubmitEvent 인터페이스와 실제 네트워크 전송은 구현하지 않았습니다. 폼 초기화는 선택, 입력값과 체크 상태 일부에 적용됩니다. select의 숫자 인덱스는 별도의 프로토타입 객체에서 처리해 직접 소유한 속성의 열거와 프로토타입 조회 결과가 Blink와 다릅니다. 목록은 접근할 때마다 현재 트리를 순회하며 큰 목록의 일괄 삭제 성능은 일치하지 않습니다. 스크립트를 실행하지 않은 문서의 기본 선택 스타일과 복잡한 CSS 선택자는 추가 검증이 필요합니다. 회전한 장식이 부모의 표시 영역 밖에서도 클릭을 받는 경우가 있어 판화 예제에서는 장식에 `pointer-events: none`을 지정했습니다.
+`reportValidity()`는 검사 결과와 invalid 이벤트까지 처리합니다. 오류 팝업, 포커스 이동, 키보드 탐색은 미완성입니다. `requestSubmit()`은 검사 또는 검사 생략 후 취소 가능한 `SubmitEvent`의 `submitter`에 제출 버튼을 전달합니다. 폼 초기화는 선택, 입력값과 체크 상태 일부에 적용됩니다. select의 숫자 인덱스는 별도의 프로토타입 객체에서 처리해 직접 소유한 속성의 열거와 프로토타입 조회 결과가 Blink와 다릅니다. 목록은 접근할 때마다 현재 트리를 순회하며 큰 목록의 일괄 삭제 성능은 일치하지 않습니다. 스크립트를 실행하지 않은 문서의 기본 선택 스타일과 복잡한 CSS 선택자는 추가 검증이 필요합니다. 회전한 장식이 부모의 표시 영역 밖에서도 클릭을 받는 경우가 있어 판화 예제에서는 장식에 `pointer-events: none`을 지정했습니다.
+
+### 폼 데이터와 제출
+
+`new FormData(form, submitter)`는 문서 순서로 항목을 만듭니다. 폼 밖에서 `form` 속성으로 연결한 요소와 첫 legend의 예외를 반영합니다. 비활성 요소, datalist 안의 요소, 체크하지 않은 항목, 선택하지 않았거나 비활성인 옵션은 제외합니다. 같은 이름의 여러 값, 빈 파일, 숨겨진 `_charset_`, `dirname`을 처리합니다. `formdata` 이벤트가 끝나면 항목 목록을 복사하며 개별 File 객체의 동일성을 유지합니다. 이벤트 처리 중 같은 폼의 항목을 다시 만들면 `InvalidStateError`가 발생합니다.
+
+스크립트 실행기가 연결된 창에서 사용자가 버튼을 누르거나 Enter로 제출하면 유효성 검사와 취소 가능한 `submit` 이벤트를 거칩니다. 제출 버튼의 `formaction`과 `formmethod`를 반영하고 `formdata` 처리 후의 항목으로 HTTP(S) GET 주소를 만듭니다. 실행기가 없는 경우에는 기존 Blitz의 GET 경로를 사용합니다. 스크립트에서 직접 호출한 `requestSubmit()`, `submit()`, `click()`은 이벤트 처리 후 페이지를 이동하지 않습니다. `submit()`은 검사와 submit 이벤트를 생략합니다. 폼의 기본 POST 탐색, 다른 창이나 프레임을 대상으로 하는 제출, 이미지 버튼의 실제 클릭 좌표, textarea의 강제 줄바꿈, 파일 선택기는 미구현입니다. 별도로 `fetch`에 FormData를 넘기는 multipart POST는 로컬 서버에서 한글, 줄바꿈과 중복 항목의 전송을 검사합니다.
+
+`dom-form-data`의 WPT 원본 18개에서 90건이 통과합니다. `dom-form-data-partial`의 원본 2개에서는 15건 중 13건이 통과합니다. `SubmitEvent.window.js`와 `radio-disconnected-group-owner.html`에서 각각 한 건씩 `attachShadow()`가 필요해 실패합니다. 회귀 검사에서는 이 두 실패의 이름과 오류도 확인합니다.
 
 ### 라이선스
 

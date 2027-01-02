@@ -36,7 +36,7 @@ fn canvas_frame(frame: &Value, remaining: &mut usize) -> Result<SpecialElementDa
 
 // Wire order mirrors dom::validity::style_state. Never import arbitrary
 // ElementState bits from a worker.
-const FORM_FLAGS: [ElementState; 7] = [
+const FORM_FLAGS: [ElementState; 8] = [
     ElementState::VALID,
     ElementState::INVALID,
     ElementState::DISABLED,
@@ -44,6 +44,7 @@ const FORM_FLAGS: [ElementState; 7] = [
     ElementState::REQUIRED,
     ElementState::OPTIONAL_,
     ElementState::CHECKED,
+    ElementState::INDETERMINATE,
 ];
 
 fn validate(old: &Value, rows: &[Value]) -> Result<()> {
@@ -76,12 +77,12 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
                 || !state.as_array().is_some_and(|flags| {
                     flags.len() == FORM_FLAGS.len()
                         && flags.iter().all(Value::is_boolean)
-                        && flags
+                        && flags[..6]
                             .as_chunks::<2>()
                             .0
                             .iter()
                             .all(|pair| pair[0] != true || pair[1] != true)
-                        && (tag == "INPUT" || flags[6] != true)
+                        && (tag == "INPUT" || (flags[6] != true && flags[7] != true))
                 }))
         {
             return Err("invalid form state".into());
@@ -195,6 +196,15 @@ pub(super) fn apply(
                 .fold(ElementState::empty(), |a, b| a | b);
             dom.doc.snapshot_node_and(id, mask, |node| {
                 if let Some(el) = node.element_data_mut() {
+                    // Keep native checkbox/radio paint in lockstep with
+                    // the live checked bit, including before first layout.
+                    if rows[i]["tagName"] == "INPUT"
+                        && rows[i]["attrs"]["type"]
+                            .as_str()
+                            .is_some_and(|t| matches!(t, "checkbox" | "radio"))
+                    {
+                        el.special_data = SpecialElementData::CheckboxInput(flags[6] == true);
+                    }
                     for (state, flag) in FORM_FLAGS.into_iter().zip(flags) {
                         el.element_state.set(state, flag == true);
                     }
@@ -329,15 +339,15 @@ mod tests {
     }
     #[test]
     fn validates_form_state_before_mutation() {
-        let mut row = json!({"tagName":"SELECT","attrs":{},"children":[],"formState":[true,false,false,true,true,false,false]});
+        let mut row = json!({"tagName":"SELECT","attrs":{},"children":[],"formState":[true,false,false,true,true,false,false,false]});
         let check = |r| validate(&json!([]), &[r]).is_ok();
         assert!(check(row.clone()));
         for bad in [
             json!(null),
             json!([true]),
-            json!([true, true, false, false, false, false, false]),
-            json!([1, false, false, true, false, true, false]),
-            json!([false, false, false, true, false, true, true]),
+            json!([true, true, false, false, false, false, false, false]),
+            json!([1, false, false, true, false, true, false, false]),
+            json!([false, false, false, true, false, true, true, false]),
         ] {
             let mut bad_row = row.clone();
             bad_row["formState"] = bad;

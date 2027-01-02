@@ -607,3 +607,47 @@ fn decoded_body_limit_and_truncated_download() {
         "{paths:?}"
     );
 }
+
+#[test]
+fn form_data_from_controls_to_multipart() {
+    let (title, paths) = serve_raw("/form", |path, method, headers, body| match path {
+        "/form" => reply(
+            "text/html",
+            r#"<!doctype html><form>
+        <input type="hidden" name="id" value="9">
+        <select multiple name="ink"><option selected>red<option disabled selected>blue<option selected>green</select>
+        <button name="save" value="yes"></button>
+        </form><script>
+        const form=document.querySelector("form");
+        form.onformdata=e=>e.formData.append("note","눈\n비");
+        const data=new FormData(form,form.querySelector("button"));
+        const request=new Request("/send",{method:"POST",body:data});
+        data.delete("ink");
+        fetch(request).then(r=>r.text()).then(t=>document.title=t);
+        </script>"#,
+        ),
+        "/send" => {
+            assert_eq!(method, "POST");
+            let boundary = header(headers, "content-type")
+                .unwrap()
+                .strip_prefix("multipart/form-data; boundary=")
+                .unwrap();
+            let mut expected = String::new();
+            for (name, value) in [
+                ("id", "9"),
+                ("ink", "red"),
+                ("ink", "green"),
+                ("save", "yes"),
+                ("note", "눈\r\n비"),
+            ] {
+                expected.push_str(&format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"));
+            }
+            expected.push_str(&format!("--{boundary}--\r\n"));
+            assert_eq!(body, expected.as_bytes());
+            reply("text/plain", "received")
+        }
+        _ => panic!("unexpected request {path}"),
+    });
+    assert_eq!(title, "received");
+    assert_eq!(paths, ["/form", "/send"]);
+}

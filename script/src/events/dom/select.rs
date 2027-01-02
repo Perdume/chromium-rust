@@ -73,7 +73,12 @@ fn select_of(option: &JsObject) -> Option<JsObject> {
     container(parent(option)).map(|p| p.0)
 }
 pub(super) fn form_of(select: &JsObject) -> Option<JsObject> {
-    if let Some(id) = attr(select, "form") {
+    if let Some(id) = attr(select, "form")
+        && kind(&root(select)) == 9
+    {
+        if id.is_empty() {
+            return None;
+        }
         return descendants(&root(select))
             .find(|o| attr(o, "id").as_ref() == Some(&id))
             .filter(|o| tag(o, "FORM"));
@@ -168,6 +173,7 @@ pub(super) fn attribute(o: &JsObject, key: &str, presence_changed: bool) {
     }
 }
 pub(super) fn parsed(nodes: &[JsObject]) {
+    validity::checkable::inserted(nodes);
     for o in nodes {
         if tag(o, "OPTION") {
             let state = has(o, "selected");
@@ -350,7 +356,7 @@ pub(super) fn set_item(o: &JsObject, i: usize, v: &JsValue, cx: &mut Context) ->
     }
     Ok(())
 }
-fn reset_form(form: &JsObject, cx: &mut Context) -> JsResult<()> {
+pub(super) fn reset_form(form: &JsObject, cx: &mut Context) -> JsResult<()> {
     if update(form, |n| std::mem::replace(&mut n.resetting, true)) {
         return Ok(());
     }
