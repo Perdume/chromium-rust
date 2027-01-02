@@ -94,11 +94,16 @@ fn initialize(
     if details && attr(o, "open").is_some() {
         queue_toggle(o, false, cx);
     }
-    for name in ["click", "load", "error", "toggle"] {
+    for name in [
+        "click", "load", "error", "toggle", "invalid", "submit", "reset",
+    ] {
         let source = if name == "click" {
             data["onclick"][i].as_str()
         } else if (name == "toggle" && details)
-            || (name != "toggle" && get(o, |n| n.name == "SCRIPT" || n.name == "IMG"))
+            || (matches!(name, "load" | "error")
+                && get(o, |n| n.name == "SCRIPT" || n.name == "IMG"))
+            || (name == "invalid" && validity::listed(o))
+            || (matches!(name, "submit" | "reset") && select::tag(o, "FORM"))
         {
             data["nodes"][i]["attrs"][format!("on{name}")].as_str()
         } else {
@@ -324,6 +329,14 @@ pub fn snapshot(
             }));
         }
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
+        if matches!(
+            tag.as_str(),
+            "SELECT" | "INPUT" | "TEXTAREA" | "BUTTON" | "OUTPUT" | "FIELDSET" | "FORM" | "OBJECT"
+        ) && get(o, Node::html)
+        {
+            let state = validity::style_state(o);
+            row["formState"] = state;
+        }
         if get(o, |n| n.html() && n.name == "OPTION") {
             row["optionSelected"] = Value::Bool(get(o, |n| n.selected));
         }

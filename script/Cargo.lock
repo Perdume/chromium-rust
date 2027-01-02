@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust-js"
-version = "0.66.0"
+version = "0.67.0"
 dependencies = [
  "base64",
  "blink-font-support",
@@ -323,11 +323,13 @@ dependencies = [
  "html5ever",
  "image",
  "percent-encoding",
+ "regress",
  "roxmltree",
  "rustix",
  "serde_json",
  "skrifa",
  "svgtypes",
+ "time",
  "tiny-skia-path",
  "unicode-bidi",
  "url",

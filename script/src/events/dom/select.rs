@@ -2,7 +2,7 @@
 // See upstream/NOTICES and the corresponding headers in html/forms.
 use super::*;
 
-fn tag(o: &JsObject, name: &str) -> bool {
+pub(super) fn tag(o: &JsObject, name: &str) -> bool {
     get(o, |n| {
         n.kind == 1
             && n.html()
@@ -13,10 +13,10 @@ fn tag(o: &JsObject, name: &str) -> bool {
             }
     })
 }
-fn has(o: &JsObject, key: &str) -> bool {
+pub(super) fn has(o: &JsObject, key: &str) -> bool {
     attr(o, key).is_some()
 }
-fn size(o: &JsObject) -> u32 {
+pub(super) fn size(o: &JsObject) -> u32 {
     attr(o, "size")
         .and_then(|s| s.to_std_string_lossy().trim().parse::<u32>().ok())
         .unwrap_or(0)
@@ -72,7 +72,7 @@ fn container(mut current: Option<JsObject>) -> Option<(JsObject, bool)> {
 fn select_of(option: &JsObject) -> Option<JsObject> {
     container(parent(option)).map(|p| p.0)
 }
-fn form_of(select: &JsObject) -> Option<JsObject> {
+pub(super) fn form_of(select: &JsObject) -> Option<JsObject> {
     if let Some(id) = attr(select, "form") {
         return descendants(&root(select))
             .find(|o| attr(o, "id").as_ref() == Some(&id))
@@ -90,7 +90,7 @@ fn form_of(select: &JsObject) -> Option<JsObject> {
 fn selected(o: &JsObject) -> bool {
     get(o, |n| n.selected)
 }
-fn disabled(o: &JsObject) -> bool {
+pub(super) fn disabled(o: &JsObject) -> bool {
     if has(o, "disabled") {
         return true;
     }
@@ -106,7 +106,7 @@ fn disabled(o: &JsObject) -> bool {
     }
     false
 }
-fn selected_index(list: &[JsObject]) -> i32 {
+pub(super) fn selected_index(list: &[JsObject]) -> i32 {
     list.iter().position(selected).map_or(-1, |i| i as i32)
 }
 fn choose(list: &[JsObject], target: Option<&JsObject>, dirty: bool) {
@@ -229,7 +229,7 @@ fn text(option: &JsObject) -> JsString {
     }
     JsString::from(units.as_slice())
 }
-fn value(option: &JsObject) -> JsString {
+pub(super) fn value(option: &JsObject) -> JsString {
     attr(option, "value").unwrap_or_else(|| text(option))
 }
 fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
@@ -360,6 +360,7 @@ fn reset_form(form: &JsObject, cx: &mut Context) -> JsResult<()> {
         event.cancelable = true;
         let object = Event::from_data(event, cx)?;
         if dispatch(form, form, &object, true, cx)? {
+            validity::reset(form);
             for s in descendants(&root(form))
                 .filter(|v| tag(v, "SELECT") && form_of(v).as_ref() == Some(form))
             {
@@ -451,7 +452,7 @@ fn construct(target: &JsValue, args: &[JsValue], cx: &mut Context) -> JsResult<J
     Ok(option.into())
 }
 
-fn receiver(v: &JsValue, which: &str, cx: &mut Context) -> JsResult<JsObject> {
+pub(super) fn receiver(v: &JsValue, which: &str, cx: &mut Context) -> JsResult<JsObject> {
     if which == "OPTIONS" {
         return lists::options_owner(v, cx);
     }

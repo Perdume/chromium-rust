@@ -19,6 +19,7 @@ enum Source {
     Static(Vec<JsObject>),
     Options(JsObject, bool),
     SelectIndices(JsObject),
+    Controls(JsObject),
 }
 impl Source {
     fn items(&self) -> Vec<JsObject> {
@@ -72,6 +73,7 @@ impl Source {
                 .filter(|v| !*selected || get(v, |n| n.selected))
                 .collect(),
             Self::SelectIndices(o) => select::items(o),
+            Self::Controls(o) => validity::controls(o),
             Self::Static(items) => items.clone(),
         }
     }
@@ -150,6 +152,14 @@ pub(super) fn select_indices(o: &JsObject, cx: &mut Context) {
         .wrap(cx)
         .expect("select index backing");
     o.set_prototype(Some(indices));
+}
+pub(super) fn controls(o: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
+    if let Some(list) = get(o, |n| n.lists[4].clone()) {
+        return Ok(list.into());
+    }
+    let list = Source::Controls(o.clone()).wrap(cx)?;
+    update(o, |n| n.lists[4] = Some(list.clone()));
+    Ok(list.into())
 }
 pub(super) fn options(o: &JsObject, selected: bool, cx: &mut Context) -> JsResult<JsValue> {
     let slot = 2 + usize::from(selected);

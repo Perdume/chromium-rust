@@ -484,12 +484,11 @@ fn attributes_namespace_regressions() {
     let result: serde_json::Value = serde_json::from_str(&title).unwrap();
     assert_eq!(result["status"], 0);
     assert_eq!(result["count"], 24);
-    // Track the three missing platform behaviors separately from the passing
+    // Track the two missing platform behaviors separately from the passing
     // WPT suite. Any new failure or duplicate is a regression.
     let mut remaining = vec![
         "A namespaced slot attribute does not assign a slot",
         "A namespaced src attribute does not navigate an iframe",
-        "A namespaced type attribute does not change an input's state",
     ];
     for failure in result["failures"].as_array().unwrap() {
         let name = failure[0].as_str().unwrap();
@@ -698,10 +697,7 @@ fn select_reset_and_move() {
 
 #[test]
 fn select_checked_layout() {
-    use std::{fs, io::BufReader, process::Command};
-    let page = std::env::temp_dir().join(format!("select-layout-{}.html", std::process::id()));
-    let image = page.with_extension("png");
-    fs::write(&page,r#"<!doctype html><title>pending</title><style>
+    let html = r#"<!doctype html><title>pending</title><style>
     body{margin:0}select,option{display:block;appearance:none;padding:0;border:none;margin:0;width:240px}
     option{height:50px;background:#ffbd56}option:checked{background:#13667b}
     </style><select size="2"><option selected>one<option>two</select>
@@ -712,13 +708,44 @@ fn select_checked_layout() {
     }
     report();
     requestAnimationFrame(()=>{s.selectedIndex=1;report()});
-    </script>"#).unwrap();
+    </script>"#;
+    assert_form_colors(
+        "select-layout",
+        html,
+        ["one false true true", "two true true false"],
+    );
+}
+
+#[test]
+fn validity_layout() {
+    assert_form_colors(
+        "validation-layout",
+        r#"<!doctype html><title>pending</title>
+    <style>body{margin:0}form,fieldset{display:block;padding:0;margin:0;border:none;width:240px;height:50px}
+    form:invalid,fieldset:invalid{background:#13667b}
+    form:valid,fieldset:valid{background:#ffbd56}
+    fieldset{position:absolute;top:50px}
+    select{display:none}</style>
+    <form><select required><option value="">Choose<option>OK</select></form>
+    <fieldset><select required><option>OK</select></fieldset>
+    <script>
+    const [a,b]=document.querySelectorAll("select");
+    const report=()=>document.title=[a.matches(":invalid"),b.matches(":invalid")].join(" ");
+    report();
+    requestAnimationFrame(()=>{a.selectedIndex=1;b.setCustomValidity("bad");report()});
+    </script>"#,
+        ["true false", "false true"],
+    );
+}
+
+fn assert_form_colors(name: &str, html: &str, titles: [&str; 2]) {
+    use std::{fs, io::BufReader, process::Command};
+    let page = std::env::temp_dir().join(format!("{name}-{}.html", std::process::id()));
+    let image = page.with_extension("png");
+    fs::write(&page, html).unwrap();
     let on = [19, 102, 123];
     let off = [255, 189, 86];
-    for (budget, title, colors) in [
-        ("0", "one false true true", [on, off]),
-        ("17", "two true true false", [off, on]),
-    ] {
+    for (budget, title, colors) in [("0", titles[0], [on, off]), ("17", titles[1], [off, on])] {
         let out = Command::new(super::binary())
             .env("PATH", "")
             .env_remove("DISPLAY")
@@ -751,4 +778,160 @@ fn select_checked_layout() {
     }
     fs::remove_file(page).unwrap();
     fs::remove_file(image).unwrap();
+}
+
+#[test]
+fn validity_events_and_ownership() {
+    let result = super::file_api::run(vec![
+        r#"
+    test(()=>{
+        const s=document.createElement("select"), state=s.validity;
+        assert_true(state instanceof ValidityState);
+        assert_equals(state,s.validity);
+        assert_throws_js(TypeError,()=>new ValidityState());
+        assert_throws_js(TypeError,()=>s.checkValidity.call(document.createElement("input")));
+        s.setCustomValidity("오류\r\n\ud800\r끝");
+        assert_equals(s.validationMessage,"오류\n\ud800\n끝");
+        assert_true(state.customError);
+        s.disabled=true;
+        assert_false(state.valid);
+        assert_true(s.checkValidity());
+        assert_equals(s.validationMessage,"");
+        assert_false(s.matches(":invalid"));
+        s.setCustomValidity("");
+        s.required=true;
+        assert_true(state.valueMissing);
+        s.disabled=false;
+        s.append(document.createElement("hr"),new Option("","",true,true));
+        assert_true(state.valid);
+        s.firstChild.remove();
+        assert_false(state.valid);
+    },"Live state, scoped receivers, message normalization and a leading hr");
+    test(()=>{
+        const form=document.createElement("form"), log=[];
+        document.body.append(form);
+        form.id="signup";
+        const a=document.createElement("input"), b=document.createElement("textarea"),
+        c=document.createElement("select"), d=document.createElement("input");
+        for(const v of [a,b,c,d])v.required=true;
+        form.append(a,b);
+        c.setAttribute("form",form.id);
+        document.body.append(c);
+        const list=form.elements;
+        assert_array_equals([...list],[a,b,c]);
+        form.addEventListener("invalid",()=>log.push("bubble"));
+        form.addEventListener("invalid",()=>log.push("capture"),true);
+        a.addEventListener("invalid",e=>{
+            log.push("a");
+            assert_false(e.bubbles);
+            assert_true(e.cancelable);
+            e.preventDefault();
+            b.remove(); a.remove(); form.append(d);
+        });
+        b.addEventListener("invalid",()=>log.push("b"));
+        c.addEventListener("invalid",()=>log.push("c"));
+        d.addEventListener("invalid",()=>log.push("d"));
+        assert_false(form.checkValidity());
+        assert_array_equals(log,["capture","a","c"]);
+        assert_array_equals([...list],[d,c]);
+        c.required=false;
+        d.addEventListener("invalid",()=>d.remove());
+        assert_true(form.reportValidity());
+        assert_array_equals(log,["capture","a","c","capture","d"]);
+        form.remove();c.remove();
+    },"Invalid handlers mutate the form without changing the iteration snapshot");
+    test(()=>{
+        const f=document.createElement("form"), a=document.createElement("input"),
+        t=document.createElement("textarea"), b=document.createElement("button");
+        f.append(a,t,b);document.body.append(f);
+        a.type="checkbox";a.required=true;t.defaultValue="a";t.value="b";
+        let submits=0,invalids=0;
+        f.addEventListener("submit",e=>{
+            submits++;
+            assert_true(e.bubbles && e.cancelable);
+            assert_equals(e.submitter,b);
+            e.preventDefault();
+            f.requestSubmit(b);
+        });
+        a.oninvalid=e=>{invalids++;e.preventDefault()};
+        f.requestSubmit(b);
+        assert_equals(invalids,1);
+        assert_equals(submits,0);
+        b.formNoValidate=true;
+        f.requestSubmit(b);
+        assert_equals(submits,1);
+        assert_throws_js(TypeError,()=>f.requestSubmit(t));
+        assert_throws_dom("NotFoundError",()=>f.requestSubmit(document.createElement("button")));
+        a.checked=true;t.setCustomValidity("keep");f.reset();
+        assert_false(a.checked);
+        assert_equals(t.value,"a");
+        assert_equals(t.validationMessage,"keep");
+        t.focus();assert_equals(document.activeElement,t);
+        t.blur();assert_equals(document.activeElement,document.body);
+        f.remove();
+    },"Submitter validation, nested requestSubmit and value reset");
+    "#
+        .to_owned(),
+    ]);
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":3,"failures":[]})
+    );
+}
+
+#[test]
+fn validity_wpt() {
+    super::events::run_wpt(
+        "dom-validity",
+        &[
+            ("form-validation-checkValidity.html", 130),
+            ("form-validation-reportValidity.html", 130),
+            ("form-validation-validity-badInput.html", 11),
+            ("form-validation-validity-customError.html", 8),
+            ("form-validation-validity-patternMismatch.html", 85),
+            ("form-validation-validity-rangeOverflow-weekmonth.html", 19),
+            ("form-validation-validity-rangeOverflow.html", 49),
+            ("form-validation-validity-rangeUnderflow-weekmonth.html", 19),
+            ("form-validation-validity-rangeUnderflow.html", 47),
+            ("form-validation-validity-stepMismatch.html", 28),
+            ("form-validation-validity-tooLong.html", 63),
+            ("form-validation-validity-tooShort.html", 63),
+            ("form-validation-validity-typeMismatch.html", 11),
+            ("form-validation-validity-valid-weekmonth.html", 8),
+            ("form-validation-validity-valid.html", 35),
+            ("form-validation-validity-valueMissing-weekmonth.html", 19),
+            ("form-validation-validity-valueMissing.html", 78),
+            ("form-validation-willValidate-datalist.html", 17),
+            ("form-validation-willValidate.html", 73),
+            ("button-checkvalidity.html", 1),
+            ("button-setcustomvalidity.html", 1),
+            ("button-validationmessage.html", 1),
+            ("button-validity.html", 1),
+            ("button-willvalidate-readonly-attribute.html", 1),
+            ("button-willvalidate.html", 1),
+            ("disabled-001.html", 5),
+            ("disabled-nested-legend.html", 4),
+            ("fieldset-checkvalidity.html", 1),
+            ("fieldset-setcustomvalidity.html", 1),
+            ("fieldset-validationmessage.html", 1),
+            ("fieldset-validity.html", 1),
+            ("fieldset-willvalidate.html", 1),
+            ("form-checkvalidity.html", 1),
+            ("input-checkvalidity.html", 1),
+            ("input-setcustomvalidity.html", 1),
+            ("input-validationmessage.html", 1),
+            ("input-validity.html", 1),
+            ("input-willvalidate.html", 1),
+            ("required_attribute.html", 1),
+            ("output-setcustomvalidity.html", 1),
+            ("output-validity.html", 1),
+            ("select-setcustomvalidity.html", 1),
+            ("select-validity.html", 6),
+            ("select-validity.tentative.html", 2),
+            ("select-willvalidate-readonly-attribute.html", 1),
+            ("textarea-setcustomvalidity.html", 1),
+        ],
+        &["support/validator.js"],
+        933,
+    );
 }

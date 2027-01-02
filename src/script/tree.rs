@@ -34,6 +34,18 @@ fn canvas_frame(frame: &Value, remaining: &mut usize) -> Result<SpecialElementDa
     ))))
 }
 
+// Wire order mirrors dom::validity::style_state. Never import arbitrary
+// ElementState bits from a worker.
+const FORM_FLAGS: [ElementState; 7] = [
+    ElementState::VALID,
+    ElementState::INVALID,
+    ElementState::DISABLED,
+    ElementState::ENABLED,
+    ElementState::REQUIRED,
+    ElementState::OPTIONAL_,
+    ElementState::CHECKED,
+];
+
 fn validate(old: &Value, rows: &[Value]) -> Result<()> {
     if rows.len() < old.as_array().ok_or("missing prior tree")?.len() || rows.len() > 16384 {
         return Err("invalid element count".into());
@@ -48,6 +60,31 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
             || (!old[i].is_null() && row["namespaceURI"] != old[i]["namespaceURI"])
         {
             return Err("unexpected namespace".into());
+        }
+        if let Some(state) = row.get("formState")
+            && (!matches!(
+                tag,
+                "SELECT"
+                    | "INPUT"
+                    | "TEXTAREA"
+                    | "BUTTON"
+                    | "OUTPUT"
+                    | "FIELDSET"
+                    | "FORM"
+                    | "OBJECT"
+            ) || row.get("namespaceURI").is_some()
+                || !state.as_array().is_some_and(|flags| {
+                    flags.len() == FORM_FLAGS.len()
+                        && flags.iter().all(Value::is_boolean)
+                        && flags
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .all(|pair| pair[0] != true || pair[1] != true)
+                        && (tag == "INPUT" || flags[6] != true)
+                }))
+        {
+            return Err("invalid form state".into());
         }
         if let Some(selected) = row.get("optionSelected")
             && (!selected.is_boolean() || tag != "OPTION" || row.get("namespaceURI").is_some())
@@ -150,6 +187,22 @@ pub(super) fn apply(
     let mirrored: HashSet<_> = ids.iter().copied().collect();
     let mut rebuild = Vec::new();
     for (i, &id) in ids.iter().enumerate() {
+        if let Some(flags) = rows[i]["formState"].as_array()
+            && old[i]["formState"] != rows[i]["formState"]
+        {
+            let mask = FORM_FLAGS
+                .into_iter()
+                .fold(ElementState::empty(), |a, b| a | b);
+            dom.doc.snapshot_node_and(id, mask, |node| {
+                if let Some(el) = node.element_data_mut() {
+                    for (state, flag) in FORM_FLAGS.into_iter().zip(flags) {
+                        el.element_state.set(state, flag == true);
+                    }
+                    node.mark_ancestors_dirty();
+                }
+            });
+            changed = true;
+        }
         // :checked follows current selectedness; [selected] follows the
         // default attribute even after the option becomes dirty.
         if let Some(state) = rows[i]["optionSelected"].as_bool()
@@ -274,6 +327,26 @@ mod tests {
             assert!(canvas_frame(&bad, &mut budget).is_err());
         }
     }
+    #[test]
+    fn validates_form_state_before_mutation() {
+        let mut row = json!({"tagName":"SELECT","attrs":{},"children":[],"formState":[true,false,false,true,true,false,false]});
+        let check = |r| validate(&json!([]), &[r]).is_ok();
+        assert!(check(row.clone()));
+        for bad in [
+            json!(null),
+            json!([true]),
+            json!([true, true, false, false, false, false, false]),
+            json!([1, false, false, true, false, true, false]),
+            json!([false, false, false, true, false, true, true]),
+        ] {
+            let mut bad_row = row.clone();
+            bad_row["formState"] = bad;
+            assert!(!check(bad_row));
+        }
+        row["tagName"] = json!("DIV");
+        assert!(!check(row));
+    }
+
     #[test]
     fn validates_namespace_identity_before_mutation() {
         let html = json!({"tagName":"A","attrs":{},"children":[]});

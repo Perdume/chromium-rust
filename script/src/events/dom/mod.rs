@@ -16,6 +16,7 @@ pub(crate) mod pictures;
 mod range;
 mod scripts;
 mod select;
+mod validity;
 use super::*;
 use boa_engine::object::ConstructorBuilder;
 pub use bridge::{connect, elements, resume, snapshot};
@@ -34,7 +35,8 @@ pub(in crate::events) struct Node {
     text: JsString,
     attrs: Vec<attributes::Entry>,
     children: Vec<JsObject>,
-    lists: [Option<JsObject>; 4],
+    lists: [Option<JsObject>; 5],
+    control: Option<Box<validity::Control>>,
     selected: bool,
     selection_dirty: bool,
     resetting: bool,
@@ -46,6 +48,7 @@ pub(in crate::events) struct Node {
     placeholder: bool,
     toggle: Option<(bool, crate::timers::Key)>,
     current_script: Option<JsObject>,
+    focused: Option<JsObject>,
     scripts: Option<JsObject>,
     attr_map: Option<JsObject>,
     attr_owner: Option<JsObject>,
@@ -88,6 +91,7 @@ pub(super) struct Prototypes {
     option: JsObject,
     optgroup: JsObject,
     form: JsObject,
+    controls: BTreeMap<&'static str, JsObject>,
     options: JsObject,
     script: JsObject,
     image: JsObject,
@@ -180,7 +184,8 @@ fn target(
             text,
             attrs: vec![],
             children: vec![],
-            lists: [None, None, None, None],
+            lists: Default::default(),
+            control: None,
             selected: false,
             selection_dirty: false,
             resetting: false,
@@ -194,6 +199,7 @@ fn target(
             placeholder: false,
             toggle: None,
             current_script: None,
+            focused: None,
             scripts: None,
             attr_map: None,
             attr_owner: None,
@@ -223,7 +229,7 @@ fn make(
         1 if name == "CANVAS" => &p.canvas,
         1 if name == "DETAILS" => &p.details,
         1 if name == "SCRIPT" => &p.script,
-        1 => &p.element,
+        1 => p.controls.get(name).unwrap_or(&p.element),
         2 => &p.attribute,
         3 => &p.text,
         8 => &p.comment,
@@ -280,7 +286,11 @@ fn element_ns(ns: &str, tag: &str, owner: Option<JsObject>, cx: &mut Context) ->
             "form" => {
                 obj.set_prototype(Some(p.form.clone()));
             }
-            _ => (),
+            local => {
+                if let Some(proto) = p.controls.get(local.to_ascii_uppercase().as_str()) {
+                    obj.set_prototype(Some(proto.clone()));
+                }
+            }
         }
     }
     if !html {
@@ -528,6 +538,13 @@ fn read(o: &JsObject, key: &str, cx: &mut Context) -> JsResult<JsValue> {
         .into(),
         "doctype" => nullable(children(o).into_iter().find(|c| kind(c) == 10)),
         "documentElement" | "firstElementChild" => nullable(children(o).into_iter().find(elem)),
+        "activeElement" => {
+            if let Some(active) = validity::focused(o) {
+                active.into()
+            } else {
+                read(o, "body", cx)?
+            }
+        }
         "body" | "head" => nullable(
             descendants(o).find(|v| get(v, |n| n.name == key.to_ascii_uppercase().as_str())),
         ),
@@ -720,6 +737,7 @@ fn write(o: &JsObject, key: &str, v: &JsValue, cx: &mut Context) -> JsResult<JsV
 fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsResult<JsValue> {
     let first = args.get_or_undefined(0);
     match name {
+        "focus" | "blur" => validity::focus(o, name == "focus", cx),
         "decode" => pictures::decode(o, cx),
         "getContext" => canvas::context(o, args, cx),
         "toDataURL" | "toBlob" => canvas::encode::html(o, args, name == "toBlob", cx),
@@ -819,13 +837,23 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         | "hasAttribute" => attributes::call(name, o, args, cx),
         "getElementsByTagNameNS" => lists::by_namespace(o, args, cx),
         "getElementsByClassName" => lists::by_class(o, required(args, 0)?.to_string(cx)?, cx),
-        "querySelector" | "getElementById" | "querySelectorAll" | "getElementsByTagName" => {
+        "matches"
+        | "querySelector"
+        | "getElementById"
+        | "querySelectorAll"
+        | "getElementsByTagName" => {
             let query = required(args, 0)?.to_string(cx)?.to_std_string_lossy();
             if name == "getElementsByTagName" {
                 return lists::tags(o, query, cx);
             }
             if name != "getElementById" && !valid_selector_list(&query) {
                 return Err(event::exception("SyntaxError", cx)?);
+            }
+            if name == "matches" {
+                return Ok(query
+                    .split(',')
+                    .any(|q| matches_selector(o, q.trim()))
+                    .into());
             }
             let mut results = descendants(o).filter(|item| {
                 if kind(item) != 1 {
@@ -927,11 +955,12 @@ fn matches_compound(item: &JsObject, q: &str) -> bool {
     }
     rest = &rest[tag_end..];
     while !rest.is_empty() {
-        if let Some(s) = rest.strip_prefix(":checked") {
-            if !get(item, |n| n.html() && n.name == "OPTION" && n.selected) {
+        if let Some(s) = rest.strip_prefix(':') {
+            let end = s.find(['.', '#', '[', ':']).unwrap_or(s.len());
+            if !validity::matches(item, &s[..end]) {
                 return invert;
             }
-            rest = s;
+            rest = &s[end..];
         } else if let Some(s) = rest.strip_prefix('[') {
             let Some((body, end)) = s.split_once(']') else {
                 return false;
@@ -1150,6 +1179,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     let form = prototype("HTMLFormElement", 1, &element, cx)?;
     let (node_list, html_collection) = lists::install(cx)?;
     let options = prototype("HTMLOptionsCollection", 255, &html_collection, cx)?;
+    let controls = validity::install(&element, &select, &form, cx)?;
     select::install(&select, &option, &optgroup, &form, &options, cx)?;
     let body = prototype("HTMLBodyElement", 1, &element, cx)?;
     let offscreen = canvas::install(&host, cx)?;
@@ -1307,6 +1337,9 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &element,
         &[
+            ("matches", 1),
+            ("focus", 0),
+            ("blur", 0),
             ("getAttributeNames", 0),
             ("hasAttributes", 0),
             ("toggleAttribute", 1),
@@ -1357,6 +1390,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         ],
         &[
             "body",
+            "activeElement",
             "head",
             "documentElement",
             "documentURI",
@@ -1428,6 +1462,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         element,
         body,
         select,
+        controls,
         option,
         optgroup,
         form,
