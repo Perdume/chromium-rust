@@ -16,6 +16,7 @@ const SUBMIT: u8 = 7;
 const MOUSE: u8 = 8;
 const ANIMATION: u8 = 9;
 const TRANSITION: u8 = 10;
+const PLAYBACK: u8 = 11;
 use boa_engine::object::builtins::JsPromise;
 
 #[derive(Trace, Finalize)]
@@ -48,6 +49,7 @@ impl<const P: u8> Class for Subclass<P> {
         MOUSE => "MouseEvent",
         ANIMATION => "AnimationEvent",
         TRANSITION => "TransitionEvent",
+        PLAYBACK => "AnimationPlaybackEvent",
         _ => "MessageEvent",
     };
     const LENGTH: usize = if P == REJECTION || P == FORM_DATA {
@@ -63,7 +65,20 @@ impl<const P: u8> Class for Subclass<P> {
             Some(o) => o.get(JsString::from(key), cx),
             None => Ok(JsValue::undefined()),
         };
-        let values = if matches!(P, ANIMATION | TRANSITION) {
+        let values = if P == PLAYBACK {
+            let time = |name: &str, cx: &mut Context| -> JsResult<JsValue> {
+                let v = get(name, cx)?;
+                if v.is_null_or_undefined() {
+                    return Ok(JsValue::null());
+                }
+                let n = v.to_number(cx)?;
+                if !n.is_finite() {
+                    return Err(invalid("Expected a finite animation time"));
+                }
+                Ok(n.into())
+            };
+            vec![time("currentTime", cx)?, time("timelineTime", cx)?]
+        } else if matches!(P, ANIMATION | TRANSITION) {
             let text = |key: &str, cx: &mut Context| -> JsResult<JsValue> {
                 let v = get(key, cx)?;
                 Ok(if v.is_undefined() {
@@ -253,7 +268,9 @@ impl<const P: u8> Class for Subclass<P> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
-        let keys: &[&str] = if P == ANIMATION {
+        let keys: &[&str] = if P == PLAYBACK {
+            &["currentTime", "timelineTime"]
+        } else if P == ANIMATION {
             &["animationName", "elapsedTime", "pseudoElement", "animation"]
         } else if P == TRANSITION {
             &["propertyName", "elapsedTime", "pseudoElement", "animation"]
@@ -396,6 +413,7 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     register::<MOUSE>(cx)?;
     register::<ANIMATION>(cx)?;
     register::<TRANSITION>(cx)?;
+    register::<PLAYBACK>(cx)?;
     register::<PROGRESS>(cx)?;
     register::<MESSAGE>(cx)
 }
@@ -409,6 +427,16 @@ pub(super) fn submit(submitter: Option<JsObject>, cx: &mut Context) -> JsResult<
 
 // Blink core/events/{animation,transition}_event.cc. UA dispatch uses
 // the native constructors, independently of script's EventInit defaults.
+pub(super) fn playback_event(
+    name: &str,
+    current: Option<f64>,
+    timeline: Option<f64>,
+    cx: &mut Context,
+) -> JsResult<JsObject> {
+    let value = |ms: Option<f64>| ms.map_or_else(JsValue::null, JsValue::from);
+    create::<PLAYBACK>(name, vec![value(current), value(timeline)], cx)
+}
+
 pub(super) fn effect(
     name: &str,
     key: &str,

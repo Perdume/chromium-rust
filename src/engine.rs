@@ -752,6 +752,82 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn animation_cancel_clears_style_and_seeks_same_effect() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+body{margin:0}div{width:10px;height:10px;margin-left:10px;background:green}
+</style><div></div><script>
+const x=document.querySelector('div'),a=x.animate({marginLeft:['0px','200px']},
+    {duration:1000,fill:'both'}),e=a.effect,values=[];
+function read(){
+ values.push([a.playState,a.currentTime,a.startTime,getComputedStyle(x).marginLeft,
+    x.getAnimations().length].join('/'));
+}
+a.pause();a.currentTime=500;read();
+const old=a.finished;old.catch(err=>values.push(err.name));
+a.oncancel=event=>values.push([event.type,event.target===a,event.currentTime===null,
+    event.timelineTime,event instanceof AnimationPlaybackEvent].join('/'));
+a.cancel();read();
+const promise=a.finished;
+a.cancel();values.push(old!==promise && promise===a.finished && e===a.effect);
+a.currentTime=250;read();
+setTimeout(()=>{read();document.title=values.join(' ')},100);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(
+            page.title,
+            concat!(
+                "paused/500//100px/1 idle///10px/0 true paused/250//50px/1 ",
+                "AbortError cancel/true/true/0/true paused/250//50px/1"
+            )
+        );
+        let pixels = page.render(360, 300, 1.);
+        let at = (5 * 360 + 50) * 4;
+        assert_eq!(pixels[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(pixels[at - 4..at], [255; 4]);
+    }
+
+    #[test]
+    fn animation_cancel_rejects_only_once_and_can_restart() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector("div"),a=x.animate({},1000),log=[];
+a.addEventListener('cancel',ev=>log.push(ev.type));
+a.finished.catch(err=>log.push(err.name));
+a.cancel();a.cancel();log.push(a.playState);
+a.finished.then(anim=>log.push(anim===a));
+a.play();
+setTimeout(()=>{log.push(a.overallProgress);a.finish();log.push(a.overallProgress)},500);
+setTimeout(()=>document.title=log.join('/'),600);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 700).unwrap();
+        assert_eq!(page.title, "idle/AbortError/cancel/0.5/1/true");
+    }
+
+    #[test]
+    fn animation_cancelled_finished_promise_is_handled_by_default() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+let errors=0;
+window.addEventListener('unhandledrejection',()=>errors++);
+const a=document.querySelector('div').animate({},1000);
+const pending=a.finished;
+a.cancel();
+const event=new AnimationPlaybackEvent('cancel',{timelineTime:45.5});
+setTimeout(()=>document.title=[errors,event.currentTime===null,event.timelineTime,
+    event.bubbles,event.cancelable].join('/'),100);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(page.title, "0/true/45.5/false/false");
+    }
+
+    #[test]
     fn animation_retarget_preserves_paused_position_and_suppresses_private_events() {
         let mut page = shadow_page(
             r#"<!doctype html><style>

@@ -1563,3 +1563,19 @@ fn effect_frames_wpt() {
         345,
     );
 }
+
+#[test]
+fn animation_control_wpt() {
+    run_wpt(
+        "animation-control",
+        &[
+            ("cancel.html", 4),
+            ("copy-constructor-revert-layer.html", 2),
+            ("id.html", 2),
+            ("oncancel.html", 1),
+            ("overallProgress.html", 6),
+        ],
+        &["../../testcommon.js"],
+        15,
+    );
+}

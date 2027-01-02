@@ -140,10 +140,14 @@ fn execute_frame(cx: &mut Context, frame_us: u64) -> JsResult<()> {
     Ok(())
 }
 
+pub(crate) fn timeline_time(cx: &mut Context) -> f64 {
+    Frames::get(cx).timestamp_ms
+}
+
 pub fn timeline(cx: &mut Context) -> JsObject {
     let getter = FunctionObjectBuilder::new(
         cx.realm(),
-        NativeFunction::from_fn_ptr(|_, _, cx| Ok(Frames::get(cx).timestamp_ms.into())),
+        NativeFunction::from_fn_ptr(|_, _, cx| Ok(timeline_time(cx).into())),
     )
     .name(js_string!("get currentTime"))
     .build();

@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,483개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,492개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -273,6 +273,7 @@ done
 ./upstream/compare-playback.sh ../reference
 ./upstream/compare-iteration.sh ../reference
 ./upstream/compare-offsets.sh ../reference
+./upstream/compare-overall.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -449,6 +450,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `compare-playback.sh`는 Blink `animation/animation.cc`의 `CalculateStartTime`과 `CalculateCurrentTime`을 추출해 컴파일합니다. 활성 문서 타임라인, 재생 속도 1, 밀리초 단위 실수로 범위를 제한했습니다. 시각 6개와 설정값 6개를 조합한 36건에서 Rust 브라우저가 JavaScript로 값을 설정하고 읽은 결과와 대조합니다.
 - `compare-iteration.sh`는 `animation/timing_calculations.cc`에서 허용 오차 함수와 진행률, 반복 인덱스, 방향 계산 함수를 추출해 컴파일합니다. 밀리초 단위 시간과 세 구간, 지속 시간 4종, 횟수 6종, 시작점 4종과 방향 4종을 조합한 2,688개 입력을 Rust와 대조합니다. 입력으로 주어진 구간과 활성 시간의 계산은 이 비교에 포함되지 않습니다.
 - `compare-offsets.sh`는 `animation/keyframe_effect_model.cc`의 `KeyframeEffectModelBase::GetComputedOffsets`를 추출합니다. 키프레임 0~6개에 위치 생략과 숫자 0, 0.125, 0.5, 0.9, 1을 조합해 순서가 유효한 4,424개 입력을 비교합니다. 스크롤 타임라인의 이름 있는 범위는 제외합니다.
+- `compare-overall.sh`는 `animation/animation.cc`의 `Animation::overallProgress`를 추출합니다. 효과 유무, 미지정 시각을 포함한 현재 시각 15종과 0 및 무한대를 포함한 종료 시각 7종의 조합 210개에서 진행률과 미결정 상태를 대조합니다.
 - `compare-keyframes.sh`는 Blink의 `StyleRuleKeyframes::FindKeyframeIndex`, `StyleRuleKeyframe::CssText`, `CSSKeyframesRule::cssText` 본문을 컴파일합니다. 정규화한 선택자 5종을 네 자리씩 배치한 625개 블록의 직렬화와 3,125번의 검색을 대조합니다. 입력 파싱과 이름 이스케이프는 비교 대상에서 제외했습니다. 이름은 `slide`로 고정합니다.
 - `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
@@ -677,7 +679,21 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 `web-animations/interfaces/KeyframeEffect`에서 확인한 문서 11개 중 7개 문서의 345건이 통과했습니다. `tests/scripts/dom.rs`에서 생성자 175건, 복사 5건, 합성 옵션 4건, 조회 1건, 키프레임 교체 80건과 입력 처리 80건을 검사합니다. `src/engine.rs`에서는 CSS 규칙 수정 후 재조회, 잘못된 위치 입력 시 기존 효과 보존, 대상 분리와 재연결 후 재생 상태, 이벤트와 화면 픽셀을 확인합니다.
 
-남은 문서는 `copy-constructor-revert-layer.html`, `iterationComposite.html`, `style-change-events.html`, `target.html`입니다. 취소, 누적 합성, 스타일 변경 시점, 가상 요소 및 다른 문서에 대한 동작이 불완전합니다. `composite`와 `iterationComposite`는 설정을 읽고 쓰는 범위까지만 구현했습니다. CSS에서 시작한 효과의 키프레임 교체와 대상 변경, 전환의 키프레임 조회, 생략된 CSS 양 끝점 생성은 지원하지 않습니다. 스크립트 입력의 시퀀스와 속성별 배열을 합친 키프레임 수는 각각 1,024개로 제한합니다.
+0.79.0에서 `copy-constructor-revert-layer.html`의 2건도 통과했습니다. 남은 문서는 `iterationComposite.html`, `style-change-events.html`, `target.html`입니다. 누적 합성, 스타일 변경 시점, 가상 요소 및 다른 문서에 대한 동작이 불완전합니다. `composite`와 `iterationComposite`는 설정을 읽고 쓰는 범위까지만 구현했습니다. CSS에서 시작한 효과의 키프레임 교체와 대상 변경, 전환의 키프레임 조회, 생략된 CSS 양 끝점 생성은 지원하지 않습니다. 스크립트 입력의 시퀀스와 속성별 배열을 합친 키프레임 수는 각각 1,024개로 제한합니다.
+
+### Web Animations 취소와 전체 진행률
+
+| Chromium 156 Blink 원본 | 0.79.0의 Rust 구현 범위 |
+| --- | --- |
+| `animation/animation.cc`의 `cancel`, `finished`, `RejectAndResetPromise` | `script/src/events/animations/playback.rs`가 스크립트 효과에 적용한 스타일과 재생 시각을 초기화합니다. 대기 중인 완료 Promise를 거부하고, 다음 조회에서 새 Promise를 만듭니다. 이미 취소한 효과를 다시 취소해도 중복 이벤트를 보내지 않습니다. |
+| `events/animation_playback_event.cc`, `events/animation_playback_event.idl`, `events/animation_playback_event_init.idl` | `payload.rs`가 `AnimationPlaybackEvent`의 숫자 및 null 시각을 변환합니다. `timers/frames.rs`에서 문서 시각을 읽고, 취소 이벤트를 대기열에 넣어 완료 Promise의 거부 처리 뒤에 전달합니다. |
+| `animation/animation.cc`의 `overallProgress` | `animations/overall.rs`가 효과와 현재 시각의 유무, 길이가 0인 경우와 무한대인 경우를 구분하고 일반적인 진행률을 0에서 1 사이로 제한합니다. |
+
+`tests/scripts/dom.rs`에서 `web-animations/interfaces/Animation`의 `cancel.html` 4건, `id.html` 2건, `oncancel.html` 1건과 `overallProgress.html` 6건, `KeyframeEffect/copy-constructor-revert-layer.html` 2건을 검사합니다. `src/engine.rs`에서 취소와 재시작, 중복 취소, 이벤트 순서와 생성자, 처리하지 않은 Promise 거부의 보고 여부, 취소 뒤 시각을 지정한 프레임의 픽셀을 확인합니다.
+
+CSS 애니메이션과 전환의 명시적 취소, 완료 이벤트, 비동기 재생 준비, 타임라인이 null인 상태에서의 시각 설정, CSS Typed OM 시각은 지원하지 않습니다. 취소 이벤트는 DOM 작업 대기열을 사용하므로 다른 프레임 이벤트와의 정확한 순서는 미검증입니다. `timelineTime`은 마지막으로 갱신한 `document.timeline.currentTime`을 따릅니다. 가상 시간에서 250ms 뒤 취소했을 때, `requestAnimationFrame`을 매 프레임 호출하면 둘 다 250ms이고 프레임 요청이 없으면 둘 다 0ms로 남는 사례를 확인했습니다.
+
+추가로 실행한 `Animation` 원본 문서 9개는 통과한 회귀 테스트 수에 포함하지 않습니다. 0.79.0에서 `finished.html`은 22건 중 18건이 통과했습니다. 재생 시각을 끝까지 옮겼다가 같은 작업 안에서 되돌리면 완료 Promise가 너무 일찍 이행됩니다. 취소 시 준비 Promise가 거부되는 순서도 다릅니다. `effect.html` 2건, `pause.html` 3건, `pending.html` 4건, `play.html` 1건, `ready.html` 1건, `startTime.html` 3건이 실패했습니다. `constructor.html`과 `onfinish.html`에는 시간 초과가 있었습니다.
 
 ### 라이선스
 

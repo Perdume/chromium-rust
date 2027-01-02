@@ -70,6 +70,9 @@ fn finished(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
             return Ok(p.clone().into());
         }
         let (p, cb) = boa_engine::object::builtins::JsPromise::new_pending(cx);
+        // Blink Animation::finished suppresses unhandledrejection on cancel.
+        // Explicit rejection handlers must still receive AbortError.
+        p.mark_handled();
         e.finished = Some(p.clone());
         e.callbacks = Some(cb);
         (p, e.state == "finished", e.model_only)
@@ -193,6 +196,68 @@ fn read(this: &JsValue, start: bool, cx: &mut Context) -> JsResult<JsValue> {
     })
 }
 
+// Blink Animation::cancel resets time but retains the effect for a new play
+// or seek. Drop the old renderer identity before re-entering the host.
+fn cancel(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
+    let (owner, timeline) = {
+        let mut data = obj.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        if e.state == "idle" {
+            return Ok(JsValue::undefined());
+        }
+        if e.kind != 0 {
+            return Err(exception::create("NotSupportedError", cx)?);
+        }
+        let mut owner = None;
+        if let (Some((css, declaration)), Some(node)) = (&mut e.program, &e.owner) {
+            let old = e.name.to_std_string_lossy();
+            let new = create::next_name();
+            retire(node, &e.name);
+            *css = css.replacen(&old, &new, 1);
+            *declaration = declaration.replacen(&old, &new, 1);
+            e.name = new.as_str().into();
+            owner = Some(node.clone());
+        }
+        e.id = None;
+        e.current_ms = None;
+        e.state = js_string!("idle");
+        e.finished = None;
+        (
+            owner,
+            (!e.null_timeline).then(|| crate::timers::frames::timeline_time(cx)),
+        )
+    };
+    settle(obj, cx)?;
+    if let Some(node) = owner {
+        dom::fonts::effect_query(&node, None, cx)?;
+    }
+    if obj
+        .downcast_ref::<Target>()
+        .unwrap()
+        .listeners
+        .iter()
+        .any(|l| l.name == "cancel")
+    {
+        let target = obj.clone();
+        let event = payload::playback_event("cancel", None, timeline, cx)?;
+        crate::timers::queue_dom_task(cx, move |cx| {
+            dispatch(&target, &target, &event, true, cx)?;
+            Ok(JsValue::undefined())
+        });
+    }
+    Ok(JsValue::undefined())
+}
+
+// Animation::overallProgress includes delays and all iterations.
+fn overall_progress(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
+    sync(obj, None, cx)?;
+    let data = obj.downcast_ref::<Target>().unwrap();
+    let e = data.effect.as_ref().unwrap();
+    let attached = e.kind != 0 || e.keyframes.is_some();
+    let current = e.current_ms.filter(|_| e.state != "idle");
+    Ok(overall::progress(attached, current, e.end_ms).map_or_else(JsValue::null, JsValue::from))
+}
+
 fn update(
     this: &JsValue,
     cmd: &str,
@@ -200,6 +265,9 @@ fn update(
     cx: &mut Context,
 ) -> JsResult<JsValue> {
     let obj = receiver(this)?;
+    if cmd == "cancel" {
+        return cancel(&obj, cx);
+    }
     let mut position = None;
     if let Some(v) = value {
         if cmd == "startTime" && v.is_null_or_undefined() {
@@ -217,15 +285,24 @@ fn update(
         }
         position = Some(n);
     }
-    {
+    let seek_from_idle = {
         let mut data = obj.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
-        if e.state == "idle" && e.kind == 0 && e.keyframes.is_some() {
-            e.state = js_string!("running");
+        if e.null_timeline {
+            return Err(exception::create("NotSupportedError", cx)?);
+        }
+        let idle = e.state == "idle" && e.kind == 0;
+        if idle {
+            e.state = if cmd == "currentTime" {
+                js_string!("paused")
+            } else {
+                js_string!("running")
+            };
             e.current_ms = Some(0.);
             e.timeline_ms = now(cx);
         }
-    }
+        idle && cmd == "currentTime"
+    };
     let active = sync(&obj, None, cx)?;
     if !active {
         let data = obj.downcast_ref::<Target>().unwrap();
@@ -246,7 +323,7 @@ fn update(
             e.id,
             e.current_ms.unwrap(),
             e.end_ms,
-            e.state != "paused",
+            e.state != "paused" && !seek_from_idle,
             e.model_only,
             e.rate,
         )
@@ -335,7 +412,7 @@ fn update(
 }
 
 pub(super) fn install(class: &mut ClassBuilder<'_>) {
-    for method in ["pause", "play", "finish"] {
+    for method in ["pause", "play", "finish", "cancel"] {
         class.method(
             JsString::from(method),
             0,
@@ -405,7 +482,15 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
         Some(rate_set),
         ACCESS,
     );
-    for key in ["id", "timeline", "ready", "pending", "finished", "effect"] {
+    for key in [
+        "id",
+        "timeline",
+        "ready",
+        "pending",
+        "finished",
+        "effect",
+        "overallProgress",
+    ] {
         let getter = FunctionObjectBuilder::new(
             class.context().realm(),
             NativeFunction::from_copy_closure(move |this, _, cx| {
@@ -423,7 +508,21 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
                     "effect" => keyframes::get(&obj, cx),
                     "finished" => finished(&obj, cx),
                     "pending" => Ok(false.into()),
-                    "timeline" => timeline(cx),
+                    "overallProgress" => overall_progress(&obj, cx),
+                    "timeline" => {
+                        if obj
+                            .downcast_ref::<Target>()
+                            .unwrap()
+                            .effect
+                            .as_ref()
+                            .unwrap()
+                            .null_timeline
+                        {
+                            Ok(JsValue::null())
+                        } else {
+                            timeline(cx)
+                        }
+                    }
                     _ => {
                         if let Some(p) = obj
                             .downcast_ref::<Target>()

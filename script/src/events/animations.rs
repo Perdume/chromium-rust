@@ -6,6 +6,7 @@ mod easing;
 mod frames;
 mod iteration;
 mod keyframes;
+mod overall;
 mod playback;
 mod timing;
 use boa_engine::{JsSymbol, object::builtins::JsArray};
@@ -25,6 +26,7 @@ pub(super) struct Info {
     #[unsafe_ignore_trace]
     timing: timing::Timing,
     model_only: bool,
+    null_timeline: bool,
     rate: f64,
     label: JsString,
     program: Option<(String, String)>,
@@ -67,6 +69,15 @@ impl<const K: u8> Class for Interface<K> {
                 .ok_or_else(|| invalid("Expected KeyframeEffect"))?;
             create::attach(key, false, cx)?
         };
+        {
+            let mut value = obj.downcast_mut::<Target>().unwrap();
+            let e = value.effect.as_mut().unwrap();
+            e.null_timeline = timeline.is_null();
+            if e.keyframes.is_none() {
+                e.model_only = true;
+                e.end_ms = Some(0.);
+            }
+        }
         if let Some(proto) = proto {
             obj.set_prototype(Some(proto));
         }
@@ -133,6 +144,8 @@ fn register<const K: u8, B: Class>(cx: &mut Context) -> JsResult<()> {
 pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     keyframes::install(cx)?;
     register::<0, Target>(cx)?;
+    let proto = cx.get_global_class::<Interface<0>>().unwrap().prototype();
+    bindings::handler(&proto, "cancel", cx)?;
     register::<1, Interface<0>>(cx)?;
     register::<2, Interface<0>>(cx)
 }
@@ -156,6 +169,7 @@ fn make<const K: u8>(
         keyframes: None,
         timing: Default::default(),
         model_only: false,
+        null_timeline: false,
         rate: 1.,
         label: js_string!(),
         program: None,
