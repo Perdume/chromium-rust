@@ -27,6 +27,25 @@ pub(in crate::events::dom) fn measure(
     range: Option<&[super::super::range::GeometryPart]>,
     cx: &mut Context,
 ) -> JsResult<Value> {
+    query(element, range, None, cx)
+}
+
+// Playback commands use the same validated node slots as a measurement,
+// but must always reach the host even if the DOM snapshot is identical.
+pub(in crate::events) fn effect_query(
+    element: &JsObject,
+    command: Option<Value>,
+    cx: &mut Context,
+) -> JsResult<Value> {
+    query(Some(element), None, command, cx)
+}
+
+fn query(
+    element: Option<&JsObject>,
+    range: Option<&[super::super::range::GeometryPart]>,
+    command: Option<Value>,
+    cx: &mut Context,
+) -> JsResult<Value> {
     if element.is_some_and(|e| shadow::including_root(e) != registry(cx).doc) {
         return Ok(Value::Null);
     }
@@ -76,6 +95,12 @@ pub(in crate::events::dom) fn measure(
         };
         output["measure"] = json!(id);
     }
+    let writing = command.is_some();
+    if let Some(cmd) = command {
+        output["effectControl"] = cmd;
+        super::super::cssom::invalidate(cx);
+        layout.last_query = None;
+    }
     let files = layout.snapshot(&mut output, cx)?;
     let frame = serde_json::to_vec(&output).map_err(|_| invalid("Invalid font layout frame"))?;
     if frame.len() > 8_000_000 {
@@ -110,7 +135,9 @@ pub(in crate::events::dom) fn measure(
     let usage = usage
         .as_array()
         .ok_or_else(|| invalid("Invalid layout usage"))?;
-    layout.last_query = Some((frame, result.clone()));
+    if !writing {
+        layout.last_query = Some((frame, result.clone()));
+    }
     drop(slots);
     drop(layout);
     load_used(&set, usage, cx)?;

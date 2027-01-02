@@ -830,6 +830,7 @@ fn method(name: &str, o: &JsObject, args: &[JsValue], cx: &mut Context) -> JsRes
         "insertAdjacentHTML" | "insertAdjacentText" | "insertAdjacentElement" => {
             parser::adjacent(o, name, args, cx)
         }
+        "animate" if kind(o) == 1 => crate::events::animations::create::animate(o, args, cx),
         "getAnimations" | "getBoundingClientRect" | "getClientRects" => geometry::read(o, name, cx),
         "focus" | "blur" => validity::focus(o, name == "focus", cx),
         "decode" => pictures::decode(o, cx),
@@ -1441,6 +1442,7 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     bind(
         &element,
         &[
+            ("animate", 1),
             ("getAnimations", 0),
             ("getBoundingClientRect", 0),
             ("getClientRects", 0),

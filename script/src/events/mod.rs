@@ -600,6 +600,16 @@ pub fn effect(
         return Err(invalid("Invalid CSS event"));
     }
     let animation = animations::for_event(node, name, key, pseudo, cx)?;
+    // Script-generated effects have no corresponding CSS animation event.
+    if animation
+        .downcast_ref::<Target>()
+        .unwrap()
+        .effect
+        .as_ref()
+        .is_some_and(animations::Info::scripted)
+    {
+        return Ok(());
+    }
     let event = payload::effect(name, key, elapsed, pseudo, animation, cx)?;
     dispatch(node, node, &event, true, cx)?;
     Ok(())

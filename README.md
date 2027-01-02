@@ -1,4 +1,4 @@
-# Chromium Rust 0.75.0
+# Chromium Rust 0.76.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -237,7 +237,18 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 ./chromium-rust --no-script --file examples/animation.html --width 840 --height 600 --virtual-time-budget=4000 --screenshot coast.png
 ```
 
-0.75.0에서는 CSS 애니메이션과 전환이 시작되거나 끝날 때 페이지가 이벤트를 받습니다. 반복과 취소, `transitionrun`도 처리합니다. 요소의 `getAnimations()`와 이벤트의 `animation`을 통해 같은 CSS 효과를 확인할 수 있습니다. 현재는 요소 자체의 효과 이름과 재생 상태 등 일부 정보만 제공합니다. 하위 트리 조회, `Element.animate()`, 재생 제어와 `finished` Promise은 아직 지원하지 않습니다.
+0.75.0에서는 CSS 애니메이션과 전환이 시작되거나 끝날 때 페이지가 이벤트를 받습니다. 반복과 취소, `transitionrun`도 처리합니다. 요소의 `getAnimations()`와 이벤트의 `animation`을 통해 같은 CSS 효과를 확인할 수 있습니다.
+
+0.76.0에서는 `Element.animate()`로 키프레임을 지정하고 `pause()`, `play()`, `finish()`로 재생을 제어할 수 있습니다. CSS 애니메이션과 전환에도 같은 메서드를 사용할 수 있습니다. 예를 들어 아래 코드는 요소를 오른쪽으로 100px 이동한 상태에서 멈춥니다.
+
+```js
+const box = document.querySelector("div");
+const motion = box.animate({ marginLeft: ["0px", "200px"] }, { duration: 1000, easing: "linear" });
+motion.pause();
+motion.currentTime = 500;
+```
+
+`currentTime`과 `startTime`은 밀리초 단위입니다. 재생이 끝나면 `finished`가 해당 객체로 이행되고 다시 재생하면 새 Promise를 반환합니다. 현재 재생 속도는 1배로 고정됩니다. `ready`는 즉시 이행하며 `pending`은 항상 거짓입니다. 스크립트가 만든 효과가 같은 요소의 CSS 애니메이션을 덮어쓸 수 있습니다. 하위 트리 조회, `KeyframeEffect` 객체 편집, `reverse()`와 `cancel()`은 지원하지 않습니다.
 
 스크립트를 켜고 [달맞이 해안선](examples/animation.html)을 열면 열차가 철교를 건널 때마다 반복 횟수가 탭 제목에 표시됩니다. 아래 명령으로 17초 후 제목에 ‘2회 운행’이 표시되는지 확인할 수 있습니다.
 

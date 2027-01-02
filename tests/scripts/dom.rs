@@ -1478,3 +1478,28 @@ fn css_effect_events_wpt() {
         96,
     );
 }
+
+#[test]
+fn playback_wpt() {
+    run_wpt(
+        "css-animation-playback",
+        &[
+            ("CSSAnimation-animationName.tentative.html", 3),
+            ("CSSAnimation-finished.tentative.html", 3),
+            ("CSSAnimation-getCurrentTime.tentative.html", 2),
+            ("CSSAnimation-id.tentative.html", 1),
+            ("CSSAnimation-startTime.tentative.html", 3),
+        ],
+        &["support/testcommon.js"],
+        12,
+    );
+    run_wpt(
+        "css-transition-playback",
+        &[
+            ("CSSTransition-finished.tentative.html", 1),
+            ("CSSTransition-transitionProperty.tentative.html", 1),
+        ],
+        &["support/helper.js"],
+        2,
+    );
+}

@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,428개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,455개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -21,6 +21,7 @@
 - `Cargo.toml`에서 브라우저와 실행기가 함께 쓰는 `blink-font-support`를 의존성에 추가합니다.
 - `stylesheets/supports_rule.rs`에서 Servo 빌드의 `font-format()`과 `font-tech()` 판정을 연결합니다. `font_face.rs`에서는 `tech()`를 해석하고 지원하지 않는 글꼴 후보를 제외합니다.
 - 0.74.0에서 `servo/animation.rs`는 이름에 대응하는 키프레임이 사라지면 해당 효과를 취소하고 스타일을 다시 계산합니다. 여러 애니메이션을 적용한 요소에서는 첫 번째 효과를 갱신한 뒤 나머지도 확인합니다.
+- 0.76.0에서 같은 파일에 효과 식별자와 문서 시각을 기준으로 한 재생 위치 계산을 추가했습니다. 탐색 시 지연 시간과 반복 방향을 반영하고, 긴 시간 간격은 반복 횟수를 한 번에 계산합니다.
 - [crates.io 배포 파일](https://static.crates.io/crates/stylo/stylo-0.26.0.crate)을 따로 받아 `python3 upstream/check-vendor.py /path/to/stylo-0.26.0.crate`로 확인할 수 있습니다. SHA-256을 확인한 뒤 원본 328개 파일 중 변경한 네 파일의 차이와 나머지 324개의 일치 여부를 출력합니다. 원본의 속성 생성기는 빌드 중 Python을 사용합니다.
 
 ## Blitz DOM 수정본
@@ -36,6 +37,7 @@
 - 0.73.0에서 `src/document.rs`는 문서에 채택된 스타일시트를 별도 목록에 둡니다. 나중에 추가한 일반 시트도 이 목록 앞에 삽입합니다.
 - 0.74.0에서 `src/stylo/traversal.rs`는 스타일시트나 속성이 바뀐 경우 애니메이션을 다시 평가하도록 Stylo에 알립니다. `src/document.rs`는 CSS 효과에 다음 프레임이 필요한지 창에 알려 줍니다.
 - 0.75.0에서 `src/document.rs`가 요소에 적용된 전환과 애니메이션의 이름 및 재생 상태를 반환합니다. `src/stylo/animations.rs`는 음수 지연 시간의 절댓값을 `transitionrun`의 경과 시간에 반영합니다.
+- 0.76.0에서 `src/document.rs`는 대상 요소와 효과 식별자를 확인한 뒤 재생 위치를 갱신합니다. 스크립트로 끝낸 전환은 재생을 위해 문서당 최대 256개를 보관하며 같은 속성에 새 전환이 있으면 복원하지 않습니다. `src/stylo/animations.rs`는 반복 경계를 넘을 때 Stylo의 일괄 계산을 사용합니다.
 - [원본 패키지](https://static.crates.io/crates/blitz-dom/blitz-dom-0.3.0-beta.8.crate)를 받아 `python3 upstream/check-vendor.py /path/to/blitz-dom-0.3.0-beta.8.crate`로 검사할 수 있습니다. SHA-256과 원본 75개 파일을 대조하고 수정한 파일 열 개의 차이를 출력합니다.
 
 ## 원본과의 대응
@@ -265,6 +267,7 @@ done
 ./upstream/compare-rules.sh ../reference
 ./upstream/compare-keyframes.sh ../reference
 ./upstream/compare-effect-events.sh ../reference
+./upstream/compare-playback.sh ../reference
 ./upstream/compare-bitmap.sh ../reference
 ./upstream/compare-draw.sh ../reference
 ./upstream/compare-encode.sh ../reference
@@ -438,6 +441,7 @@ sha256sum -c upstream/FONT-SHA256SUMS
 - `tests/scripts/parser.rs`는 WPT the-script-element의 HTML 12개와 공용 JS 1개에서 총 525개 항목을 검사합니다. 보조 JS를 HTML에 삽입할 때 주석 속 스크립트 종료 태그를 이스케이프합니다. 저장소에는 원본을 보존합니다. 통합 검사는 배포와 같은 release JS 실행 파일을 사용합니다. 최적화가 없는 debug 실행 파일은 한 문서에서 456개 항목을 실행하다가 CPU 2초 제한을 넘었습니다. 실행 제한은 두 빌드에서 동일합니다.
 - 별도 검사에서 스크립트 중첩 시 currentScript 복원, 파싱 중 기존 노드와 이벤트 리스너 보존, 파서 변경 순서, 비활성 템플릿, 모듈의 실행 순서와 범위, 로컬 파일 가져오기 차단을 확인합니다.
 - `compare-effect-events.sh`는 `animation/css/css_animations.cc`의 `StartTimeFromDelay`, `IntervalStart`, `IntervalEnd`, `IterationElapsedTime`을 추출해 컴파일합니다. 지연 4종, 재생 시간 3종, 반복 횟수 3종의 조합마다 JavaScript가 받은 이벤트별 경과 시간을 비교합니다. 정확한 이진 소수를 사용하며 정방향, 종료 지연과 반복 시작 오프셋이 0인 경우를 검사합니다.
+- `compare-playback.sh`는 Blink `animation/animation.cc`의 `CalculateStartTime`과 `CalculateCurrentTime`을 추출해 컴파일합니다. 활성 문서 타임라인, 재생 속도 1, 밀리초 단위 실수로 범위를 제한했습니다. 시각 6개와 설정값 6개를 조합한 36건에서 Rust 브라우저가 JavaScript로 값을 설정하고 읽은 결과와 대조합니다.
 - `compare-keyframes.sh`는 Blink의 `StyleRuleKeyframes::FindKeyframeIndex`, `StyleRuleKeyframe::CssText`, `CSSKeyframesRule::cssText` 본문을 컴파일합니다. 정규화한 선택자 5종을 네 자리씩 배치한 625개 블록의 직렬화와 3,125번의 검색을 대조합니다. 입력 파싱과 이름 이스케이프는 비교 대상에서 제외했습니다. 이름은 `slide`로 고정합니다.
 - `compare-rules.sh`는 Blink의 `CSSStyleRule::cssText`와 `CSSGroupingRule::AppendCSSTextForItems`를 그대로 컴파일합니다. 이미 직렬화된 선택자, 선언 블록과 자식 규칙을 넣어 빈 항목 처리, 줄바꿈, 들여쓰기를 포함한 896가지 문자열을 대조합니다.
 - `compare-cssom.sh`는 Blink의 `HasWebkitPrefix`와 `ParseCSSPropertyID`를 원본에서 추출해 컴파일합니다. `css_properties.json5`에서 만든 변형과 예외를 포함해 3,229개 이름의 변환 결과를 Rust와 비교합니다. 비교 범위는 실제 속성 ID를 조회하기 전까지입니다.
@@ -632,7 +636,21 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 0.75.0의 `tests/scripts/dom.rs`에 원본 9개 문서의 96건과 JS 도우미 한 개를 추가했습니다. 별도로 `tests/scripts/bitmap.rs`에서 `animation-delay-009.html`과 `010.html`을 각각 기준 문서와 대조합니다. 이전 12쌍 중 일치한 사례가 4쌍에서 6쌍으로 늘었습니다. 새로 시도한 이벤트 테스트 중 `animationevent-marker-pseudoelement.html`은 `::marker` 이벤트가 발생하지 않았고 `transition-events-with-document-change.html`은 iframe 문서 간 요소 이동을 지원하지 않아 실패했습니다. 다른 도우미가 필요한 14개 파일은 집계에 포함하지 않았습니다.
 
-가상 시간은 CSS 이벤트를 관찰하거나 애니메이션 객체를 조회한 문서에서 다음 작업 시각과 16,666µs 간격의 프레임 중 이른 시점으로 진행합니다. 한 번에 최대 4,096단계를 처리합니다. 일반 문서의 타이머 묶음 처리 중 새로 등록한 처리기의 최초 이벤트, 같은 이름을 중복 사용한 효과의 개별 식별, 일시정지 중 상태 갱신과 프레임 경계에서의 이벤트 순서는 완전히 검증하지 않았습니다. `getAnimations()`는 하위 트리와 가상 요소를 열거하지 않습니다. Web Animations의 키프레임 효과 생성, 재생·탐색·취소 메서드와 `finished` Promise은 미구현입니다.
+가상 시간은 CSS 이벤트를 관찰하거나 애니메이션 객체를 조회한 문서에서 다음 작업 시각과 16,666µs 간격의 프레임 중 이른 시점으로 진행합니다. 한 번에 최대 4,096단계를 처리합니다. 일반 문서의 타이머 묶음 처리 중 새로 등록한 처리기의 최초 이벤트, 같은 이름을 중복 사용한 효과의 개별 식별, 일시정지 중 상태 갱신과 프레임 경계에서의 이벤트 순서는 완전히 검증하지 않았습니다. `getAnimations()`는 하위 트리와 가상 요소를 열거하지 않습니다.
+
+### Web Animations 재생 제어
+
+| Chromium 156 Blink 원본 | 0.76.0의 Rust 구현 범위 |
+| --- | --- |
+| `dom/element.cc`, `animation/effect_input.cc`, `animation/timing_input.cc` | `script/src/events/animations/create.rs`가 키프레임 배열과 속성별 배열, 오프셋, 재생 시간, 지연, 반복과 방향을 읽습니다. CSS 선언을 검증한 뒤 `dom/bridge.rs`를 통해 렌더러용 스타일에 추가합니다. 문서의 속성과 스타일시트 목록을 변경하지 않습니다. 마지막 대상이 삭제되면 `src/script/tree.rs`에서 렌더러에 남은 내부 스타일시트를 정리합니다. |
+| `animation/animation.cc`의 시각 변환, `SetCurrentTimeInternal`, `PlayInternal`, `pause`, `finish` | `script/src/events/animations/playback.rs`가 문서 시각과 효과 시각을 변환합니다. `src/script.rs`가 렌더러에 명령을 전달하고 다시 배치합니다. 일시정지 중에는 시작 시각이 없으며 무한 반복 효과를 강제로 종료하면 예외를 던집니다. |
+| `animation/keyframe_effect.cc`, `animation/timing_calculations.cc` | 보간은 Stylo와 Blitz가 담당합니다. 가상 시각에서 재생, 정지, 탐색, 반복 방향 변경과 종료 후 재생을 검사합니다. `finished`의 정상 종료, CSS 취소 시 거부와 재생 후 새 Promise도 검사합니다. |
+
+원본 WPT 후보 20개 문서 중 7개 문서의 14건이 모두 통과해 `tests/scripts/dom.rs`에 포함했습니다. 나머지 13개 문서에서 CSS 애니메이션과 전환의 취소, 효과 교체, 합성 순서, 일시정지, 재생 상태, 준비 시점, 전환의 현재 시각과 시작 시각에서 차이가 남았습니다. `tests/scripts/bitmap.rs`는 불투명도와 변환에 대한 `pause-and-set-time` 원본 2쌍을 500ms에서 픽셀 단위로 비교합니다. 대상과 기준 문서 모두 Rust 브라우저로 그립니다.
+
+별도로 확인한 `web-animations/timing-model/animation-effects`의 문서 5개와 `web-animations/interfaces/AnimationEffect`의 문서 2개는 모두 실패 사례가 있어 통과 목록에 넣지 않았습니다. `Animation.effect`, `KeyframeEffect` 생성자와 `getComputedTiming()`은 아직 지원하지 않습니다.
+
+스크립트로 만든 효과는 렌더러에서 요소의 기존 CSS 애니메이션을 덮어쓸 수 있습니다. 키프레임별 합성, 임의의 타임라인, 재생 속도 변경, 역재생, 스크립트 취소와 비동기 준비 절차는 구현하지 않았습니다. `ready`는 즉시 이행되며 `pending`은 거짓입니다. 자연 종료한 전환의 재생과 동일 이름 효과의 이벤트 구별에도 한계가 있습니다.
 
 ### 라이선스
 

@@ -1,6 +1,8 @@
 // Identity for CSS effects shared by Element.getAnimations and the
 // AnimationEvent/TransitionEvent payloads. Timing stays in the host.
 use super::*;
+pub(super) mod create;
+mod playback;
 use boa_engine::{JsSymbol, object::builtins::JsArray};
 
 #[derive(Trace, Finalize)]
@@ -9,6 +11,16 @@ pub(super) struct Info {
     name: JsString,
     pseudo: JsString,
     state: JsString,
+    owner: Option<JsObject>,
+    id: Option<u64>,
+    current_ms: Option<f64>,
+    end_ms: Option<f64>,
+    timeline_ms: f64,
+    label: JsString,
+    program: Option<(String, String)>,
+    ready: Option<JsObject>,
+    finished: Option<boa_engine::object::builtins::JsPromise>,
+    callbacks: Option<boa_engine::builtins::promise::ResolvingFunctions>,
 }
 
 #[derive(Trace, Finalize, JsData)]
@@ -49,6 +61,9 @@ impl<const K: u8> Class for Interface<K> {
             JsString::from(Self::NAME),
             Attribute::CONFIGURABLE,
         );
+        if K == 0 {
+            playback::install(class);
+        }
         let key = match K {
             1 => "animationName",
             2 => "transitionProperty",
@@ -56,10 +71,17 @@ impl<const K: u8> Class for Interface<K> {
         };
         let getter = FunctionObjectBuilder::new(
             class.context().realm(),
-            NativeFunction::from_copy_closure(|this, _, _| {
+            NativeFunction::from_copy_closure(|this, _, cx| {
                 let obj = this
                     .as_object()
                     .ok_or_else(|| invalid("Invalid receiver"))?;
+                if K == 0
+                    && obj
+                        .downcast_ref::<Target>()
+                        .is_some_and(|t| t.effect.is_some())
+                {
+                    playback::sync(&obj, None, cx)?;
+                }
                 let target = obj
                     .downcast_ref::<Target>()
                     .ok_or_else(|| invalid("Expected Animation"))?;
@@ -108,6 +130,16 @@ fn make<const K: u8>(
         name: name.into(),
         pseudo: pseudo.into(),
         state: state.into(),
+        owner: None,
+        id: None,
+        current_ms: None,
+        end_ms: None,
+        timeline_ms: 0.,
+        label: js_string!(),
+        program: None,
+        ready: None,
+        finished: None,
+        callbacks: None,
     };
     let obj = Target::from_data(Target::default(), cx)?;
     obj.downcast_mut::<Target>().unwrap().effect = Some(effect);
@@ -136,6 +168,7 @@ fn find(
     name: &str,
     pseudo: &str,
     state: &str,
+    id: Option<u64>,
     cx: &mut Context,
 ) -> JsResult<JsObject> {
     let kind = if transition { 2 } else { 1 };
@@ -143,8 +176,14 @@ fn find(
     for item in &owner.effects {
         let mut value = item.downcast_mut::<Target>().unwrap();
         let e = value.effect.as_mut().unwrap();
-        if e.kind == kind && e.name == name && e.pseudo == pseudo {
-            e.state = state.into();
+        if (e.kind == kind || (kind == 1 && e.program.is_some()))
+            && e.name == name
+            && e.pseudo == pseudo
+            && (id.is_none() || e.id.is_none() || e.id == id)
+        {
+            if id.is_none() || e.id.is_none() {
+                e.state = state.into();
+            }
             return Ok(item.clone());
         }
     }
@@ -153,6 +192,12 @@ fn find(
     } else {
         make::<1>(name, pseudo, state, cx)?
     };
+    item.downcast_mut::<Target>()
+        .unwrap()
+        .effect
+        .as_mut()
+        .unwrap()
+        .owner = Some(node.clone());
     owner.effects.push(item.clone());
     Ok(item)
 }
@@ -172,7 +217,27 @@ pub(super) fn for_event(
         "running"
     };
     let transition = kind.starts_with("transition");
-    let obj = find(node, transition, name, pseudo, state, cx)?;
+    let obj = find(node, transition, name, pseudo, state, None, cx)?;
+    // An end event may have been queued before the same object was replayed.
+    let bound = obj
+        .downcast_ref::<Target>()
+        .unwrap()
+        .effect
+        .as_ref()
+        .unwrap()
+        .id
+        .is_some();
+    if state == "finished" && bound && playback::sync(&obj, None, cx)? {
+        return Ok(obj);
+    }
+    if state == "finished" {
+        let mut data = obj.downcast_mut::<Target>().unwrap();
+        let e = data.effect.as_mut().unwrap();
+        e.current_ms = e.end_ms;
+    }
+    if state != "running" {
+        playback::settle(&obj, cx)?;
+    }
     if state == "idle" || (transition && state == "finished") {
         node.downcast_mut::<Target>()
             .unwrap()
@@ -192,7 +257,10 @@ pub(super) fn list(
         if let (Some(t), Some(name), Some(state)) =
             (row[0].as_bool(), row[1].as_str(), row[2].as_str())
         {
-            current.push(find(node, t, name, "", state, cx)?);
+            let item = find(node, t, name, "", state, row[3].as_u64(), cx)?;
+            playback::refresh(&item, row, result);
+            playback::settle(&item, cx)?;
+            current.push(item);
         }
     }
     node.downcast_mut::<Target>()
@@ -201,7 +269,13 @@ pub(super) fn list(
         .retain(|obj| {
             let value = obj.downcast_ref::<Target>().unwrap();
             let effect = value.effect.as_ref().unwrap();
-            !effect.pseudo.is_empty() || current.contains(obj)
+            effect.program.is_some() || !effect.pseudo.is_empty() || current.contains(obj)
         });
     Ok(JsArray::from_iter(current.into_iter().map(JsValue::from), cx).into())
+}
+
+impl Info {
+    pub(super) fn scripted(&self) -> bool {
+        self.program.is_some()
+    }
 }

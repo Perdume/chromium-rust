@@ -316,8 +316,15 @@ pub(super) fn apply(
         .map(|row| &row["adopted"])
         .filter(|s| **s != old[0]["adopted"]);
     let mut changed = changed_sheets.is_some();
-    if let Some(sheets) = changed_sheets {
-        page.doc.set_adopted_styles(&adopted(sheets)?);
+    if changed_sheets.is_some() {
+        // Removing the last scripted animation can omit the private sheet
+        // entirely. Still reject an explicitly malformed list from the worker.
+        let sheets = rows[0]
+            .get("adopted")
+            .map(adopted)
+            .transpose()?
+            .unwrap_or_default();
+        page.doc.set_adopted_styles(&sheets);
     }
     let mut dom = page.doc.mutate();
     for row in &rows[ids.len()..] {

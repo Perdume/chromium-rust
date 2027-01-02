@@ -2612,7 +2612,7 @@ fn webfont_script_tech_hint() {
 }
 
 #[test]
-fn css_animation_delay_and_pseudo_reftests() {
+fn css_animation_delay_pseudo_and_seek_reftests() {
     let render = |file: &str| {
         let path = std::path::Path::new(ROOT)
             .join("css-animation-reftests")
@@ -2620,6 +2620,14 @@ fn css_animation_delay_and_pseudo_reftests() {
         screenshot(&path, "css-animation-ref")
     };
     for (test, reference) in [
+        (
+            "animation-opacity-pause-and-set-time.html",
+            "animation-opacity-pause-and-set-time-ref.html",
+        ),
+        (
+            "animation-transform-pause-and-set-time.html",
+            "animation-transform-pause-and-set-time-ref.html",
+        ),
         ("animation-delay-008.html", "animation-common-ref.html"),
         ("animation-delay-009.html", "animation-common-ref.html"),
         ("animation-delay-010.html", "animation-common-ref.html"),
@@ -2636,7 +2644,11 @@ fn css_animation_delay_and_pseudo_reftests() {
         let expected = render(reference);
         let actual = render(test);
         assert!(
-            expected.as_chunks::<4>().0.contains(&[0, 128, 0, 255]),
+            expected
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|&[r, g, b, a]| g > r && g > b && a == 255),
             "{reference} has no green square"
         );
         assert!(expected == actual, "{test} and {reference} differ at 500ms");

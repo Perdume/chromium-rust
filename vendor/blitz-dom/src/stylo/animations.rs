@@ -103,10 +103,7 @@ impl AnimationDriver {
                 }
 
                 // More than one iteration may have passed since the last frame
-                let mut iterated = false;
-                while animation.iterate_if_necessary(now) {
-                    iterated = true;
-                }
+                let iterated = animation.iterate_if_necessary(now);
 
                 if animation.state == AnimationState::Running && animation.has_ended(now) {
                     animation.state = AnimationState::Finished;

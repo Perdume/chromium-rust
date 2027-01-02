@@ -272,6 +272,7 @@ pub(super) fn measure(page: &Page, ids: &[NodeId], id: NodeId) -> Value {
     let effects = doc.css_effects(id);
     if !effects.is_empty() {
         result["effects"] = json!(effects);
+        result["timelineMs"] = json!((doc.frame_time() - doc.time_origin()).as_secs_f64() * 1000.);
     }
     if !node.has_boxes() || !visible(doc, id) {
         return result;

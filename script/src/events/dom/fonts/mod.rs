@@ -3,6 +3,7 @@
 mod collection;
 mod css;
 mod layout;
+pub(in crate::events) use layout::effect_query;
 pub(super) use layout::measure;
 pub(crate) use layout::{Host, Layout, write_frame};
 mod selection;

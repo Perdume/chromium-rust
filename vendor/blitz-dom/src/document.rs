@@ -310,6 +310,9 @@ pub struct BaseDocument {
     /// The Stylo engine
     pub(crate) stylist: Stylist,
     pub(crate) animations: DocumentAnimationSet,
+    // Transitions leave Stylo's active set as soon as they finish. Keep
+    // recently script-finished effects available for an explicit replay.
+    completed_transitions: BTreeMap<u64, (NodeId, style::animation::Transition)>,
     /// Stylo shared lock
     pub(crate) guard: SharedRwLock,
     /// Stylo invalidation map. We insert into this map prior to mutating nodes.
@@ -566,6 +569,7 @@ impl BaseDocument {
             root_node_id: NodeId::default(),
             stylist,
             animations: DocumentAnimationSet::default(),
+            completed_transitions: BTreeMap::new(),
             snapshots,
             nodes_to_id,
             viewport_initialized: viewport.window_size != (0, 0),
@@ -3032,9 +3036,61 @@ impl BaseDocument {
             .is_some_and(|set| set.needs_animation_ticks())
     }
 
+    /// Set an effect's local time and play state. Effect IDs are verified
+    /// against this element so that stale handles cannot affect replacements.
+    pub fn set_css_effect_time(
+        &mut self, id: NodeId, effect: u64, time: f64, playing: bool,
+    ) -> bool {
+        use style::animation::AnimationState;
+        use style::invalidation::element::restyle_hints::RestyleHint;
+        let Some(node) = self.nodes.get(id) else { return false };
+        if !time.is_finite() { return false; }
+        let now = self.animation_time();
+        let key = AnimationSetKey::new_for_non_pseudo(node.opaque());
+        let mut sets = self.animations.sets.write();
+        if let Some((target, saved)) = self.completed_transitions.get(&effect) {
+            if *target != id || !node.flags.is_in_document() { return false; }
+            // Never displace a replacement for the same property.
+            if sets.get(&key).is_some_and(|set| set.transitions.iter().any(|t|
+                t.property_animation.property_id() == saved.property_animation.property_id())) {
+                return false;
+            }
+            let (_, saved) = self.completed_transitions.remove(&effect).unwrap();
+            sets.entry(key.clone()).or_default().transitions.push(saved);
+            if let Some(data) = node.element_data() {
+                data.may_have_animations.store(true, Ordering::Relaxed);
+            }
+        }
+        let Some(set) = sets.get_mut(&key) else { return false };
+        if let Some(a) = set.animations.iter_mut().find(|a| a.effect_id == effect) {
+            a.set_local_time(now, time, playing);
+        } else if let Some(t) = set.transitions.iter_mut().find(|t| t.effect_id == effect) {
+            if playing && time >= t.delay + t.property_animation.duration {
+                if self.completed_transitions.len() >= 256 {
+                    self.completed_transitions.pop_first();
+                }
+                self.completed_transitions.insert(effect, (id, t.clone()));
+            }
+            t.start_time = now - time + t.delay;
+            t.state = if !playing {
+                AnimationState::Paused((time - t.delay) / t.property_animation.duration)
+            } else if time < t.delay {
+                AnimationState::Pending
+            } else {
+                AnimationState::Running
+            };
+        } else {
+            return false;
+        }
+        set.dirty = true;
+        drop(sets);
+        self.nodes[id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+        true
+    }
+
     /// CSS effects on the element itself after the latest style traversal.
-    /// Each entry has a transition flag, CSS name and Web Animations play state.
-    pub fn css_effects(&self, id: NodeId) -> Vec<(bool, String, &'static str)> {
+    /// Each entry carries kind, CSS name, state, ID, local time and end time in seconds.
+    pub fn css_effects(&self, id: NodeId) -> Vec<(bool, String, &'static str, u64, f64, f64)> {
         use style::animation::AnimationState;
         let state = |value: &AnimationState| match value {
             AnimationState::Pending | AnimationState::Running => "running",
@@ -3050,12 +3106,18 @@ impl BaseDocument {
         for t in &set.transitions {
             if !matches!(t.state, AnimationState::Canceled | AnimationState::Finished) {
                 let name = t.property_animation.property_id().name().into_owned();
-                out.push((true, name, state(&t.state)));
+                let duration = t.property_animation.duration;
+                let time = match t.state {
+                    AnimationState::Paused(progress) => progress * duration,
+                    _ => self.animation_time() - t.start_time,
+                };
+                out.push((true, name, state(&t.state), t.effect_id, time + t.delay, (t.delay + duration).max(0.0)));
             }
         }
         for a in &set.animations {
             if a.state != AnimationState::Canceled {
-                out.push((false, a.name.to_string(), state(&a.state)));
+                out.push((false, a.name.to_string(), state(&a.state), a.effect_id,
+                    a.local_time(self.animation_time()), a.end_time()));
             }
         }
         out

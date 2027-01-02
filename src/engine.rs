@@ -640,6 +640,226 @@ box.onanimationend=()=>{box.style.backgroundColor='green';document.title='finish
     }
 
     #[test]
+    #[ignore = "run with upstream/compare-playback.sh"]
+    fn blink_playback_times() {
+        let path = std::env::var("BLINK_PLAYBACK_VECTORS").unwrap();
+        let input = std::fs::read_to_string(path).unwrap();
+        let mut count = 0;
+        for row in input.lines() {
+            let cols: Vec<_> = row.split_whitespace().collect();
+            let [now, time, start, current] = cols[..] else {
+                panic!("invalid timing vector")
+            };
+            let html = format!(
+                r#"<!doctype html>
+<style>@keyframes drift{{to{{opacity:0}}}}div{{animation:drift 20s linear both}}</style>
+<div></div><script>
+const a=document.querySelector('div').getAnimations()[0];
+setTimeout(()=>{{
+ a.currentTime={time};const start=a.startTime;
+ a.startTime={time};document.title=[start,a.currentTime].join('/');
+}},{now})
+</script>"#
+            );
+            let mut page = shadow_page(&html, crate::script::Mode::Virtual);
+            crate::script::pump(&mut page, now.parse().unwrap()).unwrap();
+            assert_eq!(page.title, format!("{start}/{current}"), "{row}");
+            count += 1;
+        }
+        assert_eq!(count, 36);
+    }
+
+    #[test]
+    fn animation_control_tracks_pixels_across_pause_seek_and_resume() {
+        for transition in [false, true] {
+            let effect = if transition {
+                "transition:margin-left 1s linear"
+            } else {
+                "animation:slide 1s linear both"
+            };
+            let change = if transition {
+                "style.marginLeft;el.style.marginLeft='200px'"
+            } else {
+                ""
+            };
+            let html = format!(
+                r#"<!doctype html><style>
+@keyframes slide{{from{{margin-left:0}}to{{margin-left:200px}}}}
+body{{margin:0}}div{{margin-left:0;width:20px;height:20px;background:green;{effect}}}
+</style><div></div><script>
+const el=document.querySelector('div'),style=getComputedStyle(el);
+{change};
+const a=el.getAnimations()[0];
+function read(){{document.title=[a.playState,a.currentTime,style.marginLeft].join('/')}}
+setTimeout(()=>{{a.pause();read()}},250);
+setTimeout(read,400);
+setTimeout(()=>{{a.currentTime=625;read()}},500);
+setTimeout(()=>{{a.play();read()}},600);
+setTimeout(read,850);
+setTimeout(()=>{{a.finish();read()}},900);
+</script>"#
+            );
+            let mut page = shadow_page(&html, crate::script::Mode::Virtual);
+            for (ms, state, time, x) in [
+                (250, "paused", 250, 50),
+                (400, "paused", 250, 50),
+                (500, "paused", 625, 125),
+                (600, "running", 625, 125),
+                (850, "running", 875, 175),
+                (900, "finished", 1000, 200),
+            ] {
+                crate::script::pump(&mut page, ms).unwrap();
+                let image = page.render(360, 300, 1.);
+                assert_eq!(
+                    page.title,
+                    format!("{state}/{time}/{x}px"),
+                    "{ms}ms {effect}"
+                );
+                let at = (3600 + x) * 4;
+                assert_eq!(image[at..at + 4], [0, 128, 0, 255], "{ms}ms {effect}");
+                assert_eq!(image[at - 4..at], [255; 4]);
+            }
+        }
+    }
+
+    #[test]
+    fn animation_transition_replay_renews_finished_and_keeps_handle() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+div{margin-left:0;transition:margin-left 1s linear}
+</style><div></div><script>
+const el=document.querySelector('div'),s=getComputedStyle(el),log=[];
+s.marginLeft;el.style.marginLeft='200px';
+const a=el.getAnimations()[0],done=a.finished;
+done.then(v=>{
+  log.push(v===a,done===a.finished,a.currentTime);
+  a.play();
+  log.push(done!==a.finished,s.marginLeft);
+});
+a.finish();
+setTimeout(()=>{log.push(el.getAnimations()[0]===a,a.playState,a.currentTime,s.marginLeft);document.title=log.join('/')},250);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(page.title, "true/true/1000/true/0px/true/running/250/50px");
+    }
+
+    #[test]
+    fn animation_natural_end_resolves_and_infinite_finish_throws() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>
+@keyframes shift{from{margin-left:0}to{margin-left:200px}}
+div{animation:shift 0.2s linear both}span{animation:shift 1s infinite}
+</style><div></div><span></span><script>
+const a=document.querySelector('div').getAnimations()[0],log=[];
+try{document.querySelector('span').getAnimations()[0].finish()}catch(err){log.push(err.name)}
+a.finished.then(v=>{log.push(v===a,a.playState,a.currentTime);document.title=log.join('/')});
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 350).unwrap();
+        assert_eq!(page.title, "InvalidStateError/true/finished/200");
+    }
+
+    #[test]
+    fn animation_invalid_offsets_leave_no_effect_and_missing_offsets_interpolate() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const el=document.querySelector('div'),r=[];
+for(const offsets of [[1,0],[-0.01,1],[0,1.1],[0,NaN]]){try{el.animate(offsets.map(offset=>({offset,opacity:0})),1000)}catch(e){r.push(e.name)}}
+r.push(el.getAnimations().length);
+const a=el.animate([{marginLeft:'0px'},{marginLeft:'120px'},{marginLeft:'200px'}], {duration:1000,fill:'both'});
+a.pause();a.currentTime=250;
+r.push(getComputedStyle(el).marginLeft);
+document.title=r.join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 500).unwrap();
+        assert_eq!(page.title, "TypeError/TypeError/TypeError/TypeError/0/60px");
+    }
+
+    #[test]
+    fn animation_stale_transition_cannot_displace_replacement() {
+        let mut page = shadow_page(
+            r#"<!doctype html><style>div{margin-left:0;transition:margin-left 1s linear}</style><div></div>
+<script>
+const el=document.querySelector('div'),s=getComputedStyle(el),results=[];
+s.marginLeft;el.style.marginLeft='200px';
+const a=el.getAnimations()[0];
+a.finish();
+el.style.marginLeft='400px';
+const b=el.getAnimations()[0];
+results.push(a!==b);
+try{a.play();results.push('played')}catch(err){results.push(err.name)}
+setTimeout(()=>{results.push(b===el.getAnimations()[0],s.marginLeft);document.title=results.join('/')},250);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 500).unwrap();
+        assert_eq!(page.title, "true/InvalidStateError/true/250px");
+    }
+
+    #[test]
+    fn animation_removing_last_scripted_target_clears_private_sheet() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><span></span>
+<script>
+const el=document.querySelector('div');
+const a=el.animate([{opacity:0},{opacity:1}],1000);
+el.remove();
+const other=document.querySelector('span');
+document.title=[getComputedStyle(other).opacity,document.adoptedStyleSheets.length].join('/');
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 200).unwrap();
+        assert_eq!(page.title, "1/0");
+    }
+
+    #[test]
+    fn animation_rewind_and_alternate_seek_preserve_effect_identity() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>@keyframes shift{from{margin-left:0}to{margin-left:200px}}
+div{animation:shift 1s linear 3 alternate both}</style><div></div>
+<script>
+const el=document.querySelector('div'),s=getComputedStyle(el),a=el.getAnimations()[0],log=[];
+a.pause();
+for(let time of [1250,2250,250]){a.currentTime=time;log.push(s.marginLeft)}
+a.finish();log.push(s.marginLeft);a.play();
+setTimeout(()=>{log.push(a.playState,a.currentTime,s.marginLeft,a===el.getAnimations()[0]);document.title=log.join('/')},500);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 550).unwrap();
+        assert_eq!(page.title, "150px/50px/50px/200px/running/500/100px/true");
+    }
+
+    #[test]
+    fn animation_scripted_property_frames_do_not_mutate_the_author_dom() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}div{width:20px;height:20px;background:green}</style>
+<div id="box"></div><script>
+const el=document.getElementById('box'),s=getComputedStyle(el);
+let events=0;
+document.addEventListener('animationstart',()=>events++);
+const a=el.animate({marginLeft:['0px','200px']},{duration:1000,fill:'both',id:'move'});
+a.pause();a.currentTime=625;
+setTimeout(()=>document.title=[a.id,a.playState,el.getAnimations()[0]===a,a instanceof CSSAnimation,s.marginLeft,el.hasAttribute('style'),document.styleSheets.length,document.adoptedStyleSheets.length,events].join('/'),250);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 500).unwrap();
+        assert_eq!(page.title, "move/paused/true/false/125px/false/1/0/0");
+        let frame = page.render(360, 300, 1.);
+        let offset = (10 * 360 + 130) * 4;
+        assert_eq!(frame[offset..offset + 4], [0, 128, 0, 255]);
+    }
+
+    #[test]
     fn animation_virtual_time_matches_script_and_paint() {
         let html = r#"<!doctype html><style>
 body {margin:0} div {width:40px;height:60px;animation:slide 1s linear both}

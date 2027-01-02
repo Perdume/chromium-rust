@@ -553,9 +553,22 @@ impl ComputedKeyframe {
     }
 }
 
+// Preserve identity across restyles. A removed animation and its
+// replacement can share both their element and CSS name.
+fn effect_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// A CSS Animation
 #[derive(Clone, MallocSizeOf)]
 pub struct Animation {
+    /// Unique identity of this CSS animation, retained across style updates.
+    pub effect_id: u64,
+    /// A script play/pause override takes precedence over animation-play-state.
+    script_playing: Option<bool>,
+
     /// The name of this animation as defined by the style.
     pub name: Atom,
 
@@ -613,6 +626,53 @@ impl Animation {
         new_ui.animation_duration_mod(index).seconds() == 0.
     }
 
+    /// Web Animations local time includes the delay and all past iterations.
+    pub fn local_time(&self, now: f64) -> f64 {
+        let index = match self.iteration_state {
+            KeyframesIterationState::Finite(i, _) | KeyframesIterationState::Infinite(i) => i,
+        };
+        let current = match self.state {
+            AnimationState::Paused(progress) => progress * self.duration,
+            AnimationState::Finished => return self.end_time(),
+            _ => now - self.started_at,
+        };
+        self.delay + index * self.duration + current
+    }
+
+    /// The end of this effect on its local timeline, including its start delay.
+    pub fn end_time(&self) -> f64 {
+        match self.iteration_state {
+            KeyframesIterationState::Finite(_, n) => (self.delay + self.duration * n).max(0.0),
+            KeyframesIterationState::Infinite(_) => f64::INFINITY,
+        }
+    }
+
+    /// Rebuild iteration and direction from the absolute position. Jumping
+    /// backwards must not inherit the current iteration's alternate direction.
+    pub fn set_local_time(&mut self, now: f64, time: f64, playing: bool) {
+        let was_pending = self.state == AnimationState::Pending;
+        self.script_playing = Some(playing);
+        self.started_at = now - time + self.delay;
+        self.current_direction = match self.direction {
+            AnimationDirection::Reverse | AnimationDirection::AlternateReverse => AnimationDirection::Reverse,
+            _ => AnimationDirection::Normal,
+        };
+        match self.iteration_state {
+            KeyframesIterationState::Finite(ref mut i, _) |
+            KeyframesIterationState::Infinite(ref mut i) => *i = 0.0,
+        }
+        let progress = (time - self.delay) / self.duration;
+        self.state = if !playing {
+            AnimationState::Paused(progress)
+        } else if progress < 0.0 || was_pending {
+            AnimationState::Pending
+        } else {
+            AnimationState::Running
+        };
+        self.iterate_by(progress);
+        self.is_new = false;
+    }
+
     /// Given the current time, advances this animation to the next iteration,
     /// updates times, and then toggles the direction if appropriate. Otherwise
     /// does nothing. Returns true if this animation has iterated.
@@ -626,7 +686,10 @@ impl Animation {
             return false;
         }
 
-        self.iterate_by(1.) == 1.
+        // A virtual-time jump may cross millions of iterations. Advance
+        // in one step, including the parity of alternating directions.
+        let elapsed = ((time - self.started_at) / self.duration).floor();
+        self.iterate_by(elapsed.max(1.0)) > 0.0
     }
 
     /// Attempts to advance this animation by `n` iterations, but stops when reaching
@@ -696,7 +759,7 @@ impl Animation {
     /// Whether or not the current iteration is over. Note that this method assumes that
     /// the animation is still running.
     fn iteration_over(&self, time: f64) -> bool {
-        time > (self.started_at + self.current_iteration_duration())
+        time >= (self.started_at + self.current_iteration_duration())
     }
 
     /// Assuming this animation is running, whether or not it is on the last iteration.
@@ -739,6 +802,18 @@ impl Animation {
 
         // NB: We shall not touch the started_at field, since we don't want to
         // restart the animation.
+        let id = self.effect_id;
+        if let Some(playing) = self.script_playing {
+            let time = self.local_time(now);
+            let finished = self.state == Finished;
+            *self = other.clone();
+            self.effect_id = id;
+            self.set_local_time(now, time, playing);
+            if finished && time >= self.end_time() {
+                self.state = Finished;
+            }
+            return;
+        }
         let old_started_at = self.started_at;
         let old_delay = self.delay;
         let old_duration = self.duration;
@@ -747,6 +822,7 @@ impl Animation {
         let old_iteration_state = self.iteration_state.clone();
 
         *self = other.clone();
+        self.effect_id = id;
         self.current_direction = old_direction;
 
         if self.delay != old_delay {
@@ -1029,6 +1105,9 @@ impl fmt::Debug for Animation {
 /// A CSS Transition
 #[derive(Clone, Debug, MallocSizeOf)]
 pub struct Transition {
+    /// Unique identity of this transition, including after reversals.
+    pub effect_id: u64,
+
     /// The start time of this transition, which is the current value of the animation
     /// timeline when this transition was created plus any animation delay.
     pub start_time: f64,
@@ -1071,6 +1150,7 @@ impl Transition {
             duration,
         };
         Self {
+            effect_id: effect_id(),
             start_time,
             delay,
             property_animation,
@@ -1155,12 +1235,17 @@ impl Transition {
     /// not take into account canceling i.e. when an animation or transition is
     /// canceled due to changes in the style.
     pub fn has_ended(&self, time: f64) -> bool {
+        if let AnimationState::Paused(progress) = self.state {
+            return progress >= 1.0;
+        }
         time >= self.start_time + (self.property_animation.duration)
     }
 
     /// Update the given animation at a given point of progress.
     pub fn calculate_value(&self, time: f64) -> AnimationValue {
-        let progress = if time < self.start_time {
+        let progress = if let AnimationState::Paused(progress) = self.state {
+            progress.clamp(0.0, 1.0)
+        } else if time < self.start_time {
             0.0
         } else if self.property_animation.duration == 0.0 {
             1.0
@@ -1896,6 +1981,8 @@ pub fn maybe_start_animations<E>(
         );
 
         let mut new_animation = Animation {
+            effect_id: effect_id(),
+            script_playing: None,
             name: name.clone(),
             properties_changed: keyframe_animation.properties_changed.clone(),
             computed_steps,

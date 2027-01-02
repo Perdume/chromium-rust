@@ -29,13 +29,13 @@ struct Declaration {
     pseudo: Option<String>,
 }
 
-pub(super) fn active(cx: &Context) -> bool {
+pub(in crate::events) fn active(cx: &Context) -> bool {
     cx.get_data::<Registry>().is_some()
 }
 
 // ParseCSSPropertyID in css_style_declaration.cc. Don't accept an uppercase
 // initial except in Webkit*, or mix camel case and dashed names.
-fn property_name(key: &str) -> Option<String> {
+pub(in crate::events) fn property_name(key: &str) -> Option<String> {
     let mut chars = key.chars();
     let first = chars.next()?;
     let mut css = String::with_capacity(key.len());
@@ -59,7 +59,7 @@ fn property_name(key: &str) -> Option<String> {
     (!(upper && dash)).then_some(css)
 }
 
-pub(super) fn request(data: Value) -> JsResult<Value> {
+pub(in crate::events) fn request(data: Value) -> JsResult<Value> {
     let frame = json!({"cssom":data}).to_string();
     if frame.len() > 8_000_000 {
         return Err(invalid("CSS declaration too large"));

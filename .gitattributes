@@ -65,3 +65,5 @@ script/tests/upstream/dom-attributes-baseline/Element-setAttributeNodeNS-expecte
 script/tests/upstream/parsing-adjacent/insert_adjacent_html.js whitespace=-blank-at-eof
 script/tests/upstream/css-effect-events/animationevent-pseudoelement.html whitespace=-blank-at-eof
 script/tests/upstream/css-effect-events/animationevent-types.html whitespace=-blank-at-eof
+script/tests/upstream/css-animation-reftests/animation-opacity-pause-and-set-time-ref.html whitespace=-blank-at-eof
+script/tests/upstream/css-animation-reftests/animation-transform-pause-and-set-time-ref.html whitespace=-blank-at-eof

@@ -276,6 +276,7 @@ pub fn snapshot(
         }
     }
     let mut rows = Vec::with_capacity(nodes.len());
+    let mut effects = String::new();
     let mut canvas_bytes = 8 * 1024 * 1024;
     for o in nodes.iter() {
         let mut attrs = serde_json::Map::new();
@@ -369,7 +370,19 @@ pub fn snapshot(
                 row["pixels"] = frame;
             }
         }
+        crate::events::animations::create::project(o, &mut row, &mut effects);
         rows.push(row);
+    }
+    if !effects.is_empty()
+        && let Some(root) = rows.first_mut()
+    {
+        if root["adopted"].is_null() {
+            root["adopted"] = json!([]);
+        }
+        root["adopted"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([effects, ""]));
     }
     Ok(rows)
 }

@@ -593,6 +593,24 @@ impl Worker {
                 layout_changed |= page.fonts.apply(&mut data, &mut self.reader)?;
                 layout_changed |= self.apply_nodes(page, data["nodes"].take())?;
                 page.resolve();
+                if let Some(cmd) = data.get("effectControl") {
+                    let node = data["measure"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .and_then(|n| self.ids.get(n))
+                        .copied()
+                        .ok_or("missing effect target")?;
+                    let id = cmd["id"].as_u64().ok_or("missing effect id")?;
+                    let time = cmd["time"]
+                        .as_f64()
+                        .filter(|t| t.is_finite() && t.abs() <= 9.22e12)
+                        .ok_or("invalid effect time")?;
+                    let playing = cmd["playing"].as_bool().ok_or("invalid play state")?;
+                    if page.doc.set_css_effect_time(node, id, time, playing) {
+                        page.resolve();
+                        layout_changed = true;
+                    }
+                }
                 let usage = page.fonts.usage(&page.doc).unwrap_or_else(|| json!([]));
                 request = if let Some(parts) = data.get("measureRange") {
                     json!({"usage":usage,"box":geometry::range(page,&self.ids,parts)?})
