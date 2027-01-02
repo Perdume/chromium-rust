@@ -1,4 +1,4 @@
-# Chromium Rust 0.65.0
+# Chromium Rust 0.66.0
 
 Linux용 실험적 웹 브라우저입니다. 설치된 Chromium, Blink, V8, WebView를 사용하지 않습니다. 기존 Rust 라이브러리 위에 창, 탭, 탐색, 네트워크, 렌더링과 DOM 연동을 구현했습니다. Chromium의 C++ 소스 전체를 Rust로 이식하거나 Chromium과의 호환성을 검증한 프로젝트는 아닙니다.
 
@@ -186,6 +186,8 @@ Canvas 기본 글꼴은 실행 파일에 포함한 Liberation, 나눔고딕, Not
 
 0.65.0에서는 `const attrs = element.attributes`로 받아 둔 목록에서 속성을 추가하거나 삭제하면 순서와 길이가 즉시 바뀝니다. `attrs[0]`과 `getAttributeNode()`로 같은 속성을 읽으면 같은 `Attr` 객체를 받습니다. HTML과 SVG 속성의 접두사와 네임스페이스를 구분하고, 일반 `style` 속성을 바꾸면 화면에도 반영합니다. 속성 관련 웹 표준 테스트 158건 중 151건이 통과했습니다. 접두사 교체 3건은 고정한 Chromium에서도 같은 오류가 납니다. 슬롯, iframe, 입력 유형과 옵션 선택에 관한 4건은 아직 구현이 부족합니다.
 
+0.66.0에서는 `select`와 `option`의 현재 선택과 기본값을 구분합니다. 옵션을 옮기거나 추가·삭제하면 `options`와 `selectedOptions`가 갱신됩니다. [두 가지 잉크](examples/palette.html)에서 잉크를 고르면 판화와 선택 표시가 함께 바뀝니다. 초기화를 누르면 폼의 기본 색으로 돌아갑니다. 이 예제는 직접 클릭을 스크립트로 처리합니다. 브라우저 기본 드롭다운과 키보드 조작은 아직 구현하지 않았습니다.
+
 [남산 달리기 기록](examples/results/index.html)은 JavaScript 코드 없이 실행됩니다. `results.css`가 WOFF2와 OpenType 기능 지원 여부를 확인한 뒤 `digits.css`를 가져옵니다. 여기서 숫자 글꼴을 불러옵니다. 로컬 HTTP 서버에서 실행하려면 패키지 디렉터리에서 `python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/results`를 실행하고 다른 터미널에서 `./chromium-rust http://127.0.0.1:8765/index.html`을 실행하세요.
 
 일반 CSS의 글꼴 조건은 스크립트를 꺼도 적용됩니다. 스크립트를 끄면 Blitz의 기본 로더가 지원하는 형식만 사용할 수 있으며 쓰지 않는 글꼴도 요청할 수 있습니다. 문서당 최대 64개, 압축 해제 후 합계 16,000,000바이트의 글꼴을 전달합니다. `font-tech()`은 현재 `features-opentype`과 `variations`만 인식합니다. 가변 글꼴 축 제어에는 제한이 있습니다. 컬렉션에서 URL 조각으로 다른 글꼴 선택, 로컬 글꼴 검색, 교차 출처 글꼴과 Chromium의 글꼴 검증기 전체는 미구현입니다. 신뢰할 수 있는 글꼴로만 테스트하세요.
@@ -215,6 +217,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory examples/modules
 ./chromium-rust --file examples/numbers.html
 ./chromium-rust --file examples/format.html
 ./chromium-rust --file examples/events.html
+./chromium-rust --file examples/palette.html --width 840 --height 560 --screenshot palette.png
 ./chromium-rust --file examples/scoreboard.html --width 840 --height 600 --screenshot scoreboard.png
 ./chromium-rust --file examples/platform.html --width 840 --height 600 --screenshot platform.png
 ./chromium-rust --file examples/jeju.html --width 840 --height 600 --screenshot jeju.png

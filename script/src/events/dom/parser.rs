@@ -230,6 +230,7 @@ pub(super) fn replace(
     };
     let parsed = html5ever::parse_fragment(sink, Default::default(), context, vec![], true)
         .one(text.to_std_string_lossy());
+    select::parsed(&descendants(&parsed).collect::<Vec<_>>());
     let nodes = if let Some(html) = children(&parsed).first() {
         let nodes = update(html, |n| std::mem::take(&mut n.children));
         for c in &nodes {
@@ -288,6 +289,7 @@ impl Class for Parser {
                         let mut opts = html5ever::ParseOpts::default();
                         opts.tree_builder.scripting_enabled = false;
                         html5ever::parse_document(sink, opts).one(input);
+                        select::parsed(&descendants(&doc).collect::<Vec<_>>());
                     }
                     "text/xml" | "application/xml" | "image/svg+xml" | "application/xhtml+xml" => {
                         bind(&doc, &[("createCDATASection", 1)], &[], cx)?;

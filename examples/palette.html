@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>두 가지 잉크 · 판화 공방</title>
+<style>
+*{box-sizing:border-box}
+body{background:#ecebe5;color:#222e30;margin:0;font:16px/1.45 sans-serif}
+main{max-width:940px;margin:0 auto;padding:30px 5vw}
+header,footer,section,.tools,aside{display:flex;align-items:center;justify-content:space-between}
+header{border-bottom:2px solid;padding-bottom:14px;margin-bottom:24px}
+h1{margin:0;font-size:23px;letter-spacing:-1px}
+code,b{font:bold 12px monospace;letter-spacing:1px}
+section{gap:6%;align-items:stretch}
+figure,figure *{pointer-events:none}
+figure{margin:0;background:#fffae9;padding:18px;width:55%;box-shadow:0 4px 12px #0001}
+.print{position:relative;background:var(--sky);overflow:hidden;height:310px}
+.sun,.ridge,.hill,.sea,.light{position:absolute}
+.sun{border-radius:50%;width:33%;aspect-ratio:1;top:13%;left:41%;background:#fffae9}
+.ridge,.hill{background:var(--land);width:120%;height:115%;border-radius:48%}
+.ridge{left:-52%;top:43%;transform:rotate(25deg)}
+.hill{right:-57%;top:35%;transform:rotate(-22deg)}
+.sea{background:var(--land);top:66%;bottom:0;width:100%;border-top:3px solid #fffae9}
+.light{height:3px;background:#fffae9;border-radius:50%}
+figcaption{display:flex;justify-content:space-between;align-items:center;padding:13px 0 0;font-size:14px}
+figcaption b{color:var(--land)}
+.sunset{--land:#143e50;--sky:#fd7950}
+.morning{--land:#164540;--sky:#95d9be}
+.night{--land:#282150;--sky:#a099ef}
+form{width:39%;padding:8px 0}
+h2{font-size:27px;letter-spacing:-1px;margin:4px 0 8px}
+p{color:#546161;font-size:14px;margin:0 0 20px}
+select{appearance:none;display:block;background:transparent;width:100%;border:none;padding:0;font:16px sans-serif;color:inherit}
+option{display:block;cursor:pointer;border:1px solid #b6b9ae;border-radius:6px;padding:12px 14px;margin-bottom:8px;background:#faf9f4;color:#283738;font:bold 15px sans-serif}
+option:checked{background:#213536;color:white;border-color:#213536}
+aside{margin:10px 0 20px}
+aside span{display:flex;gap:6px}
+i{display:block;width:42px;height:18px;border-radius:3px;background:var(--land)}
+i+i{background:var(--sky)}
+button{width:64%;font:bold 15px sans-serif;cursor:pointer;border:none;border-radius:6px;background:#d7e75e;color:#243127;padding:13px 4px}
+button+button{width:32%;background:transparent;border:1px solid #9da7a0}
+footer{margin-top:26px;border-top:1px solid #b6b9ae;padding-top:16px;font-size:13px;color:#526360}
+@media(max-width:600px){main{padding:18px 6vw}header{margin-bottom:14px}h1{font-size:20px}section{display:block}figure,form{width:100%}figure{padding:12px}.print{height:190px}figcaption{padding-top:8px}form{padding:12px 0 0}h2{font-size:20px}p{margin-bottom:10px}option{padding:9px 12px}aside{margin:10px 0}footer{margin-top:15px}footer b{display:none}}
+</style>
+<main class="sunset">
+<header><h1>두 가지 잉크</h1><code>PRINT STUDIO &nbsp; / &nbsp; 01</code></header>
+<section>
+<figure>
+<div class="print"><div class="sun"></div><div class="ridge"></div><div class="hill"></div><div class="sea"></div></div>
+<figcaption><span id="name">해 질 녘</span><b id="edition">01 / 03</b></figcaption>
+</figure>
+<form>
+<h2>바다의 색 고르기</h2>
+<p>같은 판화에 다른 잉크를 입혀 보세요.</p>
+<select size="3" aria-label="잉크 조합">
+<option selected value="sunset">01　해 질 녘</option>
+<option value="morning">02　이른 아침</option>
+<option value="night">03　달 밝은 밤</option>
+</select>
+<aside><code id="hex"></code><span><i></i><i></i></span></aside>
+<div class="tools"><button type="button" id="next">다음 잉크 →</button><button type="button" id="reset">초기화</button></div>
+</form>
+</section>
+<footer><span>바다 연작　·　종이에 2도 인쇄</span><b>SEA STUDIES &nbsp; 1—3</b></footer>
+</main>
+<script>
+const form=document.querySelector("form"), inks=document.querySelector("select");
+const choice=inks.selectedOptions, colors=["143E50  FD7950","164540  95D9BE","282150  A099EF"];
+for(let j=0;j<8;j++){
+  const wave=document.createElement("div");
+  wave.className="light";
+  wave.style.top=(69+j*3.8)+"%";
+  wave.style.width=(36-j*4)+"%";
+  wave.style.left=(39+j*2+(j%2)*3)+"%";
+  document.querySelector(".print").append(wave);
+}
+function preview(){
+  const n=inks.selectedIndex;
+  document.querySelector("main").className=choice[0].value;
+  document.getElementById("name").textContent=choice[0].text.slice(3);
+  document.getElementById("edition").textContent="0"+(n+1)+" / 03";
+  document.getElementById("hex").textContent=colors[n];
+}
+for(const ink of inks.options) ink.addEventListener("click",()=>{ink.selected=true;preview()});
+inks.addEventListener("change",preview);
+document.getElementById("next").addEventListener("click",()=>{
+  inks.selectedIndex=(inks.selectedIndex+1)%inks.length;preview();
+});
+document.getElementById("reset").addEventListener("click",()=>{form.reset();preview()});
+preview();
+</script>
+</html>

@@ -435,6 +435,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn palette_selects_live_options_and_resets_the_preview() {
+        let mut page = Page::parse(
+            include_str!("../examples/palette.html"),
+            "https://example.test/",
+            &fonts(),
+            Some(crate::network::Client::new().resources()),
+            crate::script::Mode::Live,
+            Viewport::new(840, 560, 1., Default::default()),
+            Default::default(),
+        );
+        let verify = |p: &mut Page, index: usize, ink: &str, sky: [u8; 3]| {
+            let frame = p.render(840, 560, 1.);
+            assert!(p.text().contains(ink), "{}", p.text());
+            let pixel = |x, y| {
+                let i: usize = (y * 840 + x) * 4;
+                &frame[i..i + 3]
+            };
+            assert_eq!(pixel(100usize, 140usize), sky);
+            for i in 0..3 {
+                assert_eq!(
+                    pixel(730, 225 + i * 55),
+                    if i == index {
+                        [33, 53, 54]
+                    } else {
+                        [250, 249, 244]
+                    }
+                );
+            }
+        };
+        verify(&mut page, 0, "FD7950", [253, 121, 80]);
+        page.click(590., 434.);
+        verify(&mut page, 1, "95D9BE", [149, 217, 190]);
+        page.click(623., 337.);
+        verify(&mut page, 2, "A099EF", [160, 153, 239]);
+        page.click(754., 435.);
+        verify(&mut page, 0, "FD7950", [253, 121, 80]);
+    }
+
+    #[test]
     fn observer_demo_updates_range_pixels_and_record_list_on_click() {
         let mut page = Page::parse(
             include_str!("../examples/mutations.html"),

@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "chromium-rust"
-version = "0.65.0"
+version = "0.66.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -452,6 +452,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "stylo",
+ "stylo_dom",
  "stylo_traits",
  "ureq",
  "url",

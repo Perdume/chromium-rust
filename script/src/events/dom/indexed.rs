@@ -8,6 +8,12 @@ use boa_engine::{
 
 pub(super) trait Indexed: JsData + Trace + 'static {
     fn index(target: &JsObject, i: usize, _: &mut Context) -> Option<JsValue>;
+    fn writable_index(_target: &JsObject) -> bool {
+        false
+    }
+    fn put(_target: &JsObject, _i: usize, _value: &JsValue, _cx: &mut Context) -> JsResult<bool> {
+        Ok(false)
+    }
     fn keys(target: &JsObject) -> (usize, Vec<JsString>);
     fn named(_target: &JsObject, _key: &JsString, _: &mut Context) -> Option<JsObject> {
         None
@@ -78,7 +84,11 @@ pub(super) fn wrap<T: Indexed>(target: JsObject, cx: &mut Context) -> JsResult<J
             if let Some((value, enumerable)) = lookup::<T>(args, cx)? {
                 return Ok(ObjectInitializer::new(cx)
                     .property(js_string!("value"), value, Attribute::all())
-                    .property(js_string!("writable"), false, Attribute::all())
+                    .property(
+                        js_string!("writable"),
+                        enumerable && T::writable_index(&args[0].as_object().unwrap()),
+                        Attribute::all(),
+                    )
                     .property(js_string!("configurable"), true, Attribute::all())
                     .property(js_string!("enumerable"), enumerable, Attribute::all())
                     .build()
@@ -91,6 +101,15 @@ pub(super) fn wrap<T: Indexed>(target: JsObject, cx: &mut Context) -> JsResult<J
             )
         })
         .set(|_, args, cx| {
+            if let PropertyKey::Index(i) = args[1].to_property_key(cx)? {
+                return T::put(
+                    &args[0].as_object().unwrap(),
+                    i.get() as usize,
+                    &args[2],
+                    cx,
+                )
+                .map(Into::into);
+            }
             if protected::<T>(args, cx)? {
                 return Ok(false.into());
             }

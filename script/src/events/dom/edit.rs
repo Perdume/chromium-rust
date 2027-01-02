@@ -134,6 +134,7 @@ pub(super) fn splice(
             range::child_edit(&prev, idx, std::slice::from_ref(child), 0, cx);
             update(&prev, |n| n.children.remove(idx));
             set_parent(child, None);
+            select::changed(&prev, &[], std::slice::from_ref(child));
         }
     }
     let removed = if clear {
@@ -156,9 +157,9 @@ pub(super) fn splice(
         .enqueue(p, cx)?;
         range::child_edit(p, pos, removed, moving.len(), cx);
     }
-    for child in old {
-        if clear || remove.as_ref() == Some(&child) {
-            set_parent(&child, None)
+    for child in &old {
+        if clear || remove.as_ref() == Some(child) {
+            set_parent(child, None)
         }
     }
     let doc = owner(p);
@@ -176,6 +177,7 @@ pub(super) fn splice(
         }
     }
     update(p, |n| n.children = next);
+    select::changed(p, &moving, removed);
     scripts::inserted(p, &moving, cx);
     Ok(())
 }

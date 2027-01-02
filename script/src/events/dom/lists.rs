@@ -17,6 +17,8 @@ enum Source {
     Classes(JsObject, Vec<JsString>, bool),
     Window(JsObject, JsString),
     Static(Vec<JsObject>),
+    Options(JsObject, bool),
+    SelectIndices(JsObject),
 }
 impl Source {
     fn items(&self) -> Vec<JsObject> {
@@ -65,6 +67,11 @@ impl Source {
                 })
                 .collect(),
             Self::Window(doc, name) => descendants(doc).filter(|n| matches_name(n, name)).collect(),
+            Self::Options(o, selected) => select::items(o)
+                .into_iter()
+                .filter(|v| !*selected || get(v, |n| n.selected))
+                .collect(),
+            Self::SelectIndices(o) => select::items(o),
             Self::Static(items) => items.clone(),
         }
     }
@@ -80,7 +87,11 @@ impl Source {
     }
     fn wrap(self, cx: &mut Context) -> JsResult<JsObject> {
         let proto = &cx.get_data::<State>().unwrap().prototypes;
-        let proto = if self.collection() {
+        let proto = if matches!(self, Self::Options(_, false)) {
+            &proto.options
+        } else if matches!(self, Self::SelectIndices(_)) {
+            &proto.select
+        } else if self.collection() {
             &proto.html_collection
         } else {
             &proto.node_list
@@ -132,7 +143,49 @@ fn attributes(node: &JsObject) -> (Option<JsString>, Option<JsString>) {
     )
 }
 
+// Numeric access on native DOM nodes delegates to this object. The node
+// remains the EventTarget and the identity stored in the parent/child tree.
+pub(super) fn select_indices(o: &JsObject, cx: &mut Context) {
+    let indices = Source::SelectIndices(o.clone())
+        .wrap(cx)
+        .expect("select index backing");
+    o.set_prototype(Some(indices));
+}
+pub(super) fn options(o: &JsObject, selected: bool, cx: &mut Context) -> JsResult<JsValue> {
+    let slot = 2 + usize::from(selected);
+    if let Some(list) = get(o, |n| n.lists[slot].clone()) {
+        return Ok(list.into());
+    }
+    let list = Source::Options(o.clone(), selected).wrap(cx)?;
+    update(o, |n| n.lists[slot] = Some(list.clone()));
+    Ok(list.into())
+}
+pub(super) fn options_owner(v: &JsValue, cx: &mut Context) -> JsResult<JsObject> {
+    let target = indexed::target::<Source>(v, cx)?;
+    match &*target.downcast_ref::<Source>().unwrap() {
+        Source::Options(o, false) => Ok(o.clone()),
+        _ => Err(invalid("Expected HTMLOptionsCollection")),
+    }
+}
+pub(super) fn named_option(o: &JsObject, key: &JsString) -> Option<JsObject> {
+    let items = select::items(o);
+    find_name(items.iter().map(attributes), key).map(|i| items[i].clone())
+}
 impl Indexed for Source {
+    fn writable_index(t: &JsObject) -> bool {
+        matches!(
+            *t.downcast_ref::<Source>().unwrap(),
+            Self::Options(_, false) | Self::SelectIndices(_)
+        )
+    }
+    fn put(t: &JsObject, i: usize, value: &JsValue, cx: &mut Context) -> JsResult<bool> {
+        let o = match &*t.downcast_ref::<Source>().unwrap() {
+            Self::Options(o, false) | Self::SelectIndices(o) => o.clone(),
+            _ => return Ok(false),
+        };
+        select::set_item(&o, i, value, cx)?;
+        Ok(true)
+    }
     fn index(target: &JsObject, i: usize, _: &mut Context) -> Option<JsValue> {
         let source = target.downcast_ref::<Self>().unwrap();
         let value = match &*source {
@@ -144,7 +197,7 @@ impl Indexed for Source {
     }
     fn keys(target: &JsObject) -> (usize, Vec<JsString>) {
         let source = target.downcast_ref::<Self>().unwrap();
-        if !source.collection() {
+        if !source.collection() || matches!(*source, Self::SelectIndices(_)) {
             return (source.len(), vec![]);
         }
         let items = source.items();
@@ -152,7 +205,7 @@ impl Indexed for Source {
     }
     fn named(target: &JsObject, key: &JsString, _: &mut Context) -> Option<JsObject> {
         let source = target.downcast_ref::<Self>().unwrap();
-        if !source.collection() || key.is_empty() {
+        if !source.collection() || key.is_empty() || matches!(*source, Self::SelectIndices(_)) {
             return None;
         }
         let items = source.items();

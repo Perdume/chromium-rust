@@ -484,13 +484,12 @@ fn attributes_namespace_regressions() {
     let result: serde_json::Value = serde_json::from_str(&title).unwrap();
     assert_eq!(result["status"], 0);
     assert_eq!(result["count"], 24);
-    // Track the four missing platform behaviors separately from the passing
+    // Track the three missing platform behaviors separately from the passing
     // WPT suite. Any new failure or duplicate is a regression.
     let mut remaining = vec![
         "A namespaced slot attribute does not assign a slot",
         "A namespaced src attribute does not navigate an iframe",
         "A namespaced type attribute does not change an input's state",
-        "A namespaced selected attribute does not change an option's selectedness",
     ];
     for failure in result["failures"].as_array().unwrap() {
         let name = failure[0].as_str().unwrap();
@@ -580,6 +579,174 @@ fn attributes_reach_layout() {
         ] {
             let pos = info.line_size * y * scale;
             assert_eq!(pixels[pos..pos + 3], rgb, "scale {scale} row {y}");
+        }
+    }
+    fs::remove_file(page).unwrap();
+    fs::remove_file(image).unwrap();
+}
+
+#[test]
+fn select_option_wpt() {
+    super::events::run_wpt(
+        "dom-select",
+        &[
+            ("option-element-constructor.html", 11),
+            ("option-form.html", 1),
+            ("option-index.html", 4),
+            ("option-label.html", 12),
+            ("option-selected.html", 3),
+            ("option-text-backslash.html", 1),
+            ("option-text-label.html", 2),
+            ("option-text-recurse.html", 11),
+            ("option-text-setter.html", 1),
+            ("option-text-spaces.html", 50),
+            ("option-value.html", 12),
+            ("common-HTMLOptionsCollection-add.html", 3),
+            ("common-HTMLOptionsCollection-namedItem.html", 6),
+            ("common-HTMLOptionsCollection.html", 8),
+            ("inserted-or-removed.html", 5),
+            ("option-selectedness-script-mutation.html", 5),
+            ("select-add-optgroup.html", 1),
+            ("select-add.html", 2),
+            ("select-ask-for-reset.html", 3),
+            ("select-defineProperty.html", 1),
+            ("select-multiple.html", 3),
+            ("select-named-getter.html", 4),
+            ("select-remove.html", 4),
+            ("select-selectedOptions-and-selected.html", 1),
+            ("select-selectedOptions-and-value.html", 1),
+            ("select-selectedOptions-nesting.window.js", 11),
+            ("select-selectedOptions.html", 10),
+            ("select-value.html", 4),
+            ("selected-index.html", 14),
+        ],
+        &["option-label-value.js"],
+        194,
+    );
+}
+
+#[test]
+fn select_reset_and_move() {
+    let result = super::file_api::run(vec![
+        r#"
+    test(()=>{
+        const form=document.createElement("form"),s=document.createElement("select");
+        const a=new Option("a","a",true,true),b=new Option("b");
+        form.append(s);
+        s.append(a,b);
+        const list=s.options, live=s.selectedOptions;
+        assert_true(list instanceof HTMLOptionsCollection);
+        assert_true(list instanceof HTMLCollection);
+        assert_equals(list,s.options);
+        list.selectedIndex=1;
+        let calls=0;
+        form.addEventListener("reset",e=>{
+            ++calls;
+            assert_true(e.bubbles);
+            assert_true(e.cancelable);
+            form.reset();
+            e.preventDefault();
+        },{once:true});
+        form.reset();
+        assert_equals(calls,1);
+        assert_array_equals([...live],[b]);
+        form.reset();
+        assert_array_equals([...live],[a]);
+        b.defaultSelected=true;
+        assert_array_equals([...live],[b]);
+        assert_array_equals([...s],[a,b]);
+    },"Canceled, nested and successful resets preserve the correct live lists");
+    test(()=>{
+        const x=document.createElement("select"),y=document.createElement("select");
+        const a=new Option("a"),b=new Option("b"), c=new Option("c");
+        x.append(a,b);
+        y.append(c);
+        const xs=x.selectedOptions,ys=y.selectedOptions;
+        y.insertBefore(a,c);
+        assert_array_equals([...xs],[b]);
+        assert_array_equals([...ys],[a]);
+        assert_equals(b.index,0);
+        assert_equals(c.index,1);
+        assert_equals(y[0],a);
+        y[0]=null;
+        assert_equals(y[0],c);
+        assert_array_equals([...ys],[c]);
+        assert_throws_js(TypeError,()=>y.options[0]=document.createElement("p"));
+        assert_throws_dom("NotFoundError",()=>x.add(c,a));
+        assert_equals(y[0],c);
+    },"Moving selected options updates both selects and removal selects the next option");
+    test(()=>{
+        const s=document.createElement("select");
+        s.innerHTML="<optgroup disabled><option>disabled</option></optgroup><option>next</option>";
+        assert_equals(s.value,"next");
+        s.selectedIndex=-1;
+        s.options[0].setAttributeNS("urn:test","selected","");
+        assert_equals(s.selectedIndex,-1);
+        s.options[0].text="\ud800\t  끝";
+        assert_equals(s.options[0].value,"\ud800 끝");
+        s.options.length=100001;
+        assert_equals(s.length,2);
+    },"Disabled groups, namespace isolation, code units and the Blink list limit");
+    "#
+        .to_owned(),
+    ]);
+    assert_eq!(
+        result,
+        serde_json::json!({"status":0,"count":3,"failures":[]})
+    );
+}
+
+#[test]
+fn select_checked_layout() {
+    use std::{fs, io::BufReader, process::Command};
+    let page = std::env::temp_dir().join(format!("select-layout-{}.html", std::process::id()));
+    let image = page.with_extension("png");
+    fs::write(&page,r#"<!doctype html><title>pending</title><style>
+    body{margin:0}select,option{display:block;appearance:none;padding:0;border:none;margin:0;width:240px}
+    option{height:50px;background:#ffbd56}option:checked{background:#13667b}
+    </style><select size="2"><option selected>one<option>two</select>
+    <script>
+    const s=document.querySelector('select');
+    function report(){
+        document.title=[s.value,document.querySelector('option:checked')===s[1],s[0].defaultSelected,s[0].selected].join(" ");
+    }
+    report();
+    requestAnimationFrame(()=>{s.selectedIndex=1;report()});
+    </script>"#).unwrap();
+    let on = [19, 102, 123];
+    let off = [255, 189, 86];
+    for (budget, title, colors) in [
+        ("0", "one false true true", [on, off]),
+        ("17", "two true true false", [off, on]),
+    ] {
+        let out = Command::new(super::binary())
+            .env("PATH", "")
+            .env_remove("DISPLAY")
+            .args([
+                "--width=360",
+                "--height=240",
+                "--virtual-time-budget",
+                budget,
+                "--file",
+            ])
+            .arg(&page)
+            .arg("--screenshot")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).lines().next(),
+            Some(title)
+        );
+        let mut reader = png::Decoder::new(BufReader::new(fs::File::open(&image).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        for (y, rgb) in [20, 70].into_iter().zip(colors) {
+            let pos = info.line_size * y;
+            assert_eq!(pixels[pos..pos + 3], rgb, "budget {budget} row {y}");
         }
     }
     fs::remove_file(page).unwrap();

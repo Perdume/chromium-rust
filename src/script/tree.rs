@@ -3,6 +3,7 @@
 use super::*;
 use html5ever::{QualName, ns};
 use std::collections::HashSet;
+use style_dom::ElementState;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use blitz_dom::node::{ImageData, RasterImageData, SpecialElementData};
@@ -47,6 +48,11 @@ fn validate(old: &Value, rows: &[Value]) -> Result<()> {
             || (!old[i].is_null() && row["namespaceURI"] != old[i]["namespaceURI"])
         {
             return Err("unexpected namespace".into());
+        }
+        if let Some(selected) = row.get("optionSelected")
+            && (!selected.is_boolean() || tag != "OPTION" || row.get("namespaceURI").is_some())
+        {
+            return Err("invalid option state".into());
         }
         if !row["attrs"]
             .as_object()
@@ -144,10 +150,26 @@ pub(super) fn apply(
     let mirrored: HashSet<_> = ids.iter().copied().collect();
     let mut rebuild = Vec::new();
     for (i, &id) in ids.iter().enumerate() {
+        // :checked follows current selectedness; [selected] follows the
+        // default attribute even after the option becomes dirty.
+        if let Some(state) = rows[i]["optionSelected"].as_bool()
+            && old[i]["optionSelected"].as_bool() != Some(state)
+        {
+            dom.doc
+                .snapshot_node_and(id, ElementState::CHECKED, |node| {
+                    if let Some(el) = node.element_data_mut() {
+                        el.element_state.set(ElementState::CHECKED, state);
+                        node.mark_ancestors_dirty();
+                    }
+                });
+            changed = true;
+        }
         let attrs = rows[i]["attrs"].as_object().unwrap();
         let before = old[i]["attrs"].as_object();
         let reflected = |key: &str| {
             reflected(key)
+                || (rows[i]["tagName"] == "OPTION" && matches!(key, "selected" | "value" | "label"))
+                || (rows[i]["tagName"] == "SELECT" && matches!(key, "multiple" | "size"))
                 || (matches!(rows[i]["tagName"].as_str(), Some("CANVAS" | "IMG"))
                     && matches!(key, "width" | "height"))
         };

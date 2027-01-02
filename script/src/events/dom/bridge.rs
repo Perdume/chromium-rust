@@ -124,6 +124,7 @@ pub fn resume(
     for (i, o) in extra.iter().enumerate() {
         initialize(data, i, o, doc, cx)?;
     }
+    select::parsed(&extra);
     nodes.extend(extra);
     let mut nested = HashMap::new();
     let mut roots = Vec::new();
@@ -174,6 +175,7 @@ pub fn resume(
                     .enqueue(p, cx)?;
                     range::child_edit(p, at, &[], 1, cx);
                     edit::link(p, &item);
+                    select::changed(p, std::slice::from_ref(&item), &[]);
                 } else {
                     edit::splice(p, vec![item], before, None, false, cx)?;
                 }
@@ -220,6 +222,7 @@ pub fn connect(data: &Value, nodes: &[JsObject], doc: &JsObject, cx: &mut Contex
     for o in nodes {
         scripts::parsed(o);
     }
+    select::parsed(nodes);
     lists::window_names(doc, cx)
 }
 
@@ -321,6 +324,9 @@ pub fn snapshot(
             }));
         }
         let mut row = json!({"tagName":tag,"attrs":attrs,"children":list,"style":style});
+        if get(o, |n| n.html() && n.name == "OPTION") {
+            row["optionSelected"] = Value::Bool(get(o, |n| n.selected));
+        }
         if !get(o, Node::html) {
             row["namespaceURI"] = json!(get(o, |n| n
                 .namespace

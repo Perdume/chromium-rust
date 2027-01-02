@@ -206,6 +206,8 @@ fn change(
     }
     let old = i.map(|i| get(o, |n| n.attrs[i].value.clone()));
     let plain = name.ns.is_empty();
+    let selection = (plain && matches!(key, "selected" | "size" | "multiple"))
+        .then(|| (key.to_owned(), old.is_some() != value.is_some()));
     if plain && key == "open" && old.is_some() != value.is_some() && get(o, |n| n.name == "DETAILS")
     {
         queue_toggle(o, old.is_some(), cx);
@@ -223,6 +225,9 @@ fn change(
     let load = plain && key == "src" && get(o, |n| n.html() && n.image.is_some());
     let restyle = plain && key == "style";
     store(o, i, name, value, replacement);
+    if let Some((key, changed)) = selection {
+        select::attribute(o, &key, changed);
+    }
     if restyle {
         inline::refresh(o, cx)?;
     }

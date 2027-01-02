@@ -15,6 +15,7 @@ mod parser;
 pub(crate) mod pictures;
 mod range;
 mod scripts;
+mod select;
 use super::*;
 use boa_engine::object::ConstructorBuilder;
 pub use bridge::{connect, elements, resume, snapshot};
@@ -33,7 +34,10 @@ pub(in crate::events) struct Node {
     text: JsString,
     attrs: Vec<attributes::Entry>,
     children: Vec<JsObject>,
-    lists: [Option<JsObject>; 2],
+    lists: [Option<JsObject>; 4],
+    selected: bool,
+    selection_dirty: bool,
+    resetting: bool,
     classes: Option<JsObject>,
     quirks: bool,
     started: bool,
@@ -82,6 +86,9 @@ pub(super) struct Prototypes {
     body: JsObject,
     select: JsObject,
     option: JsObject,
+    optgroup: JsObject,
+    form: JsObject,
+    options: JsObject,
     script: JsObject,
     image: JsObject,
     canvas: JsObject,
@@ -173,7 +180,10 @@ fn target(
             text,
             attrs: vec![],
             children: vec![],
-            lists: [None, None],
+            lists: [None, None, None, None],
+            selected: false,
+            selection_dirty: false,
+            resetting: false,
             registrations: vec![],
             content: None,
             classes: None,
@@ -206,6 +216,8 @@ fn make(
     let proto = match kind {
         1 if name == "SELECT" => &p.select,
         1 if name == "OPTION" => &p.option,
+        1 if name == "OPTGROUP" => &p.optgroup,
+        1 if name == "FORM" => &p.form,
         1 if name == "BODY" => &p.body,
         1 if name == "IMG" => &p.image,
         1 if name == "CANVAS" => &p.canvas,
@@ -224,7 +236,11 @@ fn make(
         proto,
         cx,
     );
-    builder.build()
+    let o = builder.build();
+    if kind == 1 && name == "SELECT" {
+        lists::select_indices(&o, cx);
+    }
+    o
 }
 fn chars(kind: u8, text: JsString, owner: Option<JsObject>, cx: &mut Context) -> JsObject {
     make(
@@ -251,6 +267,22 @@ fn element_ns(ns: &str, tag: &str, owner: Option<JsObject>, cx: &mut Context) ->
     } else {
         make(1, tag, JsString::default(), owner, cx)
     };
+    if html && (xml || tag.contains(':')) {
+        let p = &cx.get_data::<State>().unwrap().prototypes;
+        match tag.rsplit(':').next().unwrap() {
+            "select" => lists::select_indices(&obj, cx),
+            "option" => {
+                obj.set_prototype(Some(p.option.clone()));
+            }
+            "optgroup" => {
+                obj.set_prototype(Some(p.optgroup.clone()));
+            }
+            "form" => {
+                obj.set_prototype(Some(p.form.clone()));
+            }
+            _ => (),
+        }
+    }
     if !html {
         obj.set_prototype(Some(
             cx.get_data::<State>().unwrap().prototypes.element.clone(),
@@ -275,7 +307,19 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
             n.attrs.clone(),
         )
     });
-    let new = make(kind(o), &name, text, owner(o), cx);
+    let new = if kind(o) == 1 && get(o, |n| n.qualified.is_some()) {
+        let (ns, q) = get(o, |n| {
+            (n.namespace.clone().unwrap_or_default(), n.qualified_name())
+        });
+        element_ns(
+            &ns.to_std_string_lossy(),
+            &q.to_std_string_lossy(),
+            owner(o),
+            cx,
+        )
+    } else {
+        make(kind(o), &name, text, owner(o), cx)
+    };
     if get(o, |n| n.kind == 1 && !n.html()) {
         new.set_prototype(Some(
             cx.get_data::<State>().unwrap().prototypes.element.clone(),
@@ -287,6 +331,8 @@ fn shallow(o: &JsObject, cx: &mut Context) -> JsObject {
         n.namespace = get(o, |old| old.namespace.clone());
         n.qualified = get(o, |old| old.qualified.clone());
         n.image = get(o, |old| old.image.is_some()).then(Box::default);
+        n.selected = get(o, |old| old.selected);
+        n.selection_dirty = get(o, |old| old.selection_dirty);
         n.attrs = attrs;
         for entry in &mut n.attrs {
             entry.node = None;
@@ -869,7 +915,7 @@ fn matches_compound(item: &JsObject, q: &str) -> bool {
     if q.is_empty() {
         return false;
     }
-    let tag_end = q.find(['.', '#', '[']).unwrap_or(q.len());
+    let tag_end = q.find(['.', '#', '[', ':']).unwrap_or(q.len());
     let tag = &q[..tag_end];
     if !tag.is_empty()
         && tag != "*"
@@ -881,7 +927,12 @@ fn matches_compound(item: &JsObject, q: &str) -> bool {
     }
     rest = &rest[tag_end..];
     while !rest.is_empty() {
-        if let Some(s) = rest.strip_prefix('[') {
+        if let Some(s) = rest.strip_prefix(":checked") {
+            if !get(item, |n| n.html() && n.name == "OPTION" && n.selected) {
+                return invert;
+            }
+            rest = s;
+        } else if let Some(s) = rest.strip_prefix('[') {
             let Some((body, end)) = s.split_once(']') else {
                 return false;
             };
@@ -901,7 +952,7 @@ fn matches_compound(item: &JsObject, q: &str) -> bool {
                 return false;
             }
             rest = &rest[1..];
-            let end = rest.find(['.', '#', '[']).unwrap_or(rest.len());
+            let end = rest.find(['.', '#', '[', ':']).unwrap_or(rest.len());
             let value = &rest[..end];
             let hit = if id {
                 attr(item, "id").is_some_and(|v| v == value)
@@ -1095,31 +1146,11 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
     let element = prototype("Element", 1, &node, cx)?;
     let select = prototype("HTMLSelectElement", 1, &element, cx)?;
     let option = prototype("HTMLOptionElement", 1, &element, cx)?;
-    let iter = FunctionObjectBuilder::new(
-        cx.realm(),
-        NativeFunction::from_fn_ptr(|this, _, cx| {
-            let obj = self::node(this)?;
-            if !get(&obj, |n| n.name == "SELECT") {
-                return Err(invalid("Expected HTMLSelectElement"));
-            }
-            let options = lists::tags(&obj, "option".into(), cx)?;
-            let array = cx.intrinsics().constructors().array().prototype();
-            array
-                .get(boa_engine::JsSymbol::iterator(), cx)?
-                .as_callable()
-                .ok_or_else(crate::sequence::iter_error)?
-                .call(&options, &[], cx)
-        }),
-    )
-    .build();
-    select.define_property_or_throw(
-        boa_engine::JsSymbol::iterator(),
-        PropertyDescriptor::builder()
-            .value(iter)
-            .writable(true)
-            .configurable(true),
-        cx,
-    )?;
+    let optgroup = prototype("HTMLOptGroupElement", 1, &element, cx)?;
+    let form = prototype("HTMLFormElement", 1, &element, cx)?;
+    let (node_list, html_collection) = lists::install(cx)?;
+    let options = prototype("HTMLOptionsCollection", 255, &html_collection, cx)?;
+    select::install(&select, &option, &optgroup, &form, &options, cx)?;
     let body = prototype("HTMLBodyElement", 1, &element, cx)?;
     let offscreen = canvas::install(&host, cx)?;
     let image = prototype("HTMLImageElement", 1, &element, cx)?;
@@ -1389,7 +1420,6 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         )
         .build();
     doc.create_data_property_or_throw(js_string!("implementation"), implementation, cx)?;
-    let (node_list, html_collection) = lists::install(cx)?;
     Ok(Prototypes {
         node_list,
         attribute,
@@ -1399,6 +1429,9 @@ pub(super) fn install(host: JsObject, cx: &mut Context) -> JsResult<Prototypes> 
         body,
         select,
         option,
+        optgroup,
+        form,
+        options,
         script,
         details,
         image,
