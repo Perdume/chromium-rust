@@ -752,6 +752,111 @@ setTimeout(()=>{out.push(a.currentTime);a.play()},150);
     }
 
     #[test]
+    fn animation_promise_checkpoints_and_explicit_finish() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),a=x.animate({},1000),log=[];
+function print(){document.title=log.join('/')}
+const p=a.finished;
+a.onfinish=e=>{log.push(e.type,e.currentTime,e.target===a,e instanceof AnimationPlaybackEvent);print()};
+p.then(()=>{log.push('resolved');print()});
+a.currentTime=1000;a.currentTime=375;log.push(a.finished===p);
+queueMicrotask(()=>{log.push(a.playState);print()});
+setTimeout(()=>{log.push('before');a.finish();a.currentTime=500;log.push(a.finished===p);print()},40);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 400).unwrap();
+        assert_eq!(
+            page.title,
+            "true/running/before/false/resolved/finish/1000/true/true"
+        );
+    }
+
+    #[test]
+    fn animation_cancel_rejects_ready_before_finished() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),a=x.animate({},100),log=[];
+a.ready.catch(e=>log.push('ready-'+e.name));a.finished.catch(e=>log.push('finished-'+e.name));
+a.oncancel=()=>{log.push('cancel');document.title=log.join('/')};
+a.cancel();a.cancel();log.push(a.pending,a.playState);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 400).unwrap();
+        assert_eq!(
+            page.title,
+            "false/idle/ready-AbortError/finished-AbortError/cancel"
+        );
+    }
+
+    #[test]
+    fn animation_listener_survives_removing_the_painted_rule() {
+        for change in ["a.effect.target=null", "a.effect.setKeyframes([])"] {
+            let html = format!(
+                r#"<!doctype html><title>pending</title><div></div><script>
+const a=document.querySelector('div').animate({{opacity:[1,0]}},100);
+a.onfinish=e=>document.title=[e.type,e.currentTime,Math.round(e.timelineTime),a.playState].join('/');
+{change};
+</script>"#
+            );
+            let mut page = shadow_page(&html, crate::script::Mode::Virtual);
+            crate::script::pump(&mut page, 99).unwrap();
+            assert_eq!(page.title, "pending", "{change}");
+            crate::script::pump(&mut page, 100).unwrap();
+            assert_eq!(page.title, "finish/100/100/finished", "{change}");
+        }
+    }
+
+    #[test]
+    fn animation_listener_only_replay_gets_one_finish_per_run() {
+        let mut page = shadow_page(
+            r#"<!doctype html><div></div><script>
+const x=document.querySelector('div'),a=x.animate({},100),seen=[];
+a.addEventListener('finish',ev=>{
+  seen.push(ev.currentTime,Math.round(ev.timelineTime),ev.target===a,ev.isTrusted);
+  if(seen.length===4)a.play();
+  document.title=seen.join('/');
+});
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 400).unwrap();
+        assert_eq!(page.title, "100/100/true/true/100/200/true/true");
+    }
+
+    #[test]
+    fn animation_finish_listener_restarts_removed_effect_and_paints_again() {
+        let mut page = shadow_page(
+            r#"<!doctype html>
+<style>body{margin:0}div{width:10px;height:10px;background:green;margin-left:10px}</style>
+<div></div><script>
+const x=document.querySelector("div"),a=x.animate({marginLeft:['0px','200px']},1000);
+const log=[],first=a.ready;
+a.onfinish=event=>{
+ log.push(event.currentTime,getComputedStyle(x).marginLeft,x.getAnimations().length);
+ a.play();
+ log.push(a.pending,a.ready!==first,x.getAnimations()[0]===a);
+ a.ready.then(()=>log.push(a.pending));
+};
+a.ready.then(()=>a.finish());
+setTimeout(()=>{
+ log.push(a.currentTime,getComputedStyle(x).marginLeft);
+ document.title=log.join('/');
+},250);
+</script>"#,
+            crate::script::Mode::Virtual,
+        );
+        crate::script::pump(&mut page, 300).unwrap();
+        assert_eq!(page.title, "1000/10px/0/true/true/true/false/250/50px");
+        let pixels = page.render(360, 300, 1.);
+        let at = (5 * 360 + 60) * 4;
+        assert_eq!(pixels[at..at + 4], [0, 128, 0, 255]);
+        assert_eq!(pixels[at - 4..at], [255; 4]);
+    }
+
+    #[test]
     fn animation_cancel_samples_timeline_without_frame_callbacks() {
         let mut page = shadow_page(
             r#"<!doctype html><style>

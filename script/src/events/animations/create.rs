@@ -113,6 +113,7 @@ pub(super) fn attach(key: JsObject, running: bool, cx: &mut Context) -> JsResult
             .push(item.clone());
     }
     if running {
+        notifications::begin(&item, cx);
         playback::sync(&item, None, cx)?;
     }
     Ok(item)
@@ -124,7 +125,8 @@ pub(in crate::events) fn project(node: &JsObject, row: &mut Value, sheet: &mut S
     for obj in &data.effects {
         let item = obj.downcast_ref::<Target>().unwrap();
         let e = item.effect.as_ref().unwrap();
-        if e.state != "idle"
+        if !e.null_timeline
+            && e.state != "idle"
             && let Some((css, timing)) = &e.program
         {
             sheet.push_str(css);

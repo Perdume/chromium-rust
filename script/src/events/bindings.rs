@@ -54,6 +54,9 @@ pub(super) fn handler(proto: &JsObject, name: &'static str, cx: &mut Context) ->
                 args.get_or_undefined(0).as_callable(),
                 cx,
             )?;
+            if name == "finish" {
+                animations::watch(&obj, cx);
+            }
             if matches!(name, "message" | "messageerror") && obj.is::<messaging::Port>() {
                 messaging::start(obj, cx);
             }

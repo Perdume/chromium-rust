@@ -349,7 +349,7 @@ fn replace(
     playback::sync(&a, None, cx)?;
     let css = frames.stylesheet();
     let painted = !css.is_empty() && target.is_some();
-    let (old, changed, position, playing, running, track) = {
+    let (old, changed, position, playing, running) = {
         let mut data = a.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
         if e.kind != 0 {
@@ -395,7 +395,6 @@ fn replace(
             e.current_ms,
             e.state != "paused",
             e.state != "idle",
-            e.model_only && e.callbacks.is_some(),
         )
     };
     if old != target {
@@ -414,9 +413,9 @@ fn replace(
         data.frames = frames;
         data.target = target.clone();
     }
-    if track {
-        playback::track(&a, cx);
-    }
+    // Removing the painted rule also removes its renderer deadline.
+    // A finish listener alone must keep the document timer alive.
+    watch(&a, cx);
     if !running {
         return Ok(());
     }

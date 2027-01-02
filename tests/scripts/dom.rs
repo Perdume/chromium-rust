@@ -1579,3 +1579,19 @@ fn animation_control_wpt() {
         15,
     );
 }
+
+#[test]
+fn animation_notifications_wpt() {
+    run_wpt(
+        "animation-notifications",
+        &[
+            ("finished.html", 22),
+            ("onfinish.html", 7),
+            ("pause.html", 5),
+            ("pending.html", 4),
+            ("ready.html", 4),
+        ],
+        &["../../testcommon.js"],
+        42,
+    );
+}

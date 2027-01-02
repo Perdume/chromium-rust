@@ -28,38 +28,7 @@ pub(super) fn refresh(item: &JsObject, row: &Value, result: &Value) {
     }
 }
 
-// Resolve outside the Target borrow. Promise resolution can run user code
-// (for example, a custom getter for "then" on the animation).
-pub(super) fn settle(obj: &JsObject, cx: &mut Context) -> JsResult<()> {
-    let (callbacks, cancelled) = {
-        let mut data = obj.downcast_mut::<Target>().unwrap();
-        let e = data.effect.as_mut().unwrap();
-        if e.state != "finished" && e.state != "idle" {
-            if e.callbacks.is_none() {
-                e.finished = None;
-            }
-            return Ok(());
-        }
-        let Some(cb) = e.callbacks.take() else {
-            return Ok(());
-        };
-        if e.state == "idle" {
-            e.finished = None;
-        }
-        (cb, e.state == "idle")
-    };
-    if cancelled {
-        let reason = exception::create("AbortError", cx)?.into_opaque(cx)?;
-        callbacks
-            .reject
-            .call(&JsValue::undefined(), &[reason], cx)?;
-    } else {
-        callbacks
-            .resolve
-            .call(&JsValue::undefined(), &[obj.clone().into()], cx)?;
-    }
-    Ok(())
-}
+pub(super) use notifications::settle;
 
 fn finished(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
     sync(obj, None, cx)?;
@@ -140,6 +109,9 @@ pub(super) fn sync(obj: &JsObject, cmd: Option<Value>, cx: &mut Context) -> JsRe
     {
         let mut data = obj.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
+        if e.null_timeline {
+            return Ok(false);
+        }
         if e.model_only {
             if e.state == "idle" {
                 return Ok(false);
@@ -183,17 +155,36 @@ fn read(this: &JsValue, start: bool, cx: &mut Context) -> JsResult<JsValue> {
     let Some(time) = e.current_ms else {
         return Ok(JsValue::null());
     };
-    Ok(if e.state == "idle" || (start && e.state == "paused") {
-        JsValue::null()
-    } else if start {
-        if e.rate == 0. {
+    Ok(
+        if e.state == "idle" || (start && (e.state == "paused" || e.notifications.pending)) {
             JsValue::null()
+        } else if start {
+            if e.rate == 0. {
+                JsValue::null()
+            } else {
+                (((e.timeline_ms - time / e.rate) * 1000.).round() / 1000.).into()
+            }
         } else {
-            (((e.timeline_ms - time / e.rate) * 1000.).round() / 1000.).into()
-        }
-    } else {
-        time.into()
-    })
+            time.into()
+        },
+    )
+}
+
+// Renderer rules without forwards fill may have already been removed.
+// Use a new identity so their queued events cannot affect a replay.
+fn renew_program(e: &mut Info) -> Option<JsObject> {
+    let mut owner = None;
+    if let (Some((css, declaration)), Some(node)) = (&mut e.program, &e.owner) {
+        let old = e.name.to_std_string_lossy();
+        let new = create::next_name();
+        retire(node, &e.name);
+        *css = css.replacen(&old, &new, 1);
+        *declaration = declaration.replacen(&old, &new, 1);
+        e.name = new.as_str().into();
+        owner = Some(node.clone());
+    }
+    e.id = None;
+    owner
 }
 
 // Blink Animation::cancel resets time but retains the effect for a new play
@@ -208,17 +199,7 @@ fn cancel(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
         if e.kind != 0 {
             return Err(exception::create("NotSupportedError", cx)?);
         }
-        let mut owner = None;
-        if let (Some((css, declaration)), Some(node)) = (&mut e.program, &e.owner) {
-            let old = e.name.to_std_string_lossy();
-            let new = create::next_name();
-            retire(node, &e.name);
-            *css = css.replacen(&old, &new, 1);
-            *declaration = declaration.replacen(&old, &new, 1);
-            e.name = new.as_str().into();
-            owner = Some(node.clone());
-        }
-        e.id = None;
+        let owner = renew_program(e);
         e.current_ms = None;
         e.state = js_string!("idle");
         e.finished = None;
@@ -231,20 +212,7 @@ fn cancel(obj: &JsObject, cx: &mut Context) -> JsResult<JsValue> {
     if let Some(node) = owner {
         dom::fonts::effect_query(&node, None, cx)?;
     }
-    if obj
-        .downcast_ref::<Target>()
-        .unwrap()
-        .listeners
-        .iter()
-        .any(|l| l.name == "cancel")
-    {
-        let target = obj.clone();
-        let event = payload::playback_event("cancel", None, timeline, cx)?;
-        crate::timers::queue_dom_task(cx, move |cx| {
-            dispatch(&target, &target, &event, true, cx)?;
-            Ok(JsValue::undefined())
-        });
-    }
+    notifications::queue_event(obj, "cancel", None, timeline, cx)?;
     Ok(JsValue::undefined())
 }
 
@@ -285,25 +253,57 @@ fn update(
         }
         position = Some(n);
     }
-    let seek_from_idle = {
+    let (seek_from_idle, prepare) = {
         let mut data = obj.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
-        if e.null_timeline {
-            return Err(exception::create("NotSupportedError", cx)?);
-        }
         let idle = e.state == "idle" && e.kind == 0;
+        let prepare = e.kind == 0
+            && ((cmd == "play" && e.state != "running") || (cmd == "pause" && e.state != "paused"));
+        let initial = if idle && matches!(cmd, "pause" | "play") && e.rate < 0. {
+            e.end_ms
+                .ok_or(exception::create("InvalidStateError", cx)?)?
+        } else {
+            0.
+        };
+        if e.null_timeline {
+            if !matches!(cmd, "pause" | "play") {
+                return Err(exception::create("NotSupportedError", cx)?);
+            }
+            e.state = if cmd == "play" {
+                js_string!("running")
+            } else {
+                js_string!("paused")
+            };
+            e.current_ms.get_or_insert(initial);
+            drop(data);
+            notifications::begin(&obj, cx);
+            return Ok(JsValue::undefined());
+        }
         if idle {
-            e.state = if cmd == "currentTime" {
+            e.state = if matches!(cmd, "currentTime" | "pause") {
                 js_string!("paused")
             } else {
                 js_string!("running")
             };
-            e.current_ms = Some(0.);
+            e.current_ms = Some(initial);
             e.timeline_ms = now(cx);
         }
-        idle && cmd == "currentTime"
+        (idle && cmd == "currentTime", prepare)
     };
-    let active = sync(&obj, None, cx)?;
+    let mut active = sync(&obj, None, cx)?;
+    if !active && matches!(cmd, "play" | "currentTime") {
+        let renew = {
+            let mut data = obj.downcast_mut::<Target>().unwrap();
+            let e = data.effect.as_mut().unwrap();
+            e.kind == 0
+                && e.state == "finished"
+                && e.program.is_some()
+                && renew_program(e).is_some()
+        };
+        if renew {
+            active = sync(&obj, None, cx)?;
+        }
+    }
     if !active {
         let data = obj.downcast_ref::<Target>().unwrap();
         let e = data.effect.as_ref().unwrap();
@@ -362,6 +362,9 @@ fn update(
         "currentTime" => time = position.unwrap(),
         _ => unreachable!(),
     }
+    if prepare {
+        notifications::begin(&obj, cx);
+    }
     if model {
         let mut data = obj.downcast_mut::<Target>().unwrap();
         let e = data.effect.as_mut().unwrap();
@@ -375,7 +378,7 @@ fn update(
         sample_model(e, cx);
         drop(data);
         settle(&obj, cx)?;
-        return Ok(JsValue::undefined());
+        return after_update(&obj, cmd, cx);
     }
     let Some(id) = id else {
         return Err(exception::create("InvalidStateError", cx)?);
@@ -407,6 +410,25 @@ fn update(
         if !data.effects.contains(&obj) {
             data.effects.push(obj.clone());
         }
+    }
+    after_update(&obj, cmd, cx)
+}
+
+fn after_update(obj: &JsObject, cmd: &str, cx: &mut Context) -> JsResult<JsValue> {
+    if cmd == "finish" {
+        notifications::commit(obj, cx)?;
+    } else if cmd == "startTime"
+        || (cmd == "currentTime"
+            && obj
+                .downcast_ref::<Target>()
+                .unwrap()
+                .effect
+                .as_ref()
+                .unwrap()
+                .state
+                == "paused")
+    {
+        notifications::complete_ready(obj, false, cx)?;
     }
     Ok(JsValue::undefined())
 }
@@ -471,6 +493,11 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
                 e.state = js_string!("running");
                 e.timeline_ms = now(cx)
             }
+            if e.model_only && e.state == "running" && !e.null_timeline {
+                sample_model(e, cx);
+                drop(data);
+                settle(&obj, cx)?;
+            }
             Ok(JsValue::undefined())
         }),
     )
@@ -507,7 +534,15 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
                         .into()),
                     "effect" => keyframes::get(&obj, cx),
                     "finished" => finished(&obj, cx),
-                    "pending" => Ok(false.into()),
+                    "pending" => Ok(obj
+                        .downcast_ref::<Target>()
+                        .unwrap()
+                        .effect
+                        .as_ref()
+                        .unwrap()
+                        .notifications
+                        .pending
+                        .into()),
                     "overallProgress" => overall_progress(&obj, cx),
                     "timeline" => {
                         if obj
@@ -523,29 +558,7 @@ pub(super) fn install(class: &mut ClassBuilder<'_>) {
                             timeline(cx)
                         }
                     }
-                    _ => {
-                        if let Some(p) = obj
-                            .downcast_ref::<Target>()
-                            .unwrap()
-                            .effect
-                            .as_ref()
-                            .unwrap()
-                            .ready
-                            .clone()
-                        {
-                            return Ok(p.into());
-                        }
-                        let promise: JsObject =
-                            boa_engine::object::builtins::JsPromise::resolve(obj.clone(), cx)?
-                                .into();
-                        obj.downcast_mut::<Target>()
-                            .unwrap()
-                            .effect
-                            .as_mut()
-                            .unwrap()
-                            .ready = Some(promise.clone());
-                        Ok(promise.into())
-                    }
+                    _ => notifications::ready(&obj, cx),
                 }
             }),
         )

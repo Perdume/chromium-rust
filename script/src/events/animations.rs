@@ -6,6 +6,7 @@ mod easing;
 mod frames;
 mod iteration;
 mod keyframes;
+mod notifications;
 mod overall;
 mod playback;
 mod timing;
@@ -30,7 +31,7 @@ pub(super) struct Info {
     rate: f64,
     label: JsString,
     program: Option<(String, String)>,
-    ready: Option<JsObject>,
+    notifications: notifications::State,
     finished: Option<boa_engine::object::builtins::JsPromise>,
     callbacks: Option<boa_engine::builtins::promise::ResolvingFunctions>,
 }
@@ -146,6 +147,7 @@ pub(super) fn install(cx: &mut Context) -> JsResult<()> {
     register::<0, Target>(cx)?;
     let proto = cx.get_global_class::<Interface<0>>().unwrap().prototype();
     bindings::handler(&proto, "cancel", cx)?;
+    bindings::handler(&proto, "finish", cx)?;
     register::<1, Interface<0>>(cx)?;
     register::<2, Interface<0>>(cx)
 }
@@ -173,7 +175,7 @@ fn make<const K: u8>(
         rate: 1.,
         label: js_string!(),
         program: None,
-        ready: None,
+        notifications: Default::default(),
         finished: None,
         callbacks: None,
     };
@@ -381,6 +383,24 @@ impl Info {
 #[derive(Default)]
 struct Pending(Vec<JsObject>);
 
+fn needs_tick(data: &Target) -> bool {
+    data.effect.as_ref().is_some_and(|e| {
+        e.model_only
+            && !e.null_timeline
+            && e.state == "running"
+            && (e.callbacks.is_some() || data.listeners.iter().any(|l| l.name == "finish"))
+    })
+}
+
+pub(super) fn watch(obj: &JsObject, cx: &mut Context) {
+    if obj
+        .downcast_ref::<Target>()
+        .is_some_and(|data| needs_tick(&data))
+    {
+        playback::track(obj, cx);
+    }
+}
+
 pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
     let Some(queue) = cx.get_data::<Pending>() else {
         return Ok(());
@@ -397,13 +417,9 @@ pub(crate) fn tick(cx: &mut Context) -> JsResult<()> {
         }
     }
     if let Some(queue) = cx.host_defined_mut().get_mut::<Pending>() {
-        queue.0.retain(|obj| {
-            obj.downcast_ref::<Target>()
-                .unwrap()
-                .effect
-                .as_ref()
-                .is_some_and(|e| e.model_only && e.callbacks.is_some())
-        });
+        queue
+            .0
+            .retain(|obj| needs_tick(&obj.downcast_ref::<Target>().unwrap()));
     }
     Ok(())
 }
@@ -417,7 +433,7 @@ pub(crate) fn next_delay(cx: &Context) -> Option<u64> {
         .filter_map(|obj| {
             let data = obj.downcast_ref::<Target>()?;
             let e = data.effect.as_ref()?;
-            if !e.model_only || e.state != "running" || e.callbacks.is_none() || e.rate == 0. {
+            if !needs_tick(&data) || e.rate == 0. {
                 return None;
             }
             let end = if e.rate < 0. { 0. } else { e.end_ms? };

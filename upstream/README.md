@@ -4,7 +4,7 @@
 
 ## 원본 확보
 
-현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,492개 파일이 있습니다.
+현재 체크섬 목록에는 원본 소스, 라이선스와 테스트 등 3,497개 파일이 있습니다.
 
 `./upstream/fetch.sh ../reference`로 아래 구현과 관련된 공식 미러의 파일과 테스트를 가져옵니다. `SHA256SUMS`로 리비전별 파일 내용을 검사합니다. 이 파일들은 Rust 빌드나 실행에 필요하지 않습니다.
 
@@ -693,15 +693,27 @@ CSS 규칙을 수정해도 원래 style 요소의 DOM 텍스트와 MutationObser
 
 `tests/scripts/dom.rs`에서 `web-animations/interfaces/Animation`의 `cancel.html` 4건, `id.html` 2건, `oncancel.html` 1건과 `overallProgress.html` 6건, `KeyframeEffect/copy-constructor-revert-layer.html` 2건을 검사합니다. `src/engine.rs`에서 취소와 재시작, 중복 취소, 이벤트 순서와 생성자, 처리하지 않은 Promise 거부의 보고 여부, 취소 뒤 시각을 지정한 프레임의 픽셀을 확인합니다.
 
-CSS 애니메이션과 전환의 명시적 취소, 완료 이벤트, 비동기 재생 준비, 타임라인이 null인 상태에서의 시각 설정, CSS Typed OM 시각은 지원하지 않습니다. 취소 이벤트는 DOM 작업 대기열을 사용하므로 다른 프레임 이벤트와의 정확한 순서는 미검증입니다. 0.79.0의 `timelineTime`은 마지막으로 갱신한 `document.timeline.currentTime`을 따랐습니다. 가상 시간에서 250ms 뒤 취소했을 때, `requestAnimationFrame`을 매 프레임 호출하면 둘 다 250ms이고 프레임 요청이 없으면 둘 다 0ms로 남는 사례를 확인했습니다.
+0.79.0에서는 CSS 애니메이션과 전환의 명시적 취소, 완료 이벤트, 비동기 재생 준비, 타임라인이 null인 상태에서의 시각 설정, CSS Typed OM 시각을 지원하지 않았습니다. 취소 이벤트는 DOM 작업 대기열을 사용하므로 다른 프레임 이벤트와의 정확한 순서는 미검증입니다. 0.79.0의 `timelineTime`은 마지막으로 갱신한 `document.timeline.currentTime`을 따랐습니다. 가상 시간에서 250ms 뒤 취소했을 때, `requestAnimationFrame`을 매 프레임 호출하면 둘 다 250ms이고 프레임 요청이 없으면 둘 다 0ms로 남는 사례를 확인했습니다.
 
-추가로 실행한 `Animation` 원본 문서 9개는 통과한 회귀 테스트 수에 포함하지 않습니다. 0.79.0에서 `finished.html`은 22건 중 18건이 통과했습니다. 재생 시각을 끝까지 옮겼다가 같은 작업 안에서 되돌리면 완료 Promise가 너무 일찍 이행됩니다. 취소 시 준비 Promise가 거부되는 순서도 다릅니다. `effect.html` 2건, `pause.html` 3건, `pending.html` 4건, `play.html` 1건, `ready.html` 1건, `startTime.html` 3건이 실패했습니다. `constructor.html`과 `onfinish.html`에는 시간 초과가 있었습니다.
+0.79.0에서 추가로 실행한 `Animation` 원본 문서 9개는 당시 통과한 회귀 테스트 수에 포함하지 않았습니다. 0.79.0에서 `finished.html`은 22건 중 18건이 통과했습니다. 재생 시각을 끝까지 옮겼다가 같은 작업 안에서 되돌리면 완료 Promise가 너무 일찍 이행됩니다. 취소 시 준비 Promise가 거부되는 순서도 다릅니다. `effect.html` 2건, `pause.html` 3건, `pending.html` 4건, `play.html` 1건, `ready.html` 1건, `startTime.html` 3건이 실패했습니다. `constructor.html`과 `onfinish.html`에는 시간 초과가 있었습니다.
 
 ### 프레임 사이의 문서 시계
 
 0.80.0에서 `animation/animation_clock.cc`와 `animation/animation_clock.h`의 프레임 시각 갱신과 작업별 시각 보존을 `script/src/timers/frames/animation_clock.rs`로 옮겼습니다. `script/src/main.rs`와 `script/src/timers/mod.rs`가 호스트 요청 및 예약 작업 시작을 알립니다. `frames.rs`에서 프레임 처리 시각을 기록합니다. 프레임 사이에 첫 조회가 들어오면 이전 시각에서 16,666µs 단위로 진행한 값을 사용하고, 같은 작업의 나머지 조회에도 그 값을 반환합니다. 내부 시각은 뒤로 가지 않으며 페이지가 읽는 값에는 기존 시간 정밀도 제한을 적용합니다.
 
 `script/src/timers/frame_tests.rs`가 프레임 요청 없이 여러 타이머와 마이크로태스크에서 읽은 시각을 확인합니다. `src/engine.rs`의 취소 후 재생 검사는 250ms 시점의 문서와 이벤트 시각, 다른 요소에서의 재생과 일시정지, 완료 순서 및 최종 화면 위치를 확인합니다. 이 구현은 Chromium의 렌더링 수명 주기 전체나 실제 모니터의 가변 주사율을 모델링하지 않습니다. 호스트 요청을 작업 경계로 보는 방식, 숨겨진 문서와 여러 문서 사이의 동기화는 별도 검증이 필요합니다.
+
+### 재생 준비와 완료 알림
+
+| Chromium 156 Blink 원본 | 0.81.0의 Rust 구현 범위 |
+| --- | --- |
+| `animation/animation.cc`의 `NotifyReady`, `ResetPendingTasks`, `ready` | `script/src/events/animations/notifications.rs`에서 준비 작업과 Promise를 관리합니다. 대기 중에 재생과 일시정지를 번갈아 요청하면 같은 Promise를 유지합니다. 취소하면 준비와 완료 순서로 대기 중인 Promise를 거부합니다. 타임라인이 없는 애니메이션의 재생과 일시정지는 대기 상태를 유지합니다. |
+| `ScheduleAsyncFinish`, `AsyncFinishMicrotask`, `CommitFinishNotification`, `finish` | `notifications.rs`와 `playback.rs`가 종료 시각에 도달하면 마이크로태스크에서 재생 상태를 다시 확인합니다. 명시적 `finish()`는 즉시 확정합니다. 일시적인 종료에서는 진행 중인 Promise를 보존합니다. |
+| `QueueFinishedEvent`, `events/animation_playback_event.cc` | `animations.rs`, `bindings.rs`, `events/mod.rs`에서 이벤트 구독을 추적합니다. 렌더러에 없는 빈 효과도 완료 이벤트 리스너가 있으면 종료 시각에 처리합니다. 대상을 분리하거나 키프레임을 비웠을 때도 이 알림을 유지합니다. 대상 노드가 없으면 `script/src/main.rs`가 남은 종료 시각을 브라우저에 전달해 가상 시계를 진행합니다. `playback.rs`에서는 채우기 설정이 없어 화면에서 사라진 스크립트 효과를 다시 재생할 때 내부 규칙을 재생성합니다. |
+
+`web-animations/interfaces/Animation`의 `finished.html` 22건, `onfinish.html` 7건, `pause.html` 5건, `pending.html` 4건, `ready.html` 4건이 통과했습니다. 원본 5개 문서 42건을 `tests/scripts/dom.rs`에서 검사합니다. `src/engine.rs`에는 일시적인 종료와 강제 종료의 순서, 취소 시 Promise 거부 순서, 이벤트 리스너만 등록한 효과의 반복 재생과 대상 분리, 완료 콜백에서 다시 재생한 요소의 화면 위치 검사가 있습니다.
+
+준비 작업과 이벤트 전달은 DOM 작업 대기열을 사용합니다. Chromium의 컴포지터와 프레임 처리 순서를 온전히 구현하지 않았습니다. `startTime.html`에서 6건 중 5건이 통과했습니다. 가상 시각 0에 재생을 시작하면 준비 완료 뒤에도 시작 시각이 0이라 양수 조건을 충족하지 않습니다. 그 밖에 `effect.html`의 효과 재할당, `play.html`의 실제 속성에 대한 음수 재생 속도, `constructor.html`의 다른 애니메이션에 연결된 효과와 iframe 대상에 관한 검사가 남아 있습니다.
 
 ### 라이선스
 

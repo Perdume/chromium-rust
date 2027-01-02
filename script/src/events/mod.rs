@@ -137,6 +137,7 @@ fn listen(this: &JsValue, args: &[JsValue], cx: &mut Context, remove: bool) -> J
     } else {
         options.to_boolean()
     };
+    let finish = !remove && name == "finish";
     if let Some(callback) = cb.as_object() {
         let data = storage(&obj, cx)?;
         let mut target = data.downcast_mut::<Target>().unwrap();
@@ -163,6 +164,9 @@ fn listen(this: &JsValue, args: &[JsValue], cx: &mut Context, remove: bool) -> J
             }
             _ => {}
         }
+    }
+    if finish {
+        animations::watch(&obj, cx);
     }
     abort::update_registration(&obj);
     Ok(JsValue::undefined())
